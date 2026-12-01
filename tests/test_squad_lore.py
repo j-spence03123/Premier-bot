@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from commands import squad_lore as commands
-from services.match_images import play_match_image
+from services.match_images import MatchImageService
 from services.squad_lore import BETWEEN_SAME_CALLBACK, prepare_squad_context, remember_squad_callback
 
 
@@ -78,11 +78,10 @@ async def test_rendered_card_records_whether_the_writer_used_the_optional_callba
     context = {"callback": {"label": "Clutch Allergy", "kind": "inside joke",
                             "match_evidence": "The team recorded a loss."}}
     recap = AsyncMock(return_value={"headline": "Haven recap", "recap": text})
-    card = await play_match_image(
+    assets = SimpleNamespace(map_background_path=AsyncMock(), icon_maps=AsyncMock(), icon_img=AsyncMock())
+    images = MatchImageService(assets=assets, write_recap=recap, draw_match=Mock(return_value=BytesIO(b"image")))
+    card = await images.play_match_image(
         {}, [player], [player], player, summary_players=[player], squad_context=context,
-        map_background_path=AsyncMock(), icon_maps=AsyncMock(), icon_img=AsyncMock(),
-        session=None, api_key="test", model="test", generate_recap=recap,
-        draw_play_result=Mock(return_value=BytesIO(b"image")),
     )
     try:
         assert recap.await_args.kwargs["squad_context"] == context

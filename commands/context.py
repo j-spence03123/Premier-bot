@@ -1,65 +1,58 @@
-"""Explicit application services provided to Discord command Cogs."""
+"""The services and bot features that command Cogs use."""
 
-from collections.abc import Callable, Collection
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from discord import app_commands
+
+from config import Settings
+from services.accounts import AccountService
+from services.agents import AgentService
+from services.assets import AssetService
+from services.bot_state import BotState
 from services.cache import JsonCache
+from services.match_history import MatchHistoryService
+from services.match_images import MatchImageService
+from services.playbook_cards import PlaybookCards
 from services.playbook_service import PlaybookService
+from services.premier import PremierService
+from services.valorant_api import CachedApi
+
+if TYPE_CHECKING:
+    from app import App
 
 
 @dataclass(frozen=True, slots=True)
 class CommandContext:
     """Dependencies used by command handlers and their autocomplete callbacks."""
-    AFFINITY: str
-    NO_MAP: str
-    NO_PLAYER: str
-    REGIONS: Collection[str]
-    TEAM_NAME: str
-    agent_autocomplete: Callable[..., Any]
-    agent_names: Callable[..., Any]
-    api: Callable[..., Any]
-    assign_agent: Callable[..., Any]
-    available_playbook_maps: Callable[..., Any]
-    build_lineup_reminder: Callable[..., Any]
-    cache_store: JsonCache
-    cached: Callable[..., Any]
-    cached_api: Callable[..., Any]
-    discord_display_name: Callable[..., Any]
-    find_playbook_map: Callable[..., Any]
-    history: Callable[..., Any]
-    icon_img: Callable[..., Any]
-    icon_maps: Callable[..., Any]
-    lineup_card_file: Callable[..., Any]
-    load_accounts: Callable[..., Any]
-    load_agents: Callable[..., Any]
-    load_matchfeeds: Callable[..., Any]
-    load_play_sessions: Callable[..., Any]
-    load_queue_schedules: Callable[..., Any]
-    load_season: Callable[..., Any]
-    load_summaries: Callable[..., Any]
-    map_autocomplete: Callable[..., Any]
-    match_detail: Callable[..., Any]
-    play_match_image: Callable[..., Any]
-    playbook_map_autocomplete: Callable[..., Any]
-    playbook_service: PlaybookService
-    playbook_strategy_file: Callable[..., Any]
-    preview_weekly_recap: Callable[..., Any]
-    read_google_sheet: Callable[..., Any]
-    rank_change_image: Callable[..., Any]
-    recent_scoreboard_view: Callable[..., Any]
-    register_account: Callable[..., Any]
-    render_scoreboard: Callable[..., Any]
-    resolve_map: Callable[..., Any]
-    resolve_player: Callable[..., Any]
-    save_accounts: Callable[..., Any]
-    save_agents: Callable[..., Any]
-    save_matchfeeds: Callable[..., Any]
-    save_play_sessions: Callable[..., Any]
-    save_queue_schedules: Callable[..., Any]
-    schedule_card_file: Callable[..., Any]
-    summarise: Callable[..., Any]
+    settings: Settings
+    state: BotState
+    cache: JsonCache
+    api: CachedApi
+    history: MatchHistoryService
+    assets: AssetService
+    images: MatchImageService
+    premier: PremierService
+    agents: AgentService
+    accounts: AccountService
+    playbooks: PlaybookService
+    playbook_cards: PlaybookCards
     tree: app_commands.CommandTree
-    ts: Callable[..., Any]
-    valorant_acts: Callable[..., Any]
+    display_name: Callable[[Any, int], Awaitable[str]]
+    build_lineup_reminder: Callable[..., Awaitable[Any]]
+    read_google_sheet: Callable[[str], Awaitable[str]]
+    preview_weekly_recap: Callable[..., Awaitable[Any]]
+
+    @classmethod
+    def for_bot(cls, app: App, bot) -> CommandContext:
+        """Context for Cogs on a bot that provides display_name, build_lineup_reminder and a command tree."""
+        return cls(
+            settings=app.settings, state=app.state, cache=app.cache, api=app.api, history=app.history,
+            assets=app.assets, images=app.images, premier=app.premier, agents=app.agents, accounts=app.accounts,
+            playbooks=app.playbooks, playbook_cards=app.playbook_cards, tree=bot.tree,
+            display_name=bot.display_name, build_lineup_reminder=bot.build_lineup_reminder,
+            read_google_sheet=app.read_google_sheet, preview_weekly_recap=app.preview_weekly_recap,
+        )

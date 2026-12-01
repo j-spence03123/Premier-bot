@@ -1,6 +1,6 @@
 """Feature helpers with explicitly supplied application dependencies."""
 import discord
-from services.agent_helpers import pick_storage_key
+from services.agents import pick_storage_key
 
 async def discord_display_name(guild, user_id, *, client):
     member = guild.get_member(user_id) if guild else None

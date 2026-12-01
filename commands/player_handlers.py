@@ -11,6 +11,8 @@ from graphics.rank_profile import draw_rank_profile
 
 logger = logging.getLogger(__name__)
 
+NO_PLAYER = "Give a name and tag (or Name#TAG), mention a member who has registered, or use /register to link your own account."
+
 async def register(interaction, riot_id, region='', *, register_account):
     await register_account(interaction, interaction.user, riot_id, region)
 

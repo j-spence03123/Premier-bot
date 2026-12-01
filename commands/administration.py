@@ -28,26 +28,26 @@ class AdministrationCog(commands.Cog):
     @app_commands.command(name='clearcache', description='Force fresh data on the next command')
     @app_commands.default_permissions(manage_guild=True)
     async def clearcache(self, interaction: discord.Interaction):
-        return await admin_handlers.clearcache(interaction, cache_store=self.runtime.cache_store)
+        return await admin_handlers.clearcache(interaction, cache_store=self.runtime.cache)
 
     @app_commands.command(name='testreminder', description='Post a test queue reminder showing agent picks and mentioning picked players (administrators only)')
     @app_commands.default_permissions(administrator=True)
     @app_commands.describe(channel='Where to post the test reminder (defaults to the configured reminder channel)')
     async def testreminder(self, interaction: discord.Interaction, channel: discord.TextChannel=None):
-        return await premier_handlers.testreminder(interaction, channel, build_lineup_reminder=self.runtime.build_lineup_reminder, load_queue_schedules=self.runtime.load_queue_schedules)
+        return await premier_handlers.testreminder(interaction, channel, build_lineup_reminder=self.runtime.build_lineup_reminder, load_queue_schedules=self.runtime.state.load_queue_schedules)
 
     @app_commands.command(name='testplaycard', description='Preview a sample play-session match card (administrators only)')
     @app_commands.default_permissions(administrator=True)
     async def test_play_card(self, interaction: discord.Interaction):
-        return await admin_handlers.test_play_card(interaction, play_match_image=self.runtime.play_match_image,
-                                                   load_matchfeeds=self.runtime.load_matchfeeds)
+        return await admin_handlers.test_play_card(interaction, play_match_image=self.runtime.images.play_match_image,
+                                                   load_matchfeeds=self.runtime.state.load_matchfeeds)
 
     @app_commands.command(name='testrankcard', description='Preview a rank change image (administrators only)')
     @app_commands.default_permissions(administrator=True)
     @app_commands.describe(scenario='Choose a subrank promotion, full-rank promotion, or derank preview')
     @app_commands.choices(scenario=[app_commands.Choice(name='Subrank promotion: Platinum 1 → Platinum 2', value='subrank'), app_commands.Choice(name='Full promotion: Platinum 3 → Diamond 1', value='promotion'), app_commands.Choice(name='Derank: Diamond 1 → Platinum 3', value='derank')])
     async def test_rank_card(self, interaction: discord.Interaction, scenario: app_commands.Choice[str]):
-        return await admin_handlers.test_rank_card(interaction, scenario, rank_change_image=self.runtime.rank_change_image)
+        return await admin_handlers.test_rank_card(interaction, scenario, rank_change_image=self.runtime.images.rank_change_image)
 
     @app_commands.command(name='weeklyrecap', description='Preview this week\'s recap so far (posts automatically Sundays 20:00 UK)')
     @app_commands.default_permissions(administrator=True)
@@ -67,4 +67,4 @@ class AdministrationCog(commands.Cog):
     @app_commands.command(name='debug', description='Dump raw API data (to check field names)')
     @app_commands.choices(what=[app_commands.Choice(name='schedule', value='schedule'), app_commands.Choice(name='history', value='history')])
     async def debug(self, interaction: discord.Interaction, what: app_commands.Choice[str]):
-        return await admin_handlers.debug(interaction, what, AFFINITY=self.runtime.AFFINITY, cached_api=self.runtime.cached_api, history=self.runtime.history)
+        return await admin_handlers.debug(interaction, what, AFFINITY=self.runtime.settings.affinity, cached_api=self.runtime.api.cached, history=self.runtime.history.history)

@@ -30,3 +30,10 @@ def uk_time(moment):
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     return moment.astimezone(UK_ZONE)
+
+
+def discord_timestamp(moment, style="F"):
+    """Discord's <t:...> markup for a datetime or ISO string, shown in each reader's time zone."""
+    if isinstance(moment, str):
+        moment = parse_time(moment)
+    return f"<t:{int(moment.timestamp())}:{style}>" if moment else "unknown"
