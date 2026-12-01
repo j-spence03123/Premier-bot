@@ -8,8 +8,10 @@ import httpx2
 import pytest
 
 from services import ai_recap
-from services.ai_recap import generate_recap, recap_facts, local_matchfeed_recap
+from services.ai_recap import generate_recap
+from services.local_recap import local_matchfeed_recap
 from services.matchfeed_context import matchfeed_recap_context, recap_callbacks
+from services.recap_facts import recap_facts
 
 
 class FakeResponse:

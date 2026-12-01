@@ -1,12 +1,12 @@
 import asyncio
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
 
 from utils.match_summary import _play_headline, _play_recap
 from utils.recap_tones import DEFAULT_TONE
-from io import BytesIO
-from unittest.mock import AsyncMock, Mock
-from types import SimpleNamespace
-
-import pytest
 
 
 def test_registered_only_fallback_mentions_only_the_selected_player():

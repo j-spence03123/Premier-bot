@@ -2,9 +2,10 @@
 import discord
 from discord import app_commands
 from discord.ext import commands
-from commands.context import CommandContext
 
 from commands import premier_handlers
+from commands.context import CommandContext
+
 
 class PremierCog(commands.Cog):
     def __init__(self, runtime: CommandContext):

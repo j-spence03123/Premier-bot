@@ -1,6 +1,3 @@
-import discord
-from discord.ext import commands
-import pytest
 import ast
 import importlib
 import inspect
@@ -10,8 +7,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-from commands import install_command_cogs
-from commands import admin_handlers
+import discord
+import pytest
+from discord.ext import commands
+
+from commands import admin_handlers, install_command_cogs
 from commands.admin_handlers import help_cmd
 
 

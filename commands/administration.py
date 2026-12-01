@@ -2,11 +2,10 @@
 import discord
 from discord import app_commands
 from discord.ext import commands
+
+from commands import admin_handlers, premier_handlers, sheet_import
 from commands.context import CommandContext
 
-from commands import admin_handlers
-from commands import sheet_import
-from commands import premier_handlers
 
 class AdministrationCog(commands.Cog):
     def __init__(self, runtime: CommandContext):

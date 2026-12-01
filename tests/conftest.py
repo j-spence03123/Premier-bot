@@ -3,8 +3,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import discord
-from discord.ext import commands
 import pytest
+from discord.ext import commands
 
 from app import build_app
 from commands.context import CommandContext

@@ -4,8 +4,10 @@ Everything numeric is computed here so the language model never does arithmetic,
 and every number it writes can be checked against the packet it was given.
 """
 
-from collections import Counter
 import re
+from collections import Counter
+
+from services.recap_facts import kill_weapon
 
 HEADLINE_MAX_WORDS = 8
 BODY_MIN_WORDS = 70
@@ -41,15 +43,6 @@ def _outcome(facts):
     if type(won) is int and type(lost) is int and min(won, lost) >= 0 and won + lost:
         return ("win" if won > lost else "loss" if won < lost else "draw"), won, lost
     return None, won, lost
-
-
-def _kill_weapon(event):
-    weapon = event.get("weapon")
-    if isinstance(weapon, dict) and str(weapon.get("type") or "Weapon").casefold() == "weapon":
-        name = weapon.get("name")
-        if isinstance(name, str) and name.strip():
-            return name.strip()
-    return None
 
 
 def _round_events(detail):
@@ -103,7 +96,7 @@ def player_round_stats(detail, teammates, team_id):
             victim = (event.get("victim") or {}).get("puuid")
             if killer in stats:
                 stats[killer]["round_kills"][number] += 1
-                weapon = _kill_weapon(event)
+                weapon = kill_weapon(event)
                 if weapon:
                     stats[killer]["weapons"][weapon] += 1
             if victim in stats:

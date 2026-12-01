@@ -1,14 +1,14 @@
 import io
 import logging
-from pathlib import Path
 import re
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps
 
-from .assets import PLAY_TAG_STYLES, chip_width, draw_soft_box, match_font, readable_font, wrap_image_text
 from utils.formatting import parse_time, uk_time
 from utils.match_summary import _clutch_rounds, _deaths_by_round, _play_headline, _play_recap
 
+from .assets import PLAY_TAG_STYLES, chip_width, draw_soft_box, match_font, readable_font, wrap_image_text
 
 logger = logging.getLogger(__name__)
 _reported_gaps = set()

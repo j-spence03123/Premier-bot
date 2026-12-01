@@ -225,7 +225,7 @@ def roast_awards(stats, exclude=None):
         if row["rr"] <= -FREE_FALL_MIN_LOSS:
             candidates.append((80, "FREE FALL", "RR", f"{row['rr']:+d}",
                                f"Shed {-row['rr']} RR this week. Gravity remains undefeated.", row))
-    for weight, award, label, value, line, row in sorted(candidates, key=lambda item: -item[0]):
+    for _weight, award, label, value, line, row in sorted(candidates, key=lambda item: -item[0]):
         if id(row) not in taken_players and award not in taken_awards:
             take(row, award, label, value, line)
     # Stat awards: whoever is left gets the stat they rank worst in, worst placings settled first.

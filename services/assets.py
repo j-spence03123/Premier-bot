@@ -1,9 +1,9 @@
 """valorant-api.com catalogues and the local cache of icons and map art."""
 
 import asyncio
-from datetime import datetime, timezone
 import hashlib
 import logging
+from datetime import datetime, timezone
 
 from graphics.assets import load_icon_image
 from utils.formatting import parse_time
@@ -62,7 +62,8 @@ class AssetService:
 
         try:
             return await self.cache.get("icons:maps5", 7 * 86400, fetch)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Agent and rank icon catalog unavailable (%s); trying the older saved copy", exc)
             return await self.cache.get("icons:maps2", None, fetch)
 
     async def icon_img(self, url, size):
@@ -113,7 +114,8 @@ class AssetService:
         if not agent_id:
             try:
                 catalog = await self.icon_maps()
-            except Exception:
+            except Exception as exc:
+                logger.warning("Agent catalog unavailable for %s's icon: %s", agent_name, exc)
                 catalog = {}
             by_name = {name.casefold(): uuid for uuid, name in catalog.get("agent_names", {}).items()}
             agent_id = by_name.get(str(agent_name).casefold())
@@ -125,7 +127,8 @@ class AssetService:
         """Splash art path for a map, looked up by name in the map catalog, falling back to its ID."""
         try:
             catalog = await self.map_catalog()
-        except Exception:
+        except Exception as exc:
+            logger.warning("Map catalog unavailable for %s's art: %s", map_name, exc)
             catalog = []
         by_name = {str(item.get("displayName", "")).casefold(): item.get("uuid") for item in catalog or []}
         map_uuid = by_name.get(str(map_name).casefold()) or map_id

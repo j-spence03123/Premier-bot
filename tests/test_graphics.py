@@ -2,14 +2,15 @@ from io import BytesIO
 
 from PIL import Image
 
-from graphics.lineup import render_lineup_card
 from graphics.help_card import render_help_card
+from graphics.lineup import render_lineup_card
 from graphics.match_card import _assign_unique_tags, _build_tracked, draw_play_result
-from graphics.recent_scoreboard import render_recent_scoreboard
-from graphics.round_strip import ROUND_STRIP_HEIGHT, round_results as _round_results
-from graphics.player_history import rank_summary, render_player_history
 from graphics.playbook_card import render_playbook_card, render_strategy_card
+from graphics.player_history import rank_summary, render_player_history
 from graphics.rank_change import draw_rank_change_card
+from graphics.recent_scoreboard import render_recent_scoreboard
+from graphics.round_strip import ROUND_STRIP_HEIGHT
+from graphics.round_strip import round_results as _round_results
 from graphics.schedule import render_schedule_card
 
 

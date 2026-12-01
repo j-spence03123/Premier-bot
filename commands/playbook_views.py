@@ -1,11 +1,14 @@
 """Interactive, read-only browsing for playbook strategies."""
 
+import logging
 import math
 
 import discord
 
 from services.playbook_service import _url
 from services.playbook_store import PlaybookDataError
+
+logger = logging.getLogger(__name__)
 
 
 def _safe(value):
@@ -208,6 +211,7 @@ class PlaybookView(discord.ui.View):
                 try:
                     image, included_diagram = await self.diagram_renderer(strategy, page_text)
                 except Exception:
+                    logger.warning("Playbook strategy card failed to render", exc_info=True)
                     image = None
                     included_diagram = False
                 if generation != self._generation:

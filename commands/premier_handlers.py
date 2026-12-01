@@ -1,18 +1,19 @@
 """Premier schedule, results and scouting. Each handler takes the CommandContext first."""
 from __future__ import annotations
-import logging
-from zoneinfo import ZoneInfo
-from zoneinfo import ZoneInfoNotFoundError
-import asyncio
-from datetime import datetime
-import discord
-import json
-from urllib.parse import quote
-from datetime import timedelta
-from datetime import timezone
-import time
 
+import asyncio
+import json
+import logging
+import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import discord
+
+from commands.errors import log_command_error
 from commands.scoreboard_view import ScoreboardView
+from services.valorant_api import is_not_found
 from utils.formatting import discord_timestamp, parse_time
 from utils.premier_seasons import extract_premier_seasons
 
@@ -64,7 +65,7 @@ async def setschedule(ctx, interaction, days='', local_time='', timezone_name=''
         configs = ctx.state.load_queue_schedules()
         configs[str(interaction.guild_id)] = {'days': sorted(day_values), 'time': parsed_time.strftime('%H:%M'), 'timezone': zone.key, 'channel_id': target.id, 'last_reminder_date': None}
         ctx.state.save_queue_schedules(configs)
-    day_names = ', '.join((weekdays[d] for d in sorted(set(day_values))))
+    day_names = ', '.join(weekdays[d] for d in sorted(set(day_values)))
     await interaction.response.send_message(f"Reminders set for {day_names} at {parsed_time.strftime('%H:%M')} {zone.key} in {target.mention}, 30 minutes before queue.", ephemeral=True)
 
 async def testreminder(ctx, interaction, channel=None):
@@ -83,13 +84,13 @@ async def testreminder(ctx, interaction, channel=None):
         try:
             zone = ZoneInfo(config['timezone'])
             hour, minute = map(int, config['time'].split(':'))
-            days = ', '.join((('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[d] for d in config['days']))
+            days = ', '.join(('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[d] for d in config['days'])
             label = f'Test reminder · {days} at {hour:02d}:{minute:02d} {zone.key}'
         except (KeyError, ValueError, ZoneInfoNotFoundError):
             pass
     await interaction.response.defer(ephemeral=True)
     embed, picked_user_ids, lineup_file = await ctx.build_lineup_reminder(label, 'This is a test reminder.', interaction.guild)
-    mentions = ' '.join((f'<@{uid}>' for uid in picked_user_ids))
+    mentions = ' '.join(f'<@{uid}>' for uid in picked_user_ids)
     content = 'Test queue reminder. Players with agent picks:' + (f' {mentions}' if mentions else ' Nobody has picked an agent yet.')
     send_args = {'content': content, 'embed': embed, 'allowed_mentions': discord.AllowedMentions(users=[discord.Object(id=uid) for uid in picked_user_ids])}
     if lineup_file:
@@ -106,6 +107,7 @@ async def results(ctx, interaction, days=7):
             return await interaction.followup.send(f'No Premier matches in the last {days} days.')
         pairs = await ctx.premier.load_summaries(recent[:10])
     except Exception as e:
+        log_command_error("/results", e)
         return await interaction.followup.send(f"Couldn't fetch results: {e}")
     embed = discord.Embed(title=f"{ctx.settings.team_name or 'Premier'} results, last {days} days", colour=16729685)
     wins = 0
@@ -131,6 +133,7 @@ async def mapresults(ctx, interaction, map_name, limit=3):
     try:
         pairs = await ctx.premier.load_summaries((await ctx.history.history())[:25])
     except Exception as e:
+        log_command_error("/mapresults", e)
         return await interaction.followup.send(f"Couldn't fetch results: {e}")
     on_map = [(m, s) for m, s in pairs if 'error' not in s and s['map'].lower() == map_name.lower()]
     if not on_map:
@@ -151,6 +154,7 @@ async def findteam(ctx, interaction, riot_name, riot_tag):
         data = await ctx.api.get(f'/valorant/v2/premier/players/{ctx.settings.affinity}/{quote(riot_name)}/{quote(riot_tag)}')
         await interaction.followup.send(f'```json\n{json.dumps(data, indent=1)[:1800]}\n```')
     except Exception as e:
+        log_command_error("/findteam", e)
         await interaction.followup.send(str(e)[:1800])
 
 async def scout(ctx, interaction, team_name, team_tag, acts=1):
@@ -163,11 +167,13 @@ async def scout(ctx, interaction, team_name, team_tag, acts=1):
     try:
         try:
             team = await ctx.api.cached(team_v2_endpoint, 86400)
-        except Exception:
+        except Exception as exc:
+            logger.info("Premier v2 team lookup failed for %s#%s (%s); trying v1", team_name, team_tag, exc)
             team = await ctx.api.cached(team_endpoint, 86400)
         premier_season_data = await ctx.api.cached(f'/valorant/v1/premier/seasons/{ctx.settings.affinity}', 86400)
         act_list = await ctx.assets.acts()
     except Exception as exc:
+        log_command_error("/scout", exc)
         return await interaction.followup.send(f"Couldn't look up **{team_name}#{team_tag}**: {str(exc)[:300]}")
     selected_acts = act_list[:acts]
     if not selected_acts:
@@ -193,10 +199,9 @@ async def scout(ctx, interaction, team_name, team_tag, acts=1):
                 data = await ctx.api.get(team_endpoint + '/history', season=season['id'])
                 return data.get('league_matches', []) if isinstance(data, dict) else data
             except Exception as exc:
-                message = str(exc)
-                if '404' in message and 'Premier Team not found' in message:
+                if is_not_found(exc):  # the team didn't play Premier that season
                     return []
-                logger.warning(f"Scout history lookup failed for season {season['id']}: {message}")
+                logger.warning(f"Scout history lookup failed for season {season['id']}: {exc}")
                 return []
         return await ctx.cache.get(cache_key, 86400, fetch_history)
     history_lists = await asyncio.gather(*(season_history(season) for season in premier_seasons))
@@ -216,7 +221,7 @@ async def scout(ctx, interaction, team_name, team_tag, acts=1):
             match_records.setdefault(str(match_id), match)
     matches = list(match_records.values())
     if not matches:
-        act_names = ', '.join((act['name'] for act in selected_acts))
+        act_names = ', '.join(act['name'] for act in selected_acts)
         return await interaction.followup.send(f'No Premier matches found for **{team_name}#{team_tag}** during {act_names}.')
     detail_gate = asyncio.Semaphore(1)
 
@@ -264,7 +269,7 @@ async def scout(ctx, interaction, team_name, team_tag, acts=1):
             if agent != '?':
                 record['agents'][agent] = record['agents'].get(agent, 0) + 1
     total = len(summaries)
-    act_names = ', '.join((act['name'] for act in selected_acts))
+    act_names = ', '.join(act['name'] for act in selected_acts)
     embed = discord.Embed(title=f'Premier scout · {team_name}#{team_tag}', description=f'**Record:** {wins}W–{total - wins}L · **Win rate:** {wins / total:.0%}\nBased on {total} detailed matches across {len(selected_acts)} VALORANT act(s): {act_names}.', colour=16729685)
     for map_name, record in sorted(maps.items(), key=lambda item: item[0].casefold()):
         picks = sorted(record['agents'].items(), key=lambda item: (-item[1], item[0].casefold()))

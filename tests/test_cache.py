@@ -85,8 +85,9 @@ async def test_pruning_keeps_permanent_values_and_recent_stale_entries(tmp_path)
 
 @pytest.mark.asyncio
 async def test_cached_api_reuses_fresh_responses_per_path_and_params(tmp_path):
-    from unittest.mock import AsyncMock
     from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
     from services.valorant_api import CachedApi
 
     henrik = SimpleNamespace(get=AsyncMock(return_value={"rank": 1}))

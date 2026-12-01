@@ -1,8 +1,8 @@
 """Agent picks for each Premier map and the planned lineup card."""
 
 import asyncio
-from datetime import datetime, timezone
 import logging
+from datetime import datetime, timezone
 
 import discord
 

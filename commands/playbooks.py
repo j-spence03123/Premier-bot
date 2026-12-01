@@ -2,10 +2,11 @@
 import discord
 from discord import app_commands
 from discord.ext import commands
+
+from commands import playbook_handlers
 from commands.autocomplete import choices
 from commands.context import CommandContext
 
-from commands import playbook_handlers
 
 class PlaybooksCog(commands.Cog):
     def __init__(self, runtime: CommandContext):

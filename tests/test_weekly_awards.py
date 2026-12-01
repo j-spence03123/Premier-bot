@@ -5,7 +5,7 @@ from PIL import Image
 from graphics.weekly_recap import draw_weekly_recap
 from services.clutch_store import match_clutches, player_clutches, record_match
 from services.weekly_awards import build_awards
-from services.weekly_recap import RECAP_ZONE, build_week, window_rank_swing
+from services.weekly_stats import RECAP_ZONE, build_week, window_rank_swing
 
 START = datetime(2026, 11, 22, 20, tzinfo=RECAP_ZONE)
 END = START + timedelta(days=7)

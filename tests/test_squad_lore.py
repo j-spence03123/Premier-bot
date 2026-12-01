@@ -9,7 +9,6 @@ from commands import squad_lore as commands
 from services.match_images import MatchImageService
 from services.squad_lore import BETWEEN_SAME_CALLBACK, prepare_squad_context, remember_squad_callback
 
-
 START = datetime(2026, 11, 18, tzinfo=timezone.utc)
 
 

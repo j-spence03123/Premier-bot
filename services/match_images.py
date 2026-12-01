@@ -1,13 +1,14 @@
 """Load assets and render match and rank announcement images."""
 
-import logging
 import asyncio
+import logging
 
 import discord
 
 from graphics.match_card import draw_play_result
 from graphics.rank_change import draw_rank_change_card
-from services.ai_recap import generate_recap, local_matchfeed_recap, recap_with_deadline
+from services.ai_recap import generate_recap, recap_with_deadline
+from services.local_recap import local_matchfeed_recap
 from services.squad_lore import squad_callback_used
 
 logger = logging.getLogger(__name__)

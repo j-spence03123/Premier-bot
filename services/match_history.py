@@ -1,7 +1,10 @@
 """VALORANT match and Premier history retrieval."""
 
 import asyncio
+import logging
 from urllib.parse import quote
+
+logger = logging.getLogger(__name__)
 
 
 async def cached_match_detail(cached, match_detail, match_id, region):
@@ -44,13 +47,15 @@ class MatchHistoryService:
         )
         try:
             return await self.cached_api(v2, 3600)
-        except Exception:
+        except Exception as exc:
+            logger.info("Premier v2 team lookup failed (%s); trying the v1 team index", exc)
             return await self.cached_api(self.team_path(), 3600)
 
     async def team_members(self):
         try:
             team = await self.team_data()
-        except Exception:
+        except Exception as exc:
+            logger.warning("Premier team lookup failed (%s); using the ROSTER setting", exc)
             if self.roster:
                 return {entry.lower() for entry in self.roster}
             raise
@@ -135,9 +140,9 @@ class MatchHistoryService:
             matches = data.get("league_matches", []) if isinstance(data, dict) else data
             if matches:
                 return sorted(matches, key=lambda match: match.get("started_at") or "", reverse=True)
-        except Exception:
+        except Exception as exc:
             # Team-index misses fall back to the individual player histories.
-            pass
+            logger.info("Premier team history unavailable (%s); using player histories", exc)
         return await self.history_from_players()
 
     async def match_detail(self, match_id, region=None):

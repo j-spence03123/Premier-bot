@@ -2,7 +2,6 @@ from datetime import datetime, timedelta, timezone
 
 from services.matchfeed import next_matchfeed_counts
 
-
 BASE = datetime(2026, 11, 17, 18, tzinfo=timezone.utc)
 PLAYERS = [
     {"puuid": "player", "name": "Player", "tag": "TEST"},

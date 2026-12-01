@@ -3,7 +3,6 @@
 from datetime import datetime, timezone
 from typing import Literal
 
-
 MAX_SMURFS = 2
 AccountSlot = Literal["Main", "Smurf 1", "Smurf 2"]
 

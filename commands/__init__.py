@@ -2,11 +2,11 @@
 
 from .administration import AdministrationCog
 from .agents import AgentsCog
-from .matches import MatchesCog
-from .players import PlayersCog
-from .playbooks import PlaybooksCog
-from .premier import PremierCog
 from .context import CommandContext
+from .matches import MatchesCog
+from .playbooks import PlaybooksCog
+from .players import PlayersCog
+from .premier import PremierCog
 
 COG_TYPES = (PremierCog, MatchesCog, PlayersCog, AgentsCog, PlaybooksCog, AdministrationCog)
 

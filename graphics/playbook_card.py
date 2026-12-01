@@ -1,7 +1,7 @@
 """Render normalized tactical markers over a supplied top-down map image."""
 
-import math
 import io
+import math
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError

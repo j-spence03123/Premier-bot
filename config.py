@@ -1,12 +1,10 @@
 """Application settings loaded from the process environment or a local .env file."""
 
-from dataclasses import dataclass
 import os
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Tuple
 
 from dotenv import load_dotenv
-
 
 REGIONS = ("eu", "na", "ap", "kr", "latam", "br")
 DEFAULT_COMPETITIVE_MAPS = ("Abyss", "Bind", "Corrode", "Haven", "Lotus", "Summit", "Sunset")
@@ -16,12 +14,12 @@ DEFAULT_COMPETITIVE_MAPS = ("Abyss", "Bind", "Corrode", "Haven", "Lotus", "Summi
 class Settings:
     discord_token: str
     henrik_api_key: str
-    team_id: Optional[str]
+    team_id: str | None
     team_name: str
     team_tag: str
-    roster: Tuple[str, ...]
+    roster: tuple[str, ...]
     affinity: str
-    guild_id: Optional[str]
+    guild_id: str | None
     api_base: str
     cache_file: Path
     queue_schedule_file: Path
@@ -38,14 +36,14 @@ class Settings:
     announced_updates_file: Path
     icon_dir: Path
     font_dir: Path
-    groq_api_key: Optional[str]
+    groq_api_key: str | None
     groq_model: str
     groq_recap_model: str
-    anthropic_api_key: Optional[str]
+    anthropic_api_key: str | None
     recap_provider: str
     claude_recap_model: str
     claude_recap_effort: str
-    competitive_maps: Tuple[str, ...]
+    competitive_maps: tuple[str, ...]
 
 
 def load_settings(environ=None) -> Settings:

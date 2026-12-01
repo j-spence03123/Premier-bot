@@ -9,7 +9,6 @@ from urllib.parse import parse_qs, urlsplit
 import aiohttp
 from yarl import URL
 
-
 PLAYBOOK_TEMPLATE = """Playbook\tAbyss\tAttack\tA Split
 Description\tSplit A through main and mid.
 Step\tSmoke heaven before entering from main.

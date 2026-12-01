@@ -3,5 +3,10 @@ line-length = 120
 extend-exclude = ["assets", "icons"]
 
 [lint]
-# Correctness checks plus pyflakes (unused imports and variables, undefined names).
-select = ["E9", "F"]
+# Correctness (E9, F), likely bugs (B), syntax for the target Python version (UP) and import order (I).
+select = ["E9", "F", "B", "UP", "I"]
+# zip() without strict=: most calls pair lists built together, and strict=True could change behaviour.
+ignore = ["B905"]
+
+[lint.isort]
+known-first-party = ["app", "bot", "commands", "config", "graphics", "models", "services", "utils"]
