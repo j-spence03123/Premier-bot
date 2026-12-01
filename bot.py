@@ -13,16 +13,16 @@ from config import REGIONS, SETTINGS
 from commands import (install_command_cogs, player_handlers)
 from commands.context import CommandContext
 from commands.recent import recent_scoreboard_view as make_recent_scoreboard_view
-from graphics.assets import load_icon_image
 from graphics.lineup import render_lineup_card
 from graphics.match_card import draw_play_result
 from graphics.playbook_card import render_playbook_card, render_strategy_card
 from graphics.rank_change import draw_rank_change_card
 from graphics.schedule import render_schedule_card
 from graphics.scoreboard import draw_scoreboard
-from services import (background_tasks, match_images, asset_helpers, premier_helpers, discord_helpers,
+from services import (background_tasks, match_images, premier_helpers, discord_helpers,
                       account_helpers, agent_helpers, playbook_helpers)
 from services.bot_state import BotState
+from services.assets import AssetService
 from services.update_notes import announce_update_notes
 from services.cache import JsonCache
 from services.ai_recap import CLAUDE_RECAP_DEADLINE_SECONDS, RECAP_DEADLINE_SECONDS, generate_recap
@@ -85,6 +85,7 @@ class BotClient(commands.Bot):
         timeout = aiohttp.ClientTimeout(total=15, connect=5)
         self.http_session = aiohttp.ClientSession(timeout=timeout, connector=aiohttp.TCPConnector(limit=20, ttl_dns_cache=300))
         api_client.bind_session(self.http_session)
+        assets.bind_session(self.http_session)
         self.queue_reminder_task = asyncio.create_task(queue_reminder_loop(), name="queue-reminders")
         self.play_session_task = asyncio.create_task(play_session_loop(), name="play-sessions")
         self.matchfeed_task = asyncio.create_task(matchfeed_loop(), name="match-feed")
@@ -122,7 +123,7 @@ cache_store = JsonCache(CACHE_FILE)
 api_client = HenrikDevClient(BASE, HENRIK_KEY, max_concurrency=3)
 claude_client = (anthropic.AsyncAnthropic(api_key=SETTINGS.anthropic_api_key, timeout=25.0, max_retries=1)
                  if SETTINGS.anthropic_api_key and SETTINGS.recap_provider == "claude" else None)
-_icon_locks = {}
+assets = AssetService(cache_store, ICON_DIR)
 
 
 # ---------- API helpers ----------
@@ -175,20 +176,12 @@ def summarise(detail: dict, members: set, premier_team_id=None, premier_team_nam
     )
 
 
-async def icon_maps():
-    return await asset_helpers.icon_maps(cached=cached, client=client)
-
-
-async def icon_img(url, size):
-    return await asset_helpers.icon_img(url, size, ICON_DIR=ICON_DIR, _icon_locks=_icon_locks, client=client, load_icon_image=load_icon_image)
-
-
 async def current_rank(name, tag):
     return await premier_helpers.current_rank(name, tag, AFFINITY=AFFINITY, cached_api=cached_api)
 
 
 async def render_scoreboard(s, filename):
-    return await premier_helpers.render_scoreboard(s, filename, current_rank=current_rank, draw_scoreboard=draw_scoreboard, icon_img=icon_img, icon_maps=icon_maps)
+    return await premier_helpers.render_scoreboard(s, filename, current_rank=current_rank, draw_scoreboard=draw_scoreboard, icon_img=assets.icon_img, icon_maps=assets.icon_maps)
 
 
 async def load_summaries(matches):
@@ -204,16 +197,8 @@ def season_maps():
     return premier_helpers.season_maps(load_season=load_season)
 
 
-async def valorant_map_catalog():
-    return await asset_helpers.valorant_map_catalog(cached=cached, client=client)
-
-
-async def map_background_path(map_uuid, map_name='Unknown'):
-    return await asset_helpers.map_background_path(map_uuid, map_name, ICON_DIR=ICON_DIR, client=client)
-
-
 async def schedule_card_file(season, today):
-    return await premier_helpers.schedule_card_file(season, today, map_background_path=map_background_path, render_schedule_card=render_schedule_card, valorant_map_catalog=valorant_map_catalog)
+    return await premier_helpers.schedule_card_file(season, today, map_background_path=assets.map_background_path, render_schedule_card=render_schedule_card, valorant_map_catalog=assets.map_catalog)
 
 
 load_queue_schedules = state.load_queue_schedules
@@ -327,8 +312,8 @@ async def weekly_recap_loop():
         affinity=AFFINITY,
         groq_api_key=SETTINGS.groq_api_key,
         groq_model=SETTINGS.groq_model,
-        map_art=weekly_map_art,
-        agent_art=weekly_agent_art,
+        map_art=assets.map_art,
+        agent_art=assets.agent_art,
         load_clutches=state.load_clutches,
         peek_detail=peek_match_detail,
     )
@@ -347,37 +332,12 @@ def peek_match_detail(match_id):
     return entry.get("data") if isinstance(entry, dict) else None
 
 
-async def weekly_agent_art(agent_id, agent_name):
-    """Agent icon image for the weekly award tiles, looked up by name when the ID is missing."""
-    if not agent_id:
-        try:
-            catalog = await icon_maps()
-        except Exception:
-            catalog = {}
-        by_name = {name.casefold(): uuid for uuid, name in catalog.get("agent_names", {}).items()}
-        agent_id = by_name.get(str(agent_name).casefold())
-    if not agent_id:
-        return None
-    return await icon_img(f"https://media.valorant-api.com/agents/{agent_id}/displayicon.png", 112)
-
-
-async def weekly_map_art(map_id, map_name):
-    """Splash art path for a map, looked up by name in the map catalog, falling back to its ID."""
-    try:
-        catalog = await valorant_map_catalog()
-    except Exception:
-        catalog = []
-    by_name = {str(item.get('displayName', '')).casefold(): item.get('uuid') for item in catalog or []}
-    map_uuid = by_name.get(str(map_name).casefold()) or map_id
-    return await map_background_path(map_uuid, map_name) if map_uuid else None
-
-
 async def preview_weekly_recap(guild, previous=False):
     return await weekly_recap.preview_weekly_recap(
         guild, now=datetime.now(timezone.utc), previous=previous, load_accounts=load_accounts,
         load_weekly_recaps=load_weekly_recaps, load_matchfeeds=load_matchfeeds, cached_api=cached_api,
-        is_cached=api_is_cached, map_art=weekly_map_art, history=history, load_summaries=load_summaries, affinity=AFFINITY,
-        agent_art=weekly_agent_art, load_clutches=state.load_clutches, peek_detail=peek_match_detail,
+        is_cached=api_is_cached, map_art=assets.map_art, history=history, load_summaries=load_summaries, affinity=AFFINITY,
+        agent_art=assets.agent_art, load_clutches=state.load_clutches, peek_detail=peek_match_detail,
         http_session=client.http_session, groq_api_key=SETTINGS.groq_api_key, groq_model=SETTINGS.groq_model,
     )
 
@@ -387,8 +347,8 @@ async def play_match_image(detail, queued_players, all_teammates, representative
     return await match_images.play_match_image(
         detail, queued_players, all_teammates, representative, summary_players, tone,
         footer=footer, recap_context=recap_context, discord_names=discord_names, squad_context=squad_context,
-        map_background_path=map_background_path,
-        icon_maps=icon_maps, icon_img=icon_img,
+        map_background_path=assets.map_background_path,
+        icon_maps=assets.icon_maps, icon_img=assets.icon_img,
         session=client.http_session, api_key=SETTINGS.groq_api_key, model=SETTINGS.groq_recap_model,
         generate_recap=functools.partial(generate_recap, claude_client=claude_client,
                                          claude_model=SETTINGS.claude_recap_model,
@@ -402,13 +362,13 @@ async def rank_change_image(player_name, from_id, from_name, to_id, to_name, dir
                             from_rr=None, to_rr=None, rr_change=None, *, context=None):
     return await match_images.rank_change_image(
         player_name, from_id, from_name, to_id, to_name, direction, from_rr, to_rr, rr_change, context=context,
-        icon_maps=icon_maps, icon_img=icon_img, draw_rank_change_card=draw_rank_change_card,
+        icon_maps=assets.icon_maps, icon_img=assets.icon_img, draw_rank_change_card=draw_rank_change_card,
     )
 
 
 async def recent_scoreboard_view(detail, target):
-    return await make_recent_scoreboard_view(detail, target, map_background_path=map_background_path,
-                                             icon_maps=icon_maps, icon_img=icon_img)
+    return await make_recent_scoreboard_view(detail, target, map_background_path=assets.map_background_path,
+                                             icon_maps=assets.icon_maps, icon_img=assets.icon_img)
 
 
 def resolve_player(caller, member, name, tag, region):
@@ -422,10 +382,6 @@ async def register_account(interaction, target, riot_id, region, *, smurf=False)
     return await player_handlers.register_account(interaction, target, riot_id, region, AFFINITY=AFFINITY, REGIONS=REGIONS, cached_api=cached_api, load_accounts=load_accounts, save_accounts=save_accounts, split_riot_id=split_riot_id, smurf=smurf)
 
 
-async def valorant_acts():
-    return await premier_helpers.valorant_acts(cached=cached, client=client, parse_time=parse_time)
-
-
 FALLBACK_AGENTS = [
     "Astra", "Breach", "Brimstone", "Chamber", "Clove", "Cypher", "Deadlock", "Fade", "Gekko", "Harbor",
     "Iso", "Jett", "KAY/O", "Killjoy", "Neon", "Omen", "Phoenix", "Raze", "Reyna", "Sage", "Skye",
@@ -434,7 +390,7 @@ FALLBACK_AGENTS = [
 
 
 async def agent_names():
-    return await agent_helpers.agent_names(FALLBACK_AGENTS=FALLBACK_AGENTS, icon_maps=icon_maps)
+    return await agent_helpers.agent_names(FALLBACK_AGENTS=FALLBACK_AGENTS, icon_maps=assets.icon_maps)
 
 
 load_agents = state.load_agents
@@ -465,7 +421,7 @@ async def agent_autocomplete(interaction: discord.Interaction, current: str):
 
 
 async def lineup_card_file(map_name, week_label, slots):
-    return await agent_helpers.lineup_card_file(map_name, week_label, slots, icon_img=icon_img, icon_maps=icon_maps, render_lineup_card=render_lineup_card)
+    return await agent_helpers.lineup_card_file(map_name, week_label, slots, icon_img=assets.icon_img, icon_maps=assets.icon_maps, render_lineup_card=render_lineup_card)
 
 
 playbook_service = PlaybookService(PLAYBOOK_FILE)
@@ -483,7 +439,7 @@ def find_playbook_map(maps, map_name):
 
 
 async def playbook_diagram_file(strategy):
-    return await playbook_helpers.playbook_diagram_file(strategy, PlaybookDataError=PlaybookDataError, icon_img=icon_img, playbook_service=playbook_service, render_playbook_card=render_playbook_card, valorant_map_catalog=valorant_map_catalog)
+    return await playbook_helpers.playbook_diagram_file(strategy, PlaybookDataError=PlaybookDataError, icon_img=assets.icon_img, playbook_service=playbook_service, render_playbook_card=render_playbook_card, valorant_map_catalog=assets.map_catalog)
 
 
 async def playbook_strategy_file(strategy, page_text):
@@ -514,8 +470,8 @@ def make_command_context() -> CommandContext:
         discord_display_name=discord_display_name,
         find_playbook_map=find_playbook_map,
         history=history,
-        icon_img=icon_img,
-        icon_maps=icon_maps,
+        icon_img=assets.icon_img,
+        icon_maps=assets.icon_maps,
         lineup_card_file=lineup_card_file,
         load_accounts=load_accounts,
         load_agents=load_agents,
@@ -547,13 +503,13 @@ def make_command_context() -> CommandContext:
         summarise=summarise,
         tree=tree,
         ts=ts,
-        valorant_acts=valorant_acts,
+        valorant_acts=assets.acts,
     )
 
 
 async def warm_icon_cache():
     try:
-        await icon_maps()
+        await assets.icon_maps()
     except Exception as exc:
         logger.warning(f"Could not warm icon cache: {exc}")
     else:

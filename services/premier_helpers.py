@@ -1,10 +1,8 @@
 """Feature helpers with explicitly supplied application dependencies."""
 import logging
 import asyncio
-from datetime import datetime
 import discord
 from urllib.parse import quote
-from datetime import timezone
 
 logger = logging.getLogger(__name__)
 
@@ -94,29 +92,3 @@ async def schedule_card_file(season, today, *, map_background_path, render_sched
 
 async def map_autocomplete(interaction, current, *, app_commands, season_maps):
     return [app_commands.Choice(name=m, value=m) for m in season_maps() if current.lower() in m.lower()][:25]
-
-async def valorant_acts(*, cached, client, parse_time):
-    """Return VALORANT act seasons from valorant-api.com, newest act first."""
-
-    async def fetch():
-        async with client.http_session.get('https://valorant-api.com/v1/seasons') as response:
-            response.raise_for_status()
-            body = await response.json()
-            return body.get('data', [])
-    data = await cached('valorant:acts', 86400, fetch)
-    now = datetime.now(timezone.utc)
-    acts = []
-    for item in data:
-        if not (item.get('type') or '').casefold().endswith('act'):
-            continue
-        start = parse_time(item.get('startTime'))
-        end = parse_time(item.get('endTime'))
-        if not start or not end:
-            continue
-        if start.tzinfo is None:
-            start = start.replace(tzinfo=timezone.utc)
-        if end.tzinfo is None:
-            end = end.replace(tzinfo=timezone.utc)
-        if start <= now:
-            acts.append({'id': item.get('uuid') or item.get('id'), 'name': item.get('displayName') or item.get('name') or 'VALORANT Act', 'start': start, 'end': end})
-    return sorted(acts, key=lambda act: act['start'], reverse=True)

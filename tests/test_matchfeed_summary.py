@@ -94,7 +94,7 @@ async def test_matchfeed_card_sends_registered_players_to_summary_only(monkeypat
         return BytesIO(b"png")
 
     monkeypatch.setattr(bot.client, "http_session", object(), raising=False)
-    monkeypatch.setattr(bot, "icon_img", AsyncMock(return_value=None))
+    monkeypatch.setattr(bot.assets, "icon_img", AsyncMock(return_value=None))
     monkeypatch.setattr(bot, "generate_recap", ai)
     monkeypatch.setattr(bot, "draw_play_result", render)
     card = await bot.play_match_image(detail, [friend], team, friend, summary_players=[friend])
