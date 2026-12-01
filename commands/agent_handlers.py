@@ -1,7 +1,7 @@
 """Feature command implementations; application dependencies are injected at registration."""
 from __future__ import annotations
 import discord
-from services.agent_helpers import find_lineup_week, pick_storage_key
+from services.agents import find_lineup_week, pick_storage_key
 
 async def agent_cmd(interaction, agent_name, map_name='', *, NO_MAP, agent_names, assign_agent, resolve_map):
     agent = next((n for n in await agent_names() if n.lower() == agent_name.strip().lower()), None)

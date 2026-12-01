@@ -51,7 +51,7 @@ def test_application_feature_dependency_bindings():
     modules = {name: f"commands.{name}" for name in
                ("premier_handlers", "player_handlers", "agent_handlers", "playbook_handlers", "admin_handlers")}
     modules.update({name: f"services.{name}" for name in
-                    ("discord_helpers", "account_helpers", "agent_helpers", "playbook_helpers")})
+                    ("discord_helpers", "account_helpers", "playbook_helpers")})
     source = Path(__file__).resolve().parents[1] / "bot.py"
     for call in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
         if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)

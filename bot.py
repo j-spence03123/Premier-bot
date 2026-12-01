@@ -14,13 +14,13 @@ from commands import (install_command_cogs, player_handlers)
 from commands.autocomplete import choices
 from commands.context import CommandContext
 from commands.recent import recent_scoreboard_view as make_recent_scoreboard_view
-from graphics.lineup import render_lineup_card
 from graphics.match_card import draw_play_result
 from graphics.playbook_card import render_playbook_card, render_strategy_card
 from graphics.rank_change import draw_rank_change_card
 from services import (background_tasks, match_images, discord_helpers,
-                      account_helpers, agent_helpers, playbook_helpers)
+                      account_helpers, playbook_helpers)
 from services.bot_state import BotState
+from services.agents import AgentService
 from services.assets import AssetService
 from services.update_notes import announce_update_notes
 from services.cache import JsonCache
@@ -167,7 +167,7 @@ async def discord_display_name(guild, user_id):
 
 
 async def build_lineup_reminder(title, intro, guild=None):
-    return await discord_helpers.build_lineup_reminder(title, intro, guild, current_week=current_week, discord_display_name=discord_display_name, fmt_range=fmt_range, lineup_card_file=lineup_card_file, load_agents=load_agents)
+    return await discord_helpers.build_lineup_reminder(title, intro, guild, current_week=agents.current_week, discord_display_name=discord_display_name, fmt_range=fmt_range, lineup_card_file=agents.lineup_card_file, load_agents=load_agents)
 
 
 async def queue_reminder_loop():
@@ -337,46 +337,20 @@ async def register_account(interaction, target, riot_id, region, *, smurf=False)
     return await player_handlers.register_account(interaction, target, riot_id, region, AFFINITY=AFFINITY, REGIONS=REGIONS, cached_api=cached_api, load_accounts=load_accounts, save_accounts=save_accounts, split_riot_id=split_riot_id, smurf=smurf)
 
 
-FALLBACK_AGENTS = [
-    "Astra", "Breach", "Brimstone", "Chamber", "Clove", "Cypher", "Deadlock", "Fade", "Gekko", "Harbor",
-    "Iso", "Jett", "KAY/O", "Killjoy", "Neon", "Omen", "Phoenix", "Raze", "Reyna", "Sage", "Skye",
-    "Sova", "Tejo", "Viper", "Vyse", "Waylay", "Yoru",
-]
-
-
-async def agent_names():
-    return await agent_helpers.agent_names(FALLBACK_AGENTS=FALLBACK_AGENTS, icon_maps=assets.icon_maps)
-
-
 load_agents = state.load_agents
 
 
 save_agents = state.save_agents
 
 
-def assign_agent(map_name, user_id, agent, *, guild_id=None):
-    week = agent_helpers.find_lineup_week(premier.load_season(), map_name=map_name)
-    return agent_helpers.assign_agent(map_name, user_id, agent, load_agents=load_agents,
-                                      save_agents=save_agents, week=week, guild_id=guild_id)
-
-
-def current_week():
-    return agent_helpers.current_week(load_season=premier.load_season)
-
-
-def resolve_map(text):
-    return agent_helpers.resolve_map(text, current_week=current_week, load_season=premier.load_season)
+agents = AgentService(load_agents=load_agents, save_agents=save_agents, load_season=premier.load_season, assets=assets)
 
 
 NO_MAP = "I couldn't work out the map. Pick one from the list that appears as you type, or check season.json."
 
 
 async def agent_autocomplete(interaction: discord.Interaction, current: str):
-    return await agent_helpers.agent_autocomplete(interaction, current, agent_names=agent_names, app_commands=app_commands)
-
-
-async def lineup_card_file(map_name, week_label, slots):
-    return await agent_helpers.lineup_card_file(map_name, week_label, slots, icon_img=assets.icon_img, icon_maps=assets.icon_maps, render_lineup_card=render_lineup_card)
+    return choices(await agents.names(), current)
 
 
 playbook_service = PlaybookService(PLAYBOOK_FILE)
@@ -414,9 +388,9 @@ def make_command_context() -> CommandContext:
         REGIONS=REGIONS,
         TEAM_NAME=TEAM_NAME,
         agent_autocomplete=agent_autocomplete,
-        agent_names=agent_names,
+        agent_names=agents.names,
         api=api,
-        assign_agent=assign_agent,
+        assign_agent=agents.assign,
         available_playbook_maps=available_playbook_maps,
         build_lineup_reminder=build_lineup_reminder,
         cache_store=cache_store,
@@ -427,7 +401,7 @@ def make_command_context() -> CommandContext:
         history=match_history.history,
         icon_img=assets.icon_img,
         icon_maps=assets.icon_maps,
-        lineup_card_file=lineup_card_file,
+        lineup_card_file=agents.lineup_card_file,
         load_accounts=load_accounts,
         load_agents=load_agents,
         load_matchfeeds=load_matchfeeds,
@@ -447,7 +421,7 @@ def make_command_context() -> CommandContext:
         recent_scoreboard_view=recent_scoreboard_view,
         register_account=register_account,
         render_scoreboard=premier.render_scoreboard,
-        resolve_map=resolve_map,
+        resolve_map=agents.resolve_map,
         resolve_player=resolve_player,
         save_accounts=save_accounts,
         save_agents=save_agents,

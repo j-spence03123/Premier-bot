@@ -6,7 +6,7 @@ import re
 import discord
 from services.account_registry import iter_linked_accounts
 
-from services.agent_helpers import week_pick_key
+from services.agents import week_pick_key
 from services.google_sheet_import import (
     DocImportError, PLAYBOOK_TEMPLATE, parse_lineup_sheet, parse_playbook_sheet,
 )
