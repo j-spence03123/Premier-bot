@@ -7,7 +7,6 @@ import json
 import aiohttp
 import anthropic
 import discord
-from discord import app_commands
 from discord.ext import commands
 from config import REGIONS, SETTINGS
 from commands import (install_command_cogs, player_handlers)
@@ -15,20 +14,19 @@ from commands.autocomplete import choices
 from commands.context import CommandContext
 from commands.recent import recent_scoreboard_view as make_recent_scoreboard_view
 from graphics.match_card import draw_play_result
-from graphics.playbook_card import render_playbook_card, render_strategy_card
 from graphics.rank_change import draw_rank_change_card
 from services import (background_tasks, match_images, discord_helpers,
-                      account_helpers, playbook_helpers)
+                      account_helpers)
 from services.bot_state import BotState
 from services.agents import AgentService
 from services.assets import AssetService
 from services.update_notes import announce_update_notes
 from services.cache import JsonCache
 from services.ai_recap import CLAUDE_RECAP_DEADLINE_SECONDS, RECAP_DEADLINE_SECONDS, generate_recap
-from services.json_store import JsonStoreError
 from services.match_history import MatchHistoryService
 from services.premier import PremierService
-from services.playbook_service import PlaybookDataError, PlaybookService
+from services.playbook_cards import PlaybookCards
+from services.playbook_service import PlaybookService
 from services.google_sheet_import import read_google_sheet
 from services.valorant_api import HenrikDevClient
 from services import clutch_store, weekly_recap
@@ -356,27 +354,16 @@ async def agent_autocomplete(interaction: discord.Interaction, current: str):
 playbook_service = PlaybookService(PLAYBOOK_FILE)
 
 
-async def available_playbook_maps():
-    return await playbook_helpers.available_playbook_maps(SETTINGS=SETTINGS)
+playbook_cards = PlaybookCards(playbook_service=playbook_service, assets=assets,
+                               competitive_maps=SETTINGS.competitive_maps)
+
 
 async def fetch_import_sheet(link):
     return await read_google_sheet(client.http_session, link)
 
 
-def find_playbook_map(maps, map_name):
-    return playbook_helpers.find_playbook_map(maps, map_name, playbook_service=playbook_service)
-
-
-async def playbook_diagram_file(strategy):
-    return await playbook_helpers.playbook_diagram_file(strategy, PlaybookDataError=PlaybookDataError, icon_img=assets.icon_img, playbook_service=playbook_service, render_playbook_card=render_playbook_card, valorant_map_catalog=assets.map_catalog)
-
-
-async def playbook_strategy_file(strategy, page_text):
-    return await playbook_helpers.playbook_strategy_file(strategy, page_text, playbook_diagram_file=playbook_diagram_file, render_strategy_card=render_strategy_card)
-
-
 async def playbook_map_autocomplete(interaction: discord.Interaction, current: str):
-    return await playbook_helpers.playbook_map_autocomplete(interaction, current, JsonStoreError=JsonStoreError, SETTINGS=SETTINGS, app_commands=app_commands, available_playbook_maps=available_playbook_maps)
+    return choices(await playbook_cards.menu_maps(), current)
 
 
 def make_command_context() -> CommandContext:
@@ -391,13 +378,13 @@ def make_command_context() -> CommandContext:
         agent_names=agents.names,
         api=api,
         assign_agent=agents.assign,
-        available_playbook_maps=available_playbook_maps,
+        available_playbook_maps=playbook_cards.menu_maps,
         build_lineup_reminder=build_lineup_reminder,
         cache_store=cache_store,
         cached=cached,
         cached_api=cached_api,
         discord_display_name=discord_display_name,
-        find_playbook_map=find_playbook_map,
+        find_playbook_map=playbook_cards.find_map,
         history=match_history.history,
         icon_img=assets.icon_img,
         icon_maps=assets.icon_maps,
@@ -414,7 +401,7 @@ def make_command_context() -> CommandContext:
         play_match_image=play_match_image,
         playbook_map_autocomplete=playbook_map_autocomplete,
         playbook_service=playbook_service,
-        playbook_strategy_file=playbook_strategy_file,
+        playbook_strategy_file=playbook_cards.strategy_file,
         preview_weekly_recap=preview_weekly_recap,
         read_google_sheet=fetch_import_sheet,
         rank_change_image=rank_change_image,
