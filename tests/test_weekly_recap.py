@@ -8,10 +8,10 @@ from PIL import Image
 
 from graphics.weekly_recap import draw_weekly_recap
 import services.weekly_recap as weekly_recap
-from services.weekly_recap import (PREFETCH_MAX_LEAD, RECAP_ZONE, build_week, collect_player_data, completed_week,
-                                   local_summary, next_week_end, prefetch_lead, premier_results, run_weekly_recap,
-                                   top_game_map_art, top_games, week_end_at_or_before, window_games,
-                                   window_rank_changes, window_rr)
+from services.weekly_recap import collect_player_data, run_weekly_recap, top_game_map_art
+from services.weekly_stats import (PREFETCH_MAX_LEAD, RECAP_ZONE, build_week, completed_week, local_summary,
+                                   next_week_end, prefetch_lead, premier_results, top_games, week_end_at_or_before,
+                                   window_games, window_rank_changes, window_rr)
 
 START = datetime(2026, 11, 8, 20, tzinfo=RECAP_ZONE)
 END = datetime(2026, 11, 15, 20, tzinfo=RECAP_ZONE)

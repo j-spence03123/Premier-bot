@@ -17,7 +17,7 @@ from services.json_store import JsonStoreError
 from services.match_history import cached_match_detail
 from services.matchfeed import format_match_notification, group_registered_players, next_matchfeed_counts
 from services.matchfeed_context import matchfeed_recap_context
-from services import weekly_recap
+from services import weekly_recap, weekly_stats
 from services.squad_lore import prepare_squad_context, remember_squad_callback
 from utils.formatting import parse_time
 from utils.queue_schedule import next_queue_start
@@ -555,16 +555,16 @@ class WeeklyRecapWorker(Worker):
         app = self.app
         sources = app.weekly_recap_sources()
         now = datetime.now(timezone.utc)
-        upcoming = weekly_recap.next_week_end(now)
+        upcoming = weekly_stats.next_week_end(now)
         if self.prefetched_for != upcoming:
             accounts = app.state.load_accounts()
-            lead = weekly_recap.prefetch_lead(weekly_recap.unique_account_count(accounts))
+            lead = weekly_stats.prefetch_lead(weekly_stats.unique_account_count(accounts))
             if now >= upcoming - lead and app.state.load_matchfeeds():
                 self.prefetched_for = upcoming
                 await weekly_recap.prefetch_weekly_recap(
                     accounts, cached_api=app.api.cached, is_cached=app.api.is_cached, history=app.history.history,
                     load_summaries=app.premier.load_summaries, affinity=app.settings.affinity,
-                    start=weekly_recap.week_start_for(upcoming), end=upcoming)
+                    start=weekly_stats.week_start_for(upcoming), end=upcoming)
                 now = datetime.now(timezone.utc)
         await weekly_recap.run_weekly_recap(client=self.client, now=now, save_weekly_recaps=app.state.save_weekly_recaps,
                                             **sources)
