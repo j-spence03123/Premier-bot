@@ -11,11 +11,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 from commands import install_command_cogs
-from commands.admin_handlers import HELP_SECTIONS, help_cmd
+from commands import admin_handlers
+from commands.admin_handlers import help_cmd
 
 
 @pytest.mark.asyncio
-async def test_command_cogs_preserve_all_slash_command_metadata(command_context):
+async def test_command_cogs_preserve_all_slash_command_metadata(monkeypatch, command_context):
     temporary = commands.Bot(command_prefix="!", intents=discord.Intents.none())
     def metadata(tree):
         return {command.name: (command.description,
@@ -36,7 +37,8 @@ async def test_command_cogs_preserve_all_slash_command_metadata(command_context)
     interaction = SimpleNamespace(response=SimpleNamespace(defer=AsyncMock()),
                                   followup=SimpleNamespace(send=AsyncMock()))
     render = Mock(return_value=BytesIO(b"help"))
-    await help_cmd(interaction, HELP_SECTIONS=HELP_SECTIONS, render_help_card=render, tree=temporary.tree)
+    monkeypatch.setattr(admin_handlers, "render_help_card", render)
+    await help_cmd(SimpleNamespace(tree=temporary.tree), interaction)
     managers = dict(render.call_args.args[0])["Server managers"]
     assert any(label.startswith("/squadlore set ") for label, _ in managers)
     interaction.followup.send.await_args.kwargs["file"].close()
@@ -45,7 +47,8 @@ async def test_command_cogs_preserve_all_slash_command_metadata(command_context)
 
 def test_application_feature_dependency_bindings():
     modules = {name: f"commands.{name}" for name in
-               ("premier_handlers", "player_handlers", "agent_handlers", "playbook_handlers", "admin_handlers")}
+               ("premier_handlers", "player_handlers", "agent_handlers", "playbook_handlers", "admin_handlers",
+                "matchfeed_commands", "squad_lore", "sheet_import")}
     modules.update({name: f"services.{name}" for name in
                     ("discord_helpers",)})
     root = Path(__file__).resolve().parents[1]

@@ -1,6 +1,7 @@
-"""Feature helpers with explicitly supplied application dependencies."""
+"""Discord member names and the queue reminder embed."""
 import discord
 from services.agents import pick_storage_key
+from utils.formatting import fmt_range
 
 async def discord_display_name(guild, user_id, *, client):
     member = guild.get_member(user_id) if guild else None
@@ -14,14 +15,15 @@ async def discord_display_name(guild, user_id, *, client):
             pass
     return 'Former server member'
 
-async def build_lineup_reminder(title, intro, guild=None, *, current_week, discord_display_name, fmt_range, lineup_card_file, load_agents):
+async def build_lineup_reminder(title, intro, guild=None, *, agents, display_name):
+    """(embed, picked user IDs, lineup card file) for this week's map, or no card when there is no season."""
     embed = discord.Embed(title=title, description=intro, colour=16729685)
-    week = current_week()
+    week = agents.current_week()
     if not week:
         embed.add_field(name='Lineup', value='No current map is available in season.json.', inline=False)
         return (embed, [], None)
     map_name = week['map']
-    data = load_agents()
+    data = agents.load_agents()
     picks = data.get(pick_storage_key(data, map_name, week, guild.id if guild else None), {})
     picked_user_ids = []
     lines = []
@@ -32,7 +34,7 @@ async def build_lineup_reminder(title, intro, guild=None, *, current_week, disco
         except (TypeError, ValueError):
             continue
         picked_user_ids.append(uid)
-        player_name = await discord_display_name(guild, uid)
+        player_name = await display_name(guild, uid)
         slots.append({'player': player_name, 'agent': agent, 'riot': ''})
         lines.append(f'<@{uid}> — **{agent}**')
     picked_count = len(slots)
@@ -44,6 +46,6 @@ async def build_lineup_reminder(title, intro, guild=None, *, current_week, disco
     missing = max(0, 5 - picked_count)
     embed.set_footer(text=f'{picked_count}/5 agent picks · {missing} missing')
     week_label = f"{week['label']} · {fmt_range(week['start'], week['end'])}"
-    lineup_file = await lineup_card_file(map_name, week_label, slots)
+    lineup_file = await agents.lineup_card_file(map_name, week_label, slots)
     embed.set_image(url='attachment://lineup.png')
     return (embed, picked_user_ids, lineup_file)

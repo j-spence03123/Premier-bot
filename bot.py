@@ -13,7 +13,7 @@ from commands.context import CommandContext
 from config import load_settings
 from services import background_tasks, discord_helpers, weekly_recap
 from services.update_notes import announce_update_notes
-from utils.formatting import fmt_range, parse_time
+from utils.formatting import parse_time
 from utils.queue_schedule import next_queue_start
 
 logger = logging.getLogger(__name__)
@@ -109,10 +109,8 @@ class BotClient(commands.Bot):
         return await discord_helpers.discord_display_name(guild, user_id, client=self)
 
     async def build_lineup_reminder(self, title, intro, guild=None):
-        agents = self.app.agents
-        return await discord_helpers.build_lineup_reminder(
-            title, intro, guild, current_week=agents.current_week, discord_display_name=self.display_name,
-            fmt_range=fmt_range, lineup_card_file=agents.lineup_card_file, load_agents=self.app.state.load_agents)
+        return await discord_helpers.build_lineup_reminder(title, intro, guild, agents=self.app.agents,
+                                                           display_name=self.display_name)
 
     # ---------- Background tasks ----------
     async def queue_reminder_loop(self):

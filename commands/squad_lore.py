@@ -5,19 +5,19 @@ import discord
 from services.squad_lore import MAX_ENTRIES, TRIGGERS
 
 
-async def _feed(interaction, load_matchfeeds):
+async def _feed(ctx, interaction):
     if not interaction.guild or not interaction.permissions.administrator:
         await interaction.response.send_message("Only server administrators can manage squad lore.", ephemeral=True)
         return None
-    feeds = load_matchfeeds()
+    feeds = ctx.state.load_matchfeeds()
     if str(interaction.guild_id) not in feeds:
         await interaction.response.send_message("Set up a match feed with /matchfeed first.", ephemeral=True)
         return None
     return feeds
 
 
-async def set_entry(interaction, label, trigger, player, map_name, nickname, *, load_matchfeeds, save_matchfeeds):
-    feeds = await _feed(interaction, load_matchfeeds)
+async def set_entry(ctx, interaction, label, trigger, player, map_name, nickname):
+    feeds = await _feed(ctx, interaction)
     if feeds is None:
         return
     label = " ".join(label.split())
@@ -42,15 +42,15 @@ async def set_entry(interaction, label, trigger, player, map_name, nickname, *, 
         "label": label, "kind": "nickname" if nickname else "inside joke", "trigger": trigger,
         "member_id": str(player.id) if player else None, "map": map_name or None,
     }
-    save_matchfeeds(feeds)
+    ctx.state.save_matchfeeds(feeds)
     await interaction.response.send_message(
         f"Saved **{discord.utils.escape_markdown(label)}** for **{TRIGGERS[trigger]}**.",
         ephemeral=True, allowed_mentions=discord.AllowedMentions.none(),
     )
 
 
-async def list_entries(interaction, *, load_matchfeeds):
-    feeds = await _feed(interaction, load_matchfeeds)
+async def list_entries(ctx, interaction):
+    feeds = await _feed(ctx, interaction)
     if feeds is None:
         return
     entries = feeds[str(interaction.guild_id)].get("squad_lore") or {}
@@ -67,15 +67,15 @@ async def list_entries(interaction, *, load_matchfeeds):
     await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
-async def remove_entry(interaction, label, *, load_matchfeeds, save_matchfeeds):
-    feeds = await _feed(interaction, load_matchfeeds)
+async def remove_entry(ctx, interaction, label):
+    feeds = await _feed(ctx, interaction)
     if feeds is None:
         return
     entries = feeds[str(interaction.guild_id)].get("squad_lore") or {}
     removed = entries.pop(" ".join(label.split()).casefold(), None)
     if not removed:
         return await interaction.response.send_message("No entry with that label. See /squadlore list.", ephemeral=True)
-    save_matchfeeds(feeds)
+    ctx.state.save_matchfeeds(feeds)
     await interaction.response.send_message(
         f"Removed **{discord.utils.escape_markdown(removed['label'])}**.",
         ephemeral=True, allowed_mentions=discord.AllowedMentions.none(),

@@ -58,16 +58,16 @@ async def test_admin_can_set_list_and_remove_lore_by_label_without_touching_othe
     interaction = SimpleNamespace(guild=object(), guild_id=1, permissions=SimpleNamespace(administrator=False),
                                   response=SimpleNamespace(send_message=AsyncMock()))
     save = Mock()
-    deps = {"load_matchfeeds": lambda: feeds, "save_matchfeeds": save}
-    await commands.set_entry(interaction, "Clutch  Allergy", "loss", None, "Haven", False, **deps)
+    ctx = SimpleNamespace(state=SimpleNamespace(load_matchfeeds=lambda: feeds, save_matchfeeds=save))
+    await commands.set_entry(ctx, interaction, "Clutch  Allergy", "loss", None, "Haven", False)
     save.assert_not_called()
     interaction.permissions.administrator = True
-    await commands.set_entry(interaction, "Clutch  Allergy", "loss", None, "Haven", False, **deps)
+    await commands.set_entry(ctx, interaction, "Clutch  Allergy", "loss", None, "Haven", False)
     assert feeds["1"]["squad_lore"]["clutch allergy"]["map"] == "Haven"
     assert feeds["3"]["squad_lore"] == {}
-    await commands.list_entries(interaction, load_matchfeeds=deps["load_matchfeeds"])
+    await commands.list_entries(ctx, interaction)
     assert interaction.response.send_message.await_args.kwargs["embed"].fields[0].name == "Clutch Allergy"
-    await commands.remove_entry(interaction, "clutch allergy", **deps)
+    await commands.remove_entry(ctx, interaction, "clutch allergy")
     assert not feeds["1"]["squad_lore"]
 
 

@@ -99,7 +99,7 @@ async def test_matchfeed_card_sends_registered_players_to_summary_only():
 
 @pytest.mark.asyncio
 async def test_recent_displays_full_scoreboard(monkeypatch, command_context):
-    from commands import matches
+    from commands import matches, recent
 
     friend = {"puuid": "p1", "name": "Friend", "tag": "123", "team_id": "Red"}
     teammate = {"puuid": "p2", "name": "Teammate", "tag": "123", "team_id": "Red"}
@@ -120,7 +120,7 @@ async def test_recent_displays_full_scoreboard(monkeypatch, command_context):
     monkeypatch.setattr(command_context.cache, "get", cache)
     view = SimpleNamespace(card=AsyncMock(return_value=object()))
     render = AsyncMock(return_value=view)
-    monkeypatch.setattr(matches, "recent_scoreboard_view", render)
+    monkeypatch.setattr(recent, "recent_scoreboard_view", render)
 
     cog = matches.MatchesCog(command_context)
     await cog.recent_cmd.callback(cog, interaction)

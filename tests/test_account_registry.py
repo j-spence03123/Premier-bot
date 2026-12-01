@@ -5,11 +5,17 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import discord
 
+from commands import player_handlers
 from commands.player_handlers import register_account, registered_users, unregister
 from commands.players import PlayersCog
 from services.account_registry import deduplicate_accounts, select_linked_account
 from services.bot_state import BotState
-from utils.riot_id import split_riot_id
+
+
+def context(accounts, save=None, api=None):
+    """A CommandContext stand-in with just what the account handlers use."""
+    return SimpleNamespace(state=SimpleNamespace(load_accounts=lambda: accounts, save_accounts=save or Mock()),
+                           api=SimpleNamespace(cached=api), settings=SimpleNamespace(affinity="eu"))
 
 
 def test_duplicate_cleanup_uses_legacy_order_and_timestamp():
@@ -43,8 +49,7 @@ async def test_duplicate_registration_is_rejected_case_insensitively():
     interaction = SimpleNamespace(user=SimpleNamespace(id=2), response=SimpleNamespace(defer=AsyncMock()),
                                   followup=SimpleNamespace(send=AsyncMock()))
     api, save = AsyncMock(), Mock()
-    await register_account(interaction, interaction.user, "friend#eu", "na", AFFINITY="eu", REGIONS={"eu", "na"},
-                           cached_api=api, load_accounts=lambda: accounts, save_accounts=save, split_riot_id=split_riot_id)
+    await register_account(context(accounts, save, api), interaction, interaction.user, "friend#eu", "na")
     save.assert_not_called()
     api.assert_not_awaited()
     assert "already registered" in interaction.followup.send.await_args.args[0]
@@ -57,8 +62,7 @@ async def test_registration_rechecks_puuid_after_api_lookup():
                                   followup=SimpleNamespace(send=AsyncMock()))
     api = AsyncMock(return_value={"account": {"name": "NewName", "tag": "EU", "puuid": "uuid"}})
     save = Mock()
-    await register_account(interaction, interaction.user, "NewName#EU", "eu", AFFINITY="eu", REGIONS={"eu"},
-                           cached_api=api, load_accounts=lambda: accounts, save_accounts=save, split_riot_id=split_riot_id)
+    await register_account(context(accounts, save, api), interaction, interaction.user, "NewName#EU", "eu")
     save.assert_not_called()
     assert "already registered" in interaction.followup.send.await_args.args[0]
 
@@ -69,8 +73,7 @@ async def test_registration_retains_time_when_same_user_registers_again():
     interaction = SimpleNamespace(user=SimpleNamespace(id=1), response=SimpleNamespace(defer=AsyncMock()),
                                   followup=SimpleNamespace(send=AsyncMock()))
     api = AsyncMock(return_value={"account": {"puuid": "uuid"}})
-    await register_account(interaction, interaction.user, "friend#EU", "eu", AFFINITY="eu", REGIONS={"eu"},
-                           cached_api=api, load_accounts=lambda: accounts, save_accounts=Mock(), split_riot_id=split_riot_id)
+    await register_account(context(accounts, Mock(), api), interaction, interaction.user, "friend#EU", "eu")
     assert accounts["1"]["registered_at"] == "2026-01-01T00:00:00Z"
     assert accounts["1"]["puuid"] == "uuid"
 
@@ -84,9 +87,7 @@ async def test_smurf_registration_requires_main_respects_limit_and_frees_a_slot(
     save = Mock()
 
     async def register(riot_id, smurf=True):
-        await register_account(interaction, interaction.user, riot_id, "", AFFINITY="eu", REGIONS={"eu", "na"},
-                               cached_api=api, load_accounts=lambda: accounts, save_accounts=save,
-                               split_riot_id=split_riot_id, smurf=smurf)
+        await register_account(context(accounts, save, api), interaction, interaction.user, riot_id, "", smurf=smurf)
 
     await register("First#NA")
     assert "main" in interaction.followup.send.await_args.args[0]
@@ -103,7 +104,7 @@ async def test_smurf_registration_requires_main_respects_limit_and_frees_a_slot(
     await register("NewMain#EU", smurf=False)
     assert accounts["1"]["name"] == "NewMain"
     assert select_linked_account(accounts["1"], "Smurf 2")["name"] == "Second"
-    await unregister(interaction, "FIRST#na", load_accounts=lambda: accounts, save_accounts=save)
+    await unregister(context(accounts, save), interaction, "FIRST#na")
     await register("Third#NA")
     assert select_linked_account(accounts["1"], "Smurf 2")["name"] == "Third"
 
@@ -118,30 +119,29 @@ async def test_smurf_puuid_is_checked_against_other_users_smurfs():
                                   followup=SimpleNamespace(send=AsyncMock()))
     api = AsyncMock(return_value={"account": {"name": "Renamed", "tag": "EU", "puuid": "alt-id"}})
     save = Mock()
-    await register_account(interaction, interaction.user, "Renamed#EU", "eu", AFFINITY="eu", REGIONS={"eu"},
-                           cached_api=api, load_accounts=lambda: accounts, save_accounts=save,
-                           split_riot_id=split_riot_id, smurf=True)
+    await register_account(context(accounts, save, api), interaction, interaction.user, "Renamed#EU", "eu", smurf=True)
     save.assert_not_called()
     assert "already registered to another user" in interaction.followup.send.await_args.args[0]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("administrator, other_member", [(False, False), (False, True), (True, True)])
-async def test_registersmurf_permissions(administrator, other_member):
+async def test_registersmurf_permissions(monkeypatch, administrator, other_member):
     user, member = SimpleNamespace(id=1), SimpleNamespace(id=2)
     interaction = SimpleNamespace(
         user=user, guild=object(), permissions=SimpleNamespace(administrator=administrator),
         response=SimpleNamespace(send_message=AsyncMock()),
     )
     register = AsyncMock()
-    cog = PlayersCog(SimpleNamespace())
-    cog.register_account = register
+    monkeypatch.setattr(player_handlers, "register_account", register)
+    runtime = SimpleNamespace()
+    cog = PlayersCog(runtime)
     await cog.registersmurf.callback(cog, interaction, "Alt#EU", member=member if other_member else None)
     if other_member and not administrator:
         register.assert_not_awaited()
         interaction.response.send_message.assert_awaited_once()
     else:
-        register.assert_awaited_once_with(interaction, member if other_member else user, "Alt#EU", "", smurf=True)
+        register.assert_awaited_once_with(runtime, interaction, member if other_member else user, "Alt#EU", "", smurf=True)
 
 
 @pytest.mark.asyncio
@@ -161,7 +161,7 @@ async def test_registeredusers_groups_accounts_and_excludes_other_servers():
                "smurfs": [{"name": "Alt", "tag": "NA", "region": "na"}]},
         "34": {"name": "Elsewhere", "tag": "EU"},
     }
-    await registered_users(interaction, load_accounts=lambda: accounts)
+    await registered_users(context(accounts), interaction)
     call = interaction.followup.send.await_args
     assert "<@12>\n• **Main** · Player#EU (eu)\n• **Smurf 1** · Alt#NA (na)" in call.args[0]
     assert "Elsewhere" not in call.args[0]

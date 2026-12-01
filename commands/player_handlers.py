@@ -1,4 +1,4 @@
-"""Feature command implementations; application dependencies are injected at registration."""
+"""Account registration, /rank and /player. Each handler takes the CommandContext first."""
 from __future__ import annotations
 import logging
 import asyncio
@@ -7,19 +7,23 @@ from datetime import datetime, timezone
 import discord
 from urllib.parse import quote
 from services.account_registry import MAX_SMURFS, iter_linked_accounts, matching_account, select_linked_account
+from config import REGIONS
+from graphics.player_history import render_player_history
 from graphics.rank_profile import draw_rank_profile
+from utils.riot_id import split_riot_id
+from utils.stored_matches import parse_stored
 
 logger = logging.getLogger(__name__)
 
 NO_PLAYER = "Give a name and tag (or Name#TAG), mention a member who has registered, or use /register to link your own account."
 
-async def register(interaction, riot_id, region='', *, register_account):
-    await register_account(interaction, interaction.user, riot_id, region)
+async def register(ctx, interaction, riot_id, region=''):
+    await register_account(ctx, interaction, interaction.user, riot_id, region)
 
-async def register_user(interaction, member, riot_id, region='', *, register_account):
+async def register_user(ctx, interaction, member, riot_id, region=''):
     if not interaction.guild or not interaction.permissions.administrator:
         return await interaction.response.send_message('Only server administrators can use this command.', ephemeral=True)
-    await register_account(interaction, member, riot_id, region)
+    await register_account(ctx, interaction, member, riot_id, region)
 
 def _registration_error(accounts, user_id, requested, smurf, is_self=True):
     main = accounts.get(user_id)
@@ -40,7 +44,7 @@ def _registration_error(accounts, user_id, requested, smurf, is_self=True):
     return None
 
 
-async def register_account(interaction, target, riot_id, region, *, AFFINITY, REGIONS, cached_api, load_accounts, save_accounts, split_riot_id, smurf=False):
+async def register_account(ctx, interaction, target, riot_id, region, *, smurf=False):
     await interaction.response.defer(ephemeral=True)
     parts = split_riot_id(riot_id)
     if not parts:
@@ -48,16 +52,16 @@ async def register_account(interaction, target, riot_id, region, *, AFFINITY, RE
     name, tag = parts
     user_id = str(target.id)
     is_self = target.id == interaction.user.id
-    accounts = load_accounts()
+    accounts = ctx.state.load_accounts()
     main = accounts.get(user_id) or {}
-    default_region = (main.get("region") or AFFINITY) if smurf else AFFINITY
+    default_region = (main.get("region") or ctx.settings.affinity) if smurf else ctx.settings.affinity
     reg = region.lower() if region.lower() in REGIONS else default_region
     requested = {'name': name, 'tag': tag, 'region': reg}
     if error := _registration_error(accounts, user_id, requested, smurf, is_self):
         return await interaction.followup.send(error)
     data = None
     try:
-        data = await cached_api(f'/valorant/v3/mmr/{reg}/pc/{quote(name)}/{quote(tag)}', 300)
+        data = await ctx.api.cached(f'/valorant/v3/mmr/{reg}/pc/{quote(name)}/{quote(tag)}', 300)
     except Exception as e:
         if '404' in str(e):
             return await interaction.followup.send(f"Couldn't find {name}#{tag} in {reg}. Check the spelling and region.")
@@ -70,7 +74,7 @@ async def register_account(interaction, target, riot_id, region, *, AFFINITY, RE
     requested['tag'] = resolved.get('tag') or tag
     if resolved.get('puuid'):
         requested['puuid'] = resolved['puuid']
-    accounts = load_accounts()
+    accounts = ctx.state.load_accounts()
     if error := _registration_error(accounts, user_id, requested, smurf, is_self):
         return await interaction.followup.send(error)
     previous = accounts.get(user_id)
@@ -78,7 +82,7 @@ async def register_account(interaction, target, riot_id, region, *, AFFINITY, RE
         requested["registered_at"] = datetime.now(timezone.utc).isoformat()
         smurfs = [*previous.get("smurfs", []), requested]
         accounts[user_id] = {**previous, "smurfs": smurfs}
-        save_accounts(accounts)
+        ctx.state.save_accounts(accounts)
         message = f"Registered **{requested['name']}#{requested['tag']}** ({reg}) as smurf {len(smurfs)} of {MAX_SMURFS}"
         message += "." if is_self else f" for <@{target.id}>."
         return await interaction.followup.send(message, allowed_mentions=discord.AllowedMentions.none())
@@ -87,7 +91,7 @@ async def register_account(interaction, target, riot_id, region, *, AFFINITY, RE
     if previous and previous.get("smurfs"):
         requested["smurfs"] = previous["smurfs"]
     accounts[user_id] = requested
-    save_accounts(accounts)
+    ctx.state.save_accounts(accounts)
     tier = ((data or {}).get('current') or {}).get('tier') or {} if isinstance(data, dict) else {}
     msg = f'Registered **{name}#{tag}** ({reg})'
     msg += '.' if is_self else f' for {target.display_name}.'
@@ -96,8 +100,8 @@ async def register_account(interaction, target, riot_id, region, *, AFFINITY, RE
     msg += '\nNow /rank and /player work without typing your name.' if is_self else '\nThey can now use /rank and /player without typing their name.'
     await interaction.followup.send(msg)
 
-async def unregister(interaction, riot_id="", *, load_accounts, save_accounts):
-    accounts = load_accounts()
+async def unregister(ctx, interaction, riot_id=""):
+    accounts = ctx.state.load_accounts()
     user_id = str(interaction.user.id)
     main = accounts.get(user_id)
     if main is None:
@@ -115,11 +119,11 @@ async def unregister(interaction, riot_id="", *, load_accounts, save_accounts):
     else:
         accounts.pop(user_id)
         message = 'Your main account and registered smurfs were unlinked.' if main.get("smurfs") else 'Your account was unlinked.'
-    save_accounts(accounts)
+    ctx.state.save_accounts(accounts)
     await interaction.response.send_message(message, ephemeral=True)
 
-async def accounts_cmd(interaction, *, load_accounts):
-    accounts = load_accounts()
+async def accounts_cmd(ctx, interaction):
+    accounts = ctx.state.load_accounts()
     if not accounts:
         return await interaction.response.send_message('Nobody has registered yet. Use /register.')
     lines = []
@@ -133,13 +137,13 @@ async def accounts_cmd(interaction, *, load_accounts):
     await interaction.response.send_message('\n'.join(lines)[:1900], allowed_mentions=discord.AllowedMentions.none())
 
 
-async def registered_users(interaction, member=None, *, load_accounts):
+async def registered_users(ctx, interaction, member=None):
     guild = interaction.guild
     if not guild:
         return await interaction.response.send_message("Use /registeredusers in a server.", ephemeral=True)
     await interaction.response.defer(ephemeral=True)
     accounts_by_user = {}
-    for uid, account, smurf in iter_linked_accounts(load_accounts()):
+    for uid, account, smurf in iter_linked_accounts(ctx.state.load_accounts()):
         if uid.isdecimal() and (member is None or uid == str(member.id)):
             accounts_by_user.setdefault(int(uid), []).append((account, smurf))
 
@@ -186,66 +190,66 @@ async def registered_users(interaction, member=None, *, load_accounts):
     await interaction.followup.send(page, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
-def _profile_account(caller, member, name, tag, region, account_slot, load_accounts, resolve_player):
+def _profile_account(ctx, caller, member, name, tag, region, account_slot):
     if account_slot == "Main" or name or tag:
-        return resolve_player(caller, member, name, tag, region)
-    account = select_linked_account(load_accounts().get(str((member or caller).id)), account_slot)
+        return ctx.accounts.resolve_player(caller, member, name, tag, region)
+    account = select_linked_account(ctx.state.load_accounts().get(str((member or caller).id)), account_slot)
     if account:
         return account["name"], account["tag"], region or account.get("region") or ""
     return None
 
 
-async def rank_cmd(interaction, name='', tag='', region='', member=None, *, AFFINITY, NO_PLAYER, REGIONS, cached_api, icon_maps, icon_img, load_accounts, resolve_player, account_slot="Main"):
+async def rank_cmd(ctx, interaction, name='', tag='', region='', member=None, *, account_slot="Main"):
     await interaction.response.defer()
-    if member and (not load_accounts().get(str(member.id))):
+    if member and (not ctx.state.load_accounts().get(str(member.id))):
         return await interaction.followup.send(f'{member.display_name} has not linked a Valorant account yet. They can use /register first.')
-    who = _profile_account(interaction.user, member, name, tag, region, account_slot, load_accounts, resolve_player)
+    who = _profile_account(ctx, interaction.user, member, name, tag, region, account_slot)
     if not who:
         return await interaction.followup.send(NO_PLAYER if account_slot == "Main" else f"No account is linked in {account_slot}.")
     name, tag, region = who
-    reg = region.lower() if region.lower() in REGIONS else AFFINITY
+    reg = region.lower() if region.lower() in REGIONS else ctx.settings.affinity
     try:
-        d = await cached_api(f'/valorant/v3/mmr/{reg}/pc/{quote(name)}/{quote(tag)}', 300)
+        d = await ctx.api.cached(f'/valorant/v3/mmr/{reg}/pc/{quote(name)}/{quote(tag)}', 300)
     except Exception as e:
         return await interaction.followup.send(f"Couldn't fetch rank: {str(e)[:300]}")
     cur, peak = (d.get('current') or {}, d.get('peak') or {})
     try:
-        icons = (await icon_maps()).get('tiers', {})
+        icons = (await ctx.assets.icon_maps()).get('tiers', {})
     except Exception as exc:
         logger.warning(f'Rank icon catalog unavailable: {exc}')
         icons = {}
     current_id = (cur.get('tier') or {}).get('id')
     peak_id = (peak.get('tier') or {}).get('id')
     current_icon, peak_icon = await asyncio.gather(
-        icon_img(icons.get(str(current_id)), 132), icon_img(icons.get(str(peak_id)), 132))
+        ctx.assets.icon_img(icons.get(str(current_id)), 132), ctx.assets.icon_img(icons.get(str(peak_id)), 132))
     loop = asyncio.get_running_loop()
     image = await loop.run_in_executor(None, draw_rank_profile, f'{name}#{tag}', cur, peak, current_icon, peak_icon)
     await interaction.followup.send(file=discord.File(image, filename='rank.png'))
 
-async def player_cmd(interaction, name='', tag='', mode=None, region='', member=None, *, AFFINITY, NO_PLAYER, REGIONS, cached_api, icon_img, icon_maps, load_accounts, parse_stored, render_player_history, resolve_player, account_slot="Main"):
+async def player_cmd(ctx, interaction, name='', tag='', mode=None, region='', member=None, *, account_slot="Main"):
     await interaction.response.defer()
-    if member and (not load_accounts().get(str(member.id))):
+    if member and (not ctx.state.load_accounts().get(str(member.id))):
         return await interaction.followup.send(f'{member.display_name} has not linked a Valorant account yet. They can use /register first.')
-    who = _profile_account(interaction.user, member, name, tag, region, account_slot, load_accounts, resolve_player)
+    who = _profile_account(ctx, interaction.user, member, name, tag, region, account_slot)
     if not who:
         return await interaction.followup.send(NO_PLAYER if account_slot == "Main" else f"No account is linked in {account_slot}.")
     name, tag, region = who
-    reg = region.lower() if region.lower() in REGIONS else AFFINITY
+    reg = region.lower() if region.lower() in REGIONS else ctx.settings.affinity
     mode_value = mode.value if mode else 'competitive'
     try:
-        data = await cached_api(f'/valorant/v1/stored-matches/{reg}/{quote(name)}/{quote(tag)}', 300, mode=mode_value, size=10)
+        data = await ctx.api.cached(f'/valorant/v1/stored-matches/{reg}/{quote(name)}/{quote(tag)}', 300, mode=mode_value, size=10)
     except Exception as e:
         return await interaction.followup.send(f"Couldn't fetch matches: {str(e)[:300]}")
     rows = sorted((parse_stored(m) for m in data or []), key=lambda r: r['started'] or '', reverse=True)
     if not rows:
         return await interaction.followup.send(f'No {mode_value} matches found for {name}#{tag}.')
     try:
-        mmr = await cached_api(f'/valorant/v3/mmr/{reg}/pc/{quote(name)}/{quote(tag)}', 300)
+        mmr = await ctx.api.cached(f'/valorant/v3/mmr/{reg}/pc/{quote(name)}/{quote(tag)}', 300)
     except Exception as exc:
         logger.warning(f'Player rank unavailable: {exc}')
         mmr = None
     try:
-        catalog = await icon_maps()
+        catalog = await ctx.assets.icon_maps()
     except Exception as exc:
         logger.warning(f'Player history agent catalog unavailable: {exc}')
         catalog = {}
@@ -264,10 +268,10 @@ async def player_cmd(interaction, name='', tag='', mode=None, region='', member=
         tier_url = catalog.get('tiers', {}).get(str(row.get('tier')))
         if row.get('tier') and tier_url:
             icon_urls[f"tier:{row['tier']}"] = tier_url
-    loaded = await asyncio.gather(*(icon_img(url, 68) for url in icon_urls.values()))
+    loaded = await asyncio.gather(*(ctx.assets.icon_img(url, 68) for url in icon_urls.values()))
     icons = dict(zip(icon_urls, loaded))
     tier_id = (((mmr or {}).get('current') or {}).get('tier') or {}).get('id')
-    rank_icon = await icon_img(catalog.get('tiers', {}).get(str(tier_id)), 96)
+    rank_icon = await ctx.assets.icon_img(catalog.get('tiers', {}).get(str(tier_id)), 96)
     loop = asyncio.get_running_loop()
     image = await loop.run_in_executor(None, render_player_history, name, tag, mode_value, rows, icons, mmr, rank_icon)
     await interaction.followup.send(file=discord.File(image, filename='player-history.png'))
