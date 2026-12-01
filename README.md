@@ -58,8 +58,6 @@ Set these in `.env` or the process environment. See `.env.example`.
 | `GROQ_API_KEY` | | | Weekly summaries, and match recaps when Claude is off or unavailable |
 | `GROQ_MODEL` | | `qwen/qwen3.8-27b` | Model for weekly summaries |
 | `GROQ_RECAP_MODEL` | | `openai/gpt-oss-120b` | Model for match feed recaps when Groq writes them |
-| `X_BEARER_TOKEN`, `X_USERNAME` | | | Optional X API schedule lookup |
-| `X_KEYWORD` | | `premier` | Keyword for the X schedule lookup |
 
 ## Folder structure
 

@@ -48,9 +48,6 @@ ROSTER = list(SETTINGS.roster)
 AFFINITY = SETTINGS.affinity
 GUILD_ID = SETTINGS.guild_id
 BASE = SETTINGS.api_base
-X_BEARER = SETTINGS.x_bearer
-X_USERNAME = SETTINGS.x_username
-X_KEYWORD = SETTINGS.x_keyword
 CACHE_FILE = SETTINGS.cache_file
 QUEUE_SCHEDULE_FILE = SETTINGS.queue_schedule_file
 SEASON_FILE = SETTINGS.season_file
@@ -87,7 +84,6 @@ class BotClient(commands.Bot):
         ICON_DIR.mkdir(parents=True, exist_ok=True)
         timeout = aiohttp.ClientTimeout(total=15, connect=5)
         self.http_session = aiohttp.ClientSession(timeout=timeout, connector=aiohttp.TCPConnector(limit=20, ttl_dns_cache=300))
-        self.x_session = aiohttp.ClientSession(timeout=timeout)
         api_client.bind_session(self.http_session)
         self.queue_reminder_task = asyncio.create_task(queue_reminder_loop(), name="queue-reminders")
         self.play_session_task = asyncio.create_task(play_session_loop(), name="play-sessions")
@@ -110,9 +106,9 @@ class BotClient(commands.Bot):
                 task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        for session in (getattr(self, "http_session", None), getattr(self, "x_session", None)):
-            if session and not session.closed:
-                await session.close()
+        session = getattr(self, "http_session", None)
+        if session and not session.closed:
+            await session.close()
         if claude_client is not None:
             await claude_client.close()
         await cache_store.flush_pending()
@@ -156,40 +152,12 @@ match_history = MatchHistoryService(
 )
 
 
-async def x_get(path, **params):
-    async with client.x_session.get(
-        "https://api.twitter.com/2" + path,
-        headers={"Authorization": f"Bearer {X_BEARER}"},
-        params=params,
-    ) as r:
-        body = await r.json()
-        if r.status != 200:
-            raise RuntimeError(f"X API {r.status}: {body}")
-        return body
-
-
-async def latest_schedule_tweet():
-    return await premier_helpers.latest_schedule_tweet(X_BEARER=X_BEARER, X_KEYWORD=X_KEYWORD, X_USERNAME=X_USERNAME, cached=cached, x_get=x_get)
-
-
 def ts(d, style='F'):
     return premier_helpers.ts(d, style, parse_time=parse_time)
 
 
-def team_path():
-    return match_history.team_path()
-
-
-async def team_data():
-    return await match_history.team_data()
-
-
 async def team_members():
     return await match_history.team_members()
-
-
-async def history_from_players():
-    return await match_history.history_from_players()
 
 
 async def history():
@@ -207,38 +175,12 @@ def summarise(detail: dict, members: set, premier_team_id=None, premier_team_nam
     )
 
 
-def player_table(rows):
-    return premier_helpers.player_table(rows)
-
-
-# ---------- Scoreboard image ----------
-# ---------- External image assets ----------
-
-
 async def icon_maps():
     return await asset_helpers.icon_maps(cached=cached, client=client)
 
 
 async def icon_img(url, size):
     return await asset_helpers.icon_img(url, size, ICON_DIR=ICON_DIR, _icon_locks=_icon_locks, client=client, load_icon_image=load_icon_image)
-
-
-COLS = [("ACS", 500), ("K", 565), ("D", 610), ("A", 655), ("+/-", 715), ("K/D", 780), ("ADR", 845), ("HS%", 910), ("FB", 965)]
-GREY = (150, 162, 175)
-WHITE = (240, 244, 248)
-PLAY_TAG_STYLES = {
-    "MVP": ((109, 79, 38), (255, 214, 128)),
-    "LVP": ((105, 39, 45), (255, 151, 157)),
-    "VICTIM": ((67, 68, 78), (211, 214, 224)),
-    "ACE": ((141, 91, 32), (255, 223, 132)),
-    "QUAD": ((119, 93, 33), (255, 218, 119)),
-    "ENTRY": ((39, 78, 122), (163, 205, 255)),
-    "DINK MACHINE": ((89, 59, 126), (219, 183, 255)),
-    "ASSIST KING": ((35, 100, 91), (153, 235, 214)),
-    "DAMAGE DEALER": ((137, 68, 37), (255, 187, 143)),
-    "SURVIVOR": ((48, 98, 63), (170, 237, 178)),
-    "CLUTCH": ((123, 55, 92), (255, 172, 218)),
-}
 
 
 async def current_rank(name, tag):
@@ -300,9 +242,6 @@ async def queue_reminder_loop():
 
 async def map_autocomplete(interaction: discord.Interaction, current: str):
     return await premier_helpers.map_autocomplete(interaction, current, app_commands=app_commands, season_maps=season_maps)
-
-
-WIN, LOSS, DRAW = "\u2705", "\u274c", "\u2796"
 
 
 load_accounts = state.load_accounts

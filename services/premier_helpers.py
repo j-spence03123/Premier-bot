@@ -8,27 +8,10 @@ from datetime import timezone
 
 logger = logging.getLogger(__name__)
 
-async def latest_schedule_tweet(*, X_BEARER, X_KEYWORD, X_USERNAME, cached, x_get):
-    """Newest recent tweet containing X_KEYWORD, cached for 30 minutes."""
-    if not (X_BEARER and X_USERNAME):
-        return None
-
-    async def fetch():
-        user = await x_get(f'/users/by/username/{X_USERNAME}')
-        tweets = await x_get(f"/users/{user['data']['id']}/tweets", max_results=20, exclude='retweets,replies', **{'tweet.fields': 'created_at'})
-        return next((t for t in tweets.get('data', []) if X_KEYWORD in t['text'].lower()), None)
-    return await cached('x:latest', 1800, fetch)
-
 def ts(d, style='F', *, parse_time):
     if isinstance(d, str):
         d = parse_time(d)
     return f'<t:{int(d.timestamp())}:{style}>' if d else 'unknown'
-
-def player_table(rows):
-    lines = ['Player        Agent     K/D/A     ACS ADR  HS%']
-    for r in rows:
-        lines.append(f"{r['name'][:12]:<13} {r['agent'][:9]:<9} {r['k']}/{r['d']}/{r['a']:<6} {r['acs']:<3} {r['adr']:<4} {r['hs']}%")
-    return '```\n' + '\n'.join(lines) + '\n```'
 
 async def current_rank(name, tag, *, AFFINITY, cached_api):
     """Player's current rank from the v3 MMR endpoint (cached 6 hours)."""

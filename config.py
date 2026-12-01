@@ -22,9 +22,6 @@ class Settings:
     roster: Tuple[str, ...]
     affinity: str
     guild_id: Optional[str]
-    x_bearer: Optional[str]
-    x_username: Optional[str]
-    x_keyword: str
     api_base: str
     cache_file: Path
     queue_schedule_file: Path
@@ -83,9 +80,6 @@ def load_settings(environ=None) -> Settings:
         ),
         affinity=(environ.get("AFFINITY") or "eu").strip().lower() or "eu",
         guild_id=(environ.get("GUILD_ID") or "").strip() or None,
-        x_bearer=(environ.get("X_BEARER_TOKEN") or "").strip() or None,
-        x_username=(environ.get("X_USERNAME") or "").strip() or None,
-        x_keyword=(environ.get("X_KEYWORD") or "premier").strip().lower() or "premier",
         api_base="https://api.henrikdev.xyz",
         cache_file=Path("cache.json"),
         queue_schedule_file=Path("queue_schedule.json"),
