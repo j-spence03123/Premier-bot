@@ -62,7 +62,8 @@ Set these in `.env` or the process environment. See `.env.example`.
 ## Folder structure
 
 ```
-bot.py          Entry point: Discord client, command registration, startup
+bot.py          Entry point: Discord client, startup, background tasks
+app.py          Builds the services (App) from the settings
 config.py       Settings loaded from the environment / .env
 commands/       Slash commands and their handlers and views
 services/       HenrikDev API, match feed, recaps, storage, background tasks

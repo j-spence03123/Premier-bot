@@ -72,12 +72,12 @@ async def import_lineup(interaction, sheet, runtime):
         return await interaction.response.send_message("Only server administrators can import lineups.", ephemeral=True)
     await interaction.response.defer(ephemeral=True)
     try:
-        weeks = (runtime.load_season() or {}).get("weeks", [])
+        weeks = (runtime.premier.load_season() or {}).get("weeks", [])
         if not weeks:
             raise DocImportError("No Premier weeks are configured in /schedule.")
         text = await runtime.read_google_sheet(sheet)
-        accounts = runtime.load_accounts()
-        agent_names = {name.casefold(): name for name in await runtime.agent_names()}
+        accounts = runtime.state.load_accounts()
+        agent_names = {name.casefold(): name for name in await runtime.agents.names()}
         resolved_players = {}
         map_picks = {}
         updates = {}
@@ -99,9 +99,9 @@ async def import_lineup(interaction, sheet, runtime):
             imported.append(label)
         if not updates:
             raise DocImportError("None of the map columns match the maps in /schedule.")
-        agents = runtime.load_agents()
+        agents = runtime.state.load_agents()
         agents.update(updates)
-        runtime.save_agents(agents)
+        runtime.state.save_agents(agents)
     except (DocImportError, JsonStoreError) as exc:
         return await interaction.followup.send(f"Lineup import stopped. {exc}"[:1900], ephemeral=True,
                                                allowed_mentions=discord.AllowedMentions.none())
@@ -123,13 +123,13 @@ async def import_playbook(interaction, sheet, runtime):
     await interaction.response.defer(ephemeral=True)
     try:
         strategies = parse_playbook_sheet(await runtime.read_google_sheet(sheet))
-        maps = await runtime.available_playbook_maps()
+        maps = await runtime.playbook_cards.menu_maps()
         for draft in strategies:
-            map_name = runtime.find_playbook_map(maps, draft["map"])
+            map_name = runtime.playbook_cards.find_map(maps, draft["map"])
             if not map_name:
                 raise DocImportError(f"'{draft['map']}' isn't a map in /playbook.")
             draft["map"] = map_name
-        added, skipped = runtime.playbook_service.import_strategies(strategies)
+        added, skipped = runtime.playbooks.import_strategies(strategies)
     except (DocImportError, JsonStoreError) as exc:
         return await interaction.followup.send(f"Playbook import stopped. {exc}"[:1900], ephemeral=True,
                                                allowed_mentions=discord.AllowedMentions.none())

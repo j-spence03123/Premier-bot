@@ -20,5 +20,5 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m ruff check .
-      - run: python -m compileall -q bot.py config.py commands services utils graphics tests
+      - run: python -m compileall -q app.py bot.py config.py commands services utils graphics tests
       - run: python -m pytest -q

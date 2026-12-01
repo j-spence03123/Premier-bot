@@ -106,6 +106,3 @@ def load_settings(environ=None) -> Settings:
         competitive_maps=tuple(name.strip() for name in (environ.get("COMPETITIVE_MAPS") or "").split(",")
                                if name.strip()) or DEFAULT_COMPETITIVE_MAPS,
     )
-
-
-SETTINGS = load_settings()

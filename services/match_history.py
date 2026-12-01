@@ -11,6 +11,12 @@ async def cached_match_detail(cached, match_detail, match_id, region):
     )
 
 
+def peek_match_detail(cache, match_id):
+    """Match details saved by cached_match_detail, without calling the API."""
+    entry = cache.peek(f"matchdetail:{match_id}")
+    return entry.get("data") if isinstance(entry, dict) else None
+
+
 class MatchHistoryService:
     """Retrieves match histories and details through injected API helpers."""
 

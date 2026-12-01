@@ -1,6 +1,7 @@
 """HenrikDev VALORANT API client with bounded concurrency and retries."""
 
 import asyncio
+import json
 import logging
 
 import aiohttp
@@ -74,3 +75,27 @@ class HenrikDevClient:
                 await asyncio.sleep(retry_delay)
 
         raise RuntimeError("VALORANT API request exhausted retries")
+
+
+class CachedApi:
+    """HenrikDev requests, answered from the JSON cache while the saved response is fresh."""
+
+    def __init__(self, client, cache):
+        self.client = client
+        self.cache = cache
+
+    @staticmethod
+    def _key(path, params):
+        return path + json.dumps(params, sort_keys=True)
+
+    async def get(self, path, **params):
+        """Call the API without the cache."""
+        return await self.client.get(path, **params)
+
+    def cached(self, path, ttl, **params):
+        """Awaitable response, reusing a cached copy younger than ttl seconds (None keeps it forever)."""
+        return self.cache.get(self._key(path, params), ttl, lambda: self.get(path, **params))
+
+    def is_cached(self, path, **params):
+        """True when cached() would answer without calling the API."""
+        return self.cache.is_fresh(self._key(path, params))

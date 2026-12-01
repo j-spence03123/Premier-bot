@@ -1,65 +1,32 @@
-import logging
+"""Discord client: installs the command Cogs, runs the background tasks and syncs slash commands."""
+
 import asyncio
-from datetime import datetime, timezone
-import functools
-import json
+import logging
 
 import aiohttp
-import anthropic
 import discord
 from discord.ext import commands
-from config import REGIONS, SETTINGS
-from commands import (install_command_cogs, player_handlers)
-from commands.autocomplete import choices
+
+from app import App, build_app
+from commands import install_command_cogs
 from commands.context import CommandContext
-from commands.recent import recent_scoreboard_view as make_recent_scoreboard_view
-from services import background_tasks, discord_helpers
-from services.bot_state import BotState
-from services.accounts import AccountService
-from services.agents import AgentService
-from services.assets import AssetService
+from config import load_settings
+from services import background_tasks, discord_helpers, weekly_recap
 from services.update_notes import announce_update_notes
-from services.cache import JsonCache
-from services.ai_recap import CLAUDE_RECAP_DEADLINE_SECONDS, RECAP_DEADLINE_SECONDS, generate_recap
-from services.match_history import MatchHistoryService
-from services.match_images import MatchImageService
-from services.premier import PremierService
-from services.playbook_cards import PlaybookCards
-from services.playbook_service import PlaybookService
-from services.google_sheet_import import read_google_sheet
-from services.valorant_api import HenrikDevClient
-from services import clutch_store, weekly_recap
-from utils.formatting import discord_timestamp, fmt_range, parse_time
+from utils.formatting import fmt_range, parse_time
 from utils.queue_schedule import next_queue_start
-from utils.riot_id import split_riot_id
 
 logger = logging.getLogger(__name__)
 
-TOKEN = SETTINGS.discord_token
-HENRIK_KEY = SETTINGS.henrik_api_key
-TEAM_ID = SETTINGS.team_id
-TEAM_NAME = SETTINGS.team_name
-TEAM_TAG = SETTINGS.team_tag
-ROSTER = list(SETTINGS.roster)
-AFFINITY = SETTINGS.affinity
-GUILD_ID = SETTINGS.guild_id
-BASE = SETTINGS.api_base
-CACHE_FILE = SETTINGS.cache_file
-QUEUE_SCHEDULE_FILE = SETTINGS.queue_schedule_file
-SEASON_FILE = SETTINGS.season_file
-PLAYBOOK_FILE = SETTINGS.playbook_file
-ACCOUNTS_FILE = SETTINGS.accounts_file
-AGENTS_FILE = SETTINGS.agents_file
-PLAY_SESSIONS_FILE = SETTINGS.play_sessions_file
-MATCHFEEDS_FILE = SETTINGS.matchfeeds_file
-RANKSTATES_FILE = SETTINGS.rankstates_file
-ICON_DIR = SETTINGS.icon_dir
 
-intents = discord.Intents.default()
 class BotClient(commands.Bot):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._background_tasks_started = False
+    def __init__(self, app: App, **kwargs):
+        kwargs.setdefault("command_prefix", commands.when_mentioned)
+        kwargs.setdefault("intents", discord.Intents.default())
+        kwargs.setdefault("help_command", None)
+        super().__init__(**kwargs)
+        self.app = app
+        self.http_session = None
         self._command_cogs_loaded = False
         self._background_tasks = []
         self._commands_synced = False
@@ -67,33 +34,28 @@ class BotClient(commands.Bot):
         self._icon_warm_task = None
         self._update_notes_task = None
 
+    # ---------- Lifecycle ----------
     async def setup_hook(self):
         await super().setup_hook()
-        removed = state.remove_duplicate_accounts()
+        removed = self.app.state.remove_duplicate_accounts()
         if removed:
             logger.info(f"Removed {len(removed)} duplicate account registration(s); a backup was saved.")
         if not self._command_cogs_loaded:
-            await install_command_cogs(self, make_command_context())
+            await install_command_cogs(self, CommandContext.for_bot(self.app, self))
             self._command_cogs_loaded = True
-        if self._background_tasks_started:
+        if self._background_tasks:
             return
-        ICON_DIR.mkdir(parents=True, exist_ok=True)
+        self.app.settings.icon_dir.mkdir(parents=True, exist_ok=True)
         timeout = aiohttp.ClientTimeout(total=15, connect=5)
-        self.http_session = aiohttp.ClientSession(timeout=timeout, connector=aiohttp.TCPConnector(limit=20, ttl_dns_cache=300))
-        api_client.bind_session(self.http_session)
-        assets.bind_session(self.http_session)
-        images.bind_session(self.http_session)
-        self.queue_reminder_task = asyncio.create_task(queue_reminder_loop(), name="queue-reminders")
-        self.play_session_task = asyncio.create_task(play_session_loop(), name="play-sessions")
-        self.matchfeed_task = asyncio.create_task(matchfeed_loop(), name="match-feed")
-        self.weekly_recap_task = asyncio.create_task(weekly_recap_loop(), name="weekly-recap")
+        self.http_session = aiohttp.ClientSession(
+            timeout=timeout, connector=aiohttp.TCPConnector(limit=20, ttl_dns_cache=300))
+        self.app.bind_session(self.http_session)
         self._background_tasks = [
-            self.queue_reminder_task,
-            self.play_session_task,
-            self.matchfeed_task,
-            self.weekly_recap_task,
+            asyncio.create_task(self.queue_reminder_loop(), name="queue-reminders"),
+            asyncio.create_task(self.play_session_loop(), name="play-sessions"),
+            asyncio.create_task(self.matchfeed_loop(), name="match-feed"),
+            asyncio.create_task(self.weekly_recap_loop(), name="weekly-recap"),
         ]
-        self._background_tasks_started = True
 
     async def close(self):
         tasks = list(self._background_tasks)
@@ -104,334 +66,95 @@ class BotClient(commands.Bot):
                 task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        session = getattr(self, "http_session", None)
-        if session and not session.closed:
-            await session.close()
-        if claude_client is not None:
-            await claude_client.close()
-        await cache_store.flush_pending()
+        if self.http_session and not self.http_session.closed:
+            await self.http_session.close()
+        await self.app.close()
         await super().close()
 
-
-client = BotClient(command_prefix=commands.when_mentioned, intents=intents, help_command=None)
-tree = client.tree
-state = BotState(SETTINGS)
-cache_store = JsonCache(CACHE_FILE)
-api_client = HenrikDevClient(BASE, HENRIK_KEY, max_concurrency=3)
-claude_client = (anthropic.AsyncAnthropic(api_key=SETTINGS.anthropic_api_key, timeout=25.0, max_retries=1)
-                 if SETTINGS.anthropic_api_key and SETTINGS.recap_provider == "claude" else None)
-assets = AssetService(cache_store, ICON_DIR)
-images = MatchImageService(
-    assets=assets, groq_api_key=SETTINGS.groq_api_key, groq_model=SETTINGS.groq_recap_model,
-    write_recap=functools.partial(generate_recap, claude_client=claude_client, claude_model=SETTINGS.claude_recap_model,
-                                  claude_effort=SETTINGS.claude_recap_effort),
-    recap_deadline=CLAUDE_RECAP_DEADLINE_SECONDS if claude_client else RECAP_DEADLINE_SECONDS,
-)
-
-
-# ---------- API helpers ----------
-async def api(path: str, **params):
-    return await api_client.get(path, **params)
-
-
-async def cached(key, ttl, fn):
-    return await cache_store.get(key, ttl, fn)
-
-
-def _api_cache_key(path, params):
-    return path + json.dumps(params, sort_keys=True)
-
-
-def cached_api(path, ttl, **params):
-    return cache_store.get(_api_cache_key(path, params), ttl, lambda: api(path, **params))
-
-
-def api_is_cached(path, **params):
-    """True when cached_api would answer this request without calling the API."""
-    return cache_store.is_fresh(_api_cache_key(path, params))
-
-
-match_history = MatchHistoryService(
-    cached_api, api, AFFINITY, ROSTER, TEAM_ID, TEAM_NAME, TEAM_TAG
-)
-
-
-premier = PremierService(match_history=match_history, assets=assets, cache=cache_store, cached_api=cached_api,
-                         affinity=AFFINITY, team_name=TEAM_NAME, season_file=SEASON_FILE)
-
-
-load_queue_schedules = state.load_queue_schedules
-
-
-save_queue_schedules = state.save_queue_schedules
-
-
-async def discord_display_name(guild, user_id):
-    return await discord_helpers.discord_display_name(guild, user_id, client=client)
-
-
-async def build_lineup_reminder(title, intro, guild=None):
-    return await discord_helpers.build_lineup_reminder(title, intro, guild, current_week=agents.current_week, discord_display_name=discord_display_name, fmt_range=fmt_range, lineup_card_file=agents.lineup_card_file, load_agents=load_agents)
-
-
-async def queue_reminder_loop():
-    return await background_tasks.queue_reminder_loop(
-        client=client,
-        load_queue_schedules=load_queue_schedules,
-        build_lineup_reminder=build_lineup_reminder,
-        next_queue_start=next_queue_start,
-        save_queue_schedules=save_queue_schedules,
-    )
-
-
-async def map_autocomplete(interaction: discord.Interaction, current: str):
-    return choices(premier.season_maps(), current)
-
-
-load_accounts = state.load_accounts
-
-
-save_accounts = state.save_accounts
-
-
-load_play_sessions = state.load_play_sessions
-
-
-save_play_sessions = state.save_play_sessions
-
-
-load_matchfeeds = state.load_matchfeeds
-
-
-save_matchfeeds = state.save_matchfeeds
-
-
-load_rank_states = state.load_rank_states
-
-
-save_rank_states = state.save_rank_states
-
-
-async def play_session_loop():
-    return await background_tasks.play_session_loop(
-        client=client,
-        load_play_sessions=load_play_sessions,
-        load_matchfeeds=load_matchfeeds,
-        load_accounts=load_accounts,
-        cached_api=cached_api,
-        cached=cached,
-        match_detail=match_history.match_detail,
-        parse_time=parse_time,
-        play_match_image=images.play_match_image,
-        save_play_sessions=save_play_sessions,
-        AFFINITY=AFFINITY,
-    )
-
-
-async def matchfeed_loop():
-    return await background_tasks.matchfeed_loop(
-        client=client,
-        load_matchfeeds=load_matchfeeds,
-        load_accounts=load_accounts,
-        load_rank_states=load_rank_states,
-        save_rank_states=save_rank_states,
-        cached_api=cached_api,
-        cached=cached,
-        match_detail=match_history.match_detail,
-        parse_time=parse_time,
-        play_match_image=images.play_match_image,
-        rank_change_image=images.rank_change_image,
-        save_matchfeed_progress=state.save_matchfeed_progress,
-        record_clutches=record_clutches,
-        AFFINITY=AFFINITY,
-    )
-
-
-load_weekly_recaps = state.load_weekly_recaps
-
-
-save_weekly_recaps = state.save_weekly_recaps
-
-
-async def weekly_recap_loop():
-    return await weekly_recap.weekly_recap_loop(
-        client=client,
-        load_matchfeeds=load_matchfeeds,
-        load_accounts=load_accounts,
-        load_weekly_recaps=load_weekly_recaps,
-        save_weekly_recaps=save_weekly_recaps,
-        cached_api=cached_api,
-        is_cached=api_is_cached,
-        history=match_history.history,
-        load_summaries=premier.load_summaries,
-        affinity=AFFINITY,
-        groq_api_key=SETTINGS.groq_api_key,
-        groq_model=SETTINGS.groq_model,
-        map_art=assets.map_art,
-        agent_art=assets.agent_art,
-        load_clutches=state.load_clutches,
-        peek_detail=peek_match_detail,
-    )
-
-
-def record_clutches(match_id, started, detail, riot_keys):
-    """Save linked players' clutch rounds from a match feed scan for the weekly recap awards."""
-    store = clutch_store.record_match(state.load_clutches(), match_id, started,
-                                      clutch_store.match_clutches(detail, riot_keys), datetime.now(timezone.utc))
-    state.save_clutches(store)
-
-
-def peek_match_detail(match_id):
-    """Cached match details (saved by the match feed for 30 days) without calling the API."""
-    entry = cache_store.peek(f"matchdetail:{match_id}")
-    return entry.get("data") if isinstance(entry, dict) else None
-
-
-async def preview_weekly_recap(guild, previous=False):
-    return await weekly_recap.preview_weekly_recap(
-        guild, now=datetime.now(timezone.utc), previous=previous, load_accounts=load_accounts,
-        load_weekly_recaps=load_weekly_recaps, load_matchfeeds=load_matchfeeds, cached_api=cached_api,
-        is_cached=api_is_cached, map_art=assets.map_art, history=match_history.history, load_summaries=premier.load_summaries, affinity=AFFINITY,
-        agent_art=assets.agent_art, load_clutches=state.load_clutches, peek_detail=peek_match_detail,
-        http_session=client.http_session, groq_api_key=SETTINGS.groq_api_key, groq_model=SETTINGS.groq_model,
-    )
-
-
-recent_scoreboard_view = functools.partial(make_recent_scoreboard_view, map_background_path=assets.map_background_path,
-                                           icon_maps=assets.icon_maps, icon_img=assets.icon_img)
-
-
-accounts = AccountService(load_accounts=load_accounts)
-
-
-NO_PLAYER = "Give a name and tag (or Name#TAG), mention a member who has registered, or use /register to link your own account."
-
-
-async def register_account(interaction, target, riot_id, region, *, smurf=False):
-    return await player_handlers.register_account(interaction, target, riot_id, region, AFFINITY=AFFINITY, REGIONS=REGIONS, cached_api=cached_api, load_accounts=load_accounts, save_accounts=save_accounts, split_riot_id=split_riot_id, smurf=smurf)
-
-
-load_agents = state.load_agents
-
-
-save_agents = state.save_agents
-
-
-agents = AgentService(load_agents=load_agents, save_agents=save_agents, load_season=premier.load_season, assets=assets)
-
-
-NO_MAP = "I couldn't work out the map. Pick one from the list that appears as you type, or check season.json."
-
-
-async def agent_autocomplete(interaction: discord.Interaction, current: str):
-    return choices(await agents.names(), current)
-
-
-playbook_service = PlaybookService(PLAYBOOK_FILE)
-
-
-playbook_cards = PlaybookCards(playbook_service=playbook_service, assets=assets,
-                               competitive_maps=SETTINGS.competitive_maps)
-
-
-async def fetch_import_sheet(link):
-    return await read_google_sheet(client.http_session, link)
-
-
-async def playbook_map_autocomplete(interaction: discord.Interaction, current: str):
-    return choices(await playbook_cards.menu_maps(), current)
-
-
-def make_command_context() -> CommandContext:
-    """Assemble the dependencies exposed to command Cogs."""
-    return CommandContext(
-        AFFINITY=AFFINITY,
-        NO_MAP=NO_MAP,
-        NO_PLAYER=NO_PLAYER,
-        REGIONS=REGIONS,
-        TEAM_NAME=TEAM_NAME,
-        agent_autocomplete=agent_autocomplete,
-        agent_names=agents.names,
-        api=api,
-        assign_agent=agents.assign,
-        available_playbook_maps=playbook_cards.menu_maps,
-        build_lineup_reminder=build_lineup_reminder,
-        cache_store=cache_store,
-        cached=cached,
-        cached_api=cached_api,
-        discord_display_name=discord_display_name,
-        find_playbook_map=playbook_cards.find_map,
-        history=match_history.history,
-        icon_img=assets.icon_img,
-        icon_maps=assets.icon_maps,
-        lineup_card_file=agents.lineup_card_file,
-        load_accounts=load_accounts,
-        load_agents=load_agents,
-        load_matchfeeds=load_matchfeeds,
-        load_play_sessions=load_play_sessions,
-        load_queue_schedules=load_queue_schedules,
-        load_season=premier.load_season,
-        load_summaries=premier.load_summaries,
-        map_autocomplete=map_autocomplete,
-        match_detail=match_history.match_detail,
-        play_match_image=images.play_match_image,
-        playbook_map_autocomplete=playbook_map_autocomplete,
-        playbook_service=playbook_service,
-        playbook_strategy_file=playbook_cards.strategy_file,
-        preview_weekly_recap=preview_weekly_recap,
-        read_google_sheet=fetch_import_sheet,
-        rank_change_image=images.rank_change_image,
-        recent_scoreboard_view=recent_scoreboard_view,
-        register_account=register_account,
-        render_scoreboard=premier.render_scoreboard,
-        resolve_map=agents.resolve_map,
-        resolve_player=accounts.resolve_player,
-        save_accounts=save_accounts,
-        save_agents=save_agents,
-        save_matchfeeds=save_matchfeeds,
-        save_play_sessions=save_play_sessions,
-        save_queue_schedules=save_queue_schedules,
-        schedule_card_file=premier.schedule_card_file,
-        summarise=premier.summarise,
-        tree=tree,
-        ts=discord_timestamp,
-        valorant_acts=assets.acts,
-    )
-
-
-async def warm_icon_cache():
-    try:
-        await assets.icon_maps()
-    except Exception as exc:
-        logger.warning(f"Could not warm icon cache: {exc}")
-    else:
-        client._icons_warmed = True
-
-
-@client.event
-async def on_ready():
-    if not client._commands_synced:
-        if GUILD_ID:
-            guild = discord.Object(id=int(GUILD_ID))
-            tree.copy_global_to(guild=guild)
-            await tree.sync(guild=guild)
+    async def on_ready(self):
+        settings = self.app.settings
+        if not self._commands_synced:
+            if settings.guild_id:
+                guild = discord.Object(id=int(settings.guild_id))
+                self.tree.copy_global_to(guild=guild)
+                await self.tree.sync(guild=guild)
+            else:
+                await self.tree.sync()
+            self._commands_synced = True
+        if not self._icons_warmed and (self._icon_warm_task is None or self._icon_warm_task.done()):
+            self._icon_warm_task = asyncio.create_task(self.warm_icon_cache(), name="warm-icon-cache")
+        if self._update_notes_task is None:  # on_ready fires again after reconnects; announce once per start
+            self._update_notes_task = asyncio.create_task(announce_update_notes(
+                client=self, notes_path=settings.update_notes_file, load_matchfeeds=self.app.state.load_matchfeeds,
+                load_announced=self.app.state.load_announced_updates,
+                save_announced=self.app.state.save_announced_updates,
+            ), name="update-notes")
+        logger.info(f"Logged in as {self.user}")
+        logger.info("Match recaps: %s", f"Claude ({settings.claude_recap_model}, {settings.claude_recap_effort} effort)"
+                    + (", Groq as backup" if settings.groq_api_key else "") if self.app.claude
+                    else ("Groq" if settings.groq_api_key else "local only (no AI key set)"))
+        logger.info("Team lookup: %s", f"ID {settings.team_id}" if settings.team_id
+                    else f"name {settings.team_name}#{settings.team_tag}")
+
+    async def warm_icon_cache(self):
+        try:
+            await self.app.assets.icon_maps()
+        except Exception as exc:
+            logger.warning(f"Could not warm icon cache: {exc}")
         else:
-            await tree.sync()
-        client._commands_synced = True
-    if not client._icons_warmed and (client._icon_warm_task is None or client._icon_warm_task.done()):
-        client._icon_warm_task = asyncio.create_task(warm_icon_cache(), name="warm-icon-cache")
-    if client._update_notes_task is None:  # on_ready fires again after reconnects; announce once per start
-        client._update_notes_task = asyncio.create_task(announce_update_notes(
-            client=client, notes_path=SETTINGS.update_notes_file, load_matchfeeds=load_matchfeeds,
-            load_announced=state.load_announced_updates, save_announced=state.save_announced_updates,
-        ), name="update-notes")
-    logger.info(f"Logged in as {client.user}")
-    logger.info("Match recaps: %s", f"Claude ({SETTINGS.claude_recap_model}, {SETTINGS.claude_recap_effort} effort)"
-                + (", Groq as backup" if SETTINGS.groq_api_key else "") if claude_client
-                else ("Groq" if SETTINGS.groq_api_key else "local only (no AI key set)"))
-    logger.info("Team lookup: %s", f"ID {TEAM_ID}" if TEAM_ID else f"name {TEAM_NAME}#{TEAM_TAG}")
+            self._icons_warmed = True
+
+    # ---------- Discord helpers used by commands ----------
+    async def display_name(self, guild, user_id):
+        return await discord_helpers.discord_display_name(guild, user_id, client=self)
+
+    async def build_lineup_reminder(self, title, intro, guild=None):
+        agents = self.app.agents
+        return await discord_helpers.build_lineup_reminder(
+            title, intro, guild, current_week=agents.current_week, discord_display_name=self.display_name,
+            fmt_range=fmt_range, lineup_card_file=agents.lineup_card_file, load_agents=self.app.state.load_agents)
+
+    # ---------- Background tasks ----------
+    async def queue_reminder_loop(self):
+        state = self.app.state
+        return await background_tasks.queue_reminder_loop(
+            client=self, load_queue_schedules=state.load_queue_schedules,
+            build_lineup_reminder=self.build_lineup_reminder, next_queue_start=next_queue_start,
+            save_queue_schedules=state.save_queue_schedules,
+        )
+
+    async def play_session_loop(self):
+        app, state = self.app, self.app.state
+        return await background_tasks.play_session_loop(
+            client=self, load_play_sessions=state.load_play_sessions, load_matchfeeds=state.load_matchfeeds,
+            load_accounts=state.load_accounts, cached_api=app.api.cached, cached=app.cache.get,
+            match_detail=app.history.match_detail, parse_time=parse_time, play_match_image=app.images.play_match_image,
+            save_play_sessions=state.save_play_sessions, AFFINITY=app.settings.affinity,
+        )
+
+    async def matchfeed_loop(self):
+        app, state = self.app, self.app.state
+        return await background_tasks.matchfeed_loop(
+            client=self, load_matchfeeds=state.load_matchfeeds, load_accounts=state.load_accounts,
+            load_rank_states=state.load_rank_states, save_rank_states=state.save_rank_states,
+            cached_api=app.api.cached, cached=app.cache.get, match_detail=app.history.match_detail,
+            parse_time=parse_time, play_match_image=app.images.play_match_image,
+            rank_change_image=app.images.rank_change_image, save_matchfeed_progress=state.save_matchfeed_progress,
+            record_clutches=app.record_clutches, AFFINITY=app.settings.affinity,
+        )
+
+    async def weekly_recap_loop(self):
+        return await weekly_recap.weekly_recap_loop(
+            client=self, save_weekly_recaps=self.app.state.save_weekly_recaps, **self.app.weekly_recap_sources(),
+        )
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    settings = load_settings()
+    client = BotClient(build_app(settings))
+    client.run(settings.discord_token, log_handler=None)  # discord.py logs through the root config above
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    client.run(TOKEN, log_handler=None)  # discord.py logs through the root config above
+    main()

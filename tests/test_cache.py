@@ -81,3 +81,20 @@ async def test_pruning_keeps_permanent_values_and_recent_stale_entries(tmp_path)
     assert cache._prune_expired(now=200) == 1
     await cache.flush_pending()
     assert set(cache.entries) == {"stale", "permanent"}
+
+
+@pytest.mark.asyncio
+async def test_cached_api_reuses_fresh_responses_per_path_and_params(tmp_path):
+    from unittest.mock import AsyncMock
+    from types import SimpleNamespace
+    from services.valorant_api import CachedApi
+
+    henrik = SimpleNamespace(get=AsyncMock(return_value={"rank": 1}))
+    api = CachedApi(henrik, JsonCache(tmp_path / "cache.json"))
+
+    assert not api.is_cached("/mmr", size=1)
+    assert await api.cached("/mmr", 60, size=1) == {"rank": 1}
+    assert await api.cached("/mmr", 60, size=1) == {"rank": 1}
+    assert henrik.get.await_count == 1 and api.is_cached("/mmr", size=1)
+    await api.cached("/mmr", 60, size=2)
+    assert henrik.get.await_args.kwargs == {"size": 2}

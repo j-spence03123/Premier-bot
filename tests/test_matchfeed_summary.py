@@ -35,18 +35,15 @@ def test_fallback_tone_avoids_default_profanity(tone):
 
 
 @pytest.mark.asyncio
-async def test_matchfeed_tone_is_saved_per_server(monkeypatch):
-    monkeypatch.setenv("DISCORD_TOKEN", "test-token")
-    monkeypatch.setenv("HENRIK_API_KEY", "test-key")
-    import bot
+async def test_matchfeed_tone_is_saved_per_server(monkeypatch, command_context):
     feeds = {"1": {"channel_id": 5, "seen": ["match"]}, "2": {"channel_id": 6}}
-    monkeypatch.setattr(bot, "load_matchfeeds", lambda: feeds)
+    monkeypatch.setattr(command_context.state, "load_matchfeeds", lambda: feeds)
     save = Mock()
-    monkeypatch.setattr(bot, "save_matchfeeds", lambda value: save(value))
+    monkeypatch.setattr(command_context.state, "save_matchfeeds", lambda value: save(value))
     interaction = SimpleNamespace(guild=object(), guild_id=1, permissions=SimpleNamespace(administrator=True),
                                   response=SimpleNamespace(send_message=AsyncMock()))
     from commands.matches import MatchesCog
-    cog = MatchesCog(bot.make_command_context())
+    cog = MatchesCog(command_context)
     await cog.matchfeed_tone_cmd.callback(cog, interaction, SimpleNamespace(value="kind"))
     assert feeds["1"]["tone"] == "kind" and "tone" not in feeds["2"]
     assert feeds["1"]["seen"] == ["match"]
@@ -58,19 +55,16 @@ async def test_matchfeed_tone_is_saved_per_server(monkeypatch):
                                           ({"1": {"tone": "constructive"}}, "constructive"),
                                           ({"1": {"tone": "harsh"}}, "harsh"),
                                           ({}, DEFAULT_TONE)])
-async def test_play_card_preview_uses_server_tone(monkeypatch, feeds, expected):
-    monkeypatch.setenv("DISCORD_TOKEN", "test-token")
-    monkeypatch.setenv("HENRIK_API_KEY", "test-key")
-    import bot
+async def test_play_card_preview_uses_server_tone(monkeypatch, command_context, feeds, expected):
     from commands.administration import AdministrationCog
 
-    monkeypatch.setattr(bot, "load_matchfeeds", lambda: feeds)
+    monkeypatch.setattr(command_context.state, "load_matchfeeds", lambda: feeds)
     render = AsyncMock(return_value=object())
-    monkeypatch.setattr(bot.images, "play_match_image", render)
+    monkeypatch.setattr(command_context.images, "play_match_image", render)
     interaction = SimpleNamespace(guild=object(), guild_id=1, permissions=SimpleNamespace(administrator=True),
                                   response=SimpleNamespace(defer=AsyncMock()),
                                   followup=SimpleNamespace(send=AsyncMock()))
-    cog = AdministrationCog(bot.make_command_context())
+    cog = AdministrationCog(command_context)
     await cog.test_play_card.callback(cog, interaction)
     assert render.await_args.kwargs["tone"] == expected
     interaction.followup.send.assert_awaited_once()
@@ -104,10 +98,8 @@ async def test_matchfeed_card_sends_registered_players_to_summary_only():
 
 
 @pytest.mark.asyncio
-async def test_recent_displays_full_scoreboard(monkeypatch):
-    monkeypatch.setenv("DISCORD_TOKEN", "test-token")
-    monkeypatch.setenv("HENRIK_API_KEY", "test-key")
-    import bot
+async def test_recent_displays_full_scoreboard(monkeypatch, command_context):
+    from commands import matches
 
     friend = {"puuid": "p1", "name": "Friend", "tag": "123", "team_id": "Red"}
     teammate = {"puuid": "p2", "name": "Teammate", "tag": "123", "team_id": "Red"}
@@ -121,16 +113,16 @@ async def test_recent_displays_full_scoreboard(monkeypatch):
     interaction = SimpleNamespace(user=SimpleNamespace(id=1), guild=guild,
                                   response=SimpleNamespace(defer=AsyncMock()),
                                   followup=SimpleNamespace(send=AsyncMock()))
-    monkeypatch.setattr(bot, "load_accounts", lambda: accounts)
-    monkeypatch.setattr(bot, "cached_api", AsyncMock(return_value=[{"meta": {"id": "m1"}, "stats": {"puuid": "p1"}}]))
+    monkeypatch.setattr(command_context.state, "load_accounts", lambda: accounts)
+    monkeypatch.setattr(command_context.api, "cached",
+                        AsyncMock(return_value=[{"meta": {"id": "m1"}, "stats": {"puuid": "p1"}}]))
     cache = AsyncMock(return_value={"players": team})
-    monkeypatch.setattr(bot, "cached", cache)
+    monkeypatch.setattr(command_context.cache, "get", cache)
     view = SimpleNamespace(card=AsyncMock(return_value=object()))
     render = AsyncMock(return_value=view)
-    monkeypatch.setattr(bot, "recent_scoreboard_view", render)
+    monkeypatch.setattr(matches, "recent_scoreboard_view", render)
 
-    from commands.matches import MatchesCog
-    cog = MatchesCog(bot.make_command_context())
+    cog = matches.MatchesCog(command_context)
     await cog.recent_cmd.callback(cog, interaction)
 
     assert render.await_args.args == ({"players": team}, friend)

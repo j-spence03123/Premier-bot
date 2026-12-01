@@ -134,7 +134,8 @@ async def test_registersmurf_permissions(administrator, other_member):
         response=SimpleNamespace(send_message=AsyncMock()),
     )
     register = AsyncMock()
-    cog = PlayersCog(SimpleNamespace(register_account=register))
+    cog = PlayersCog(SimpleNamespace())
+    cog.register_account = register
     await cog.registersmurf.callback(cog, interaction, "Alt#EU", member=member if other_member else None)
     if other_member and not administrator:
         register.assert_not_awaited()
