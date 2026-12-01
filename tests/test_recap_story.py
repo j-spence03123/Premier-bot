@@ -2,7 +2,8 @@ import re
 
 import pytest
 
-from services.ai_recap import RECAP_EXAMPLES, recap_facts
+from services.ai_recap import RECAP_EXAMPLES
+from services.recap_facts import recap_facts
 from services.recap_story import (build_facts_packet, numbers_in, pick_story_angles, player_round_stats,
                                   validate_recap)
 

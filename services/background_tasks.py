@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfoNotFoundError
 import discord
 
 from services.account_registry import iter_linked_accounts
-from services.ai_recap import recap_facts
+from services.recap_facts import recap_facts
 from services.json_store import JsonStoreError
 from services.match_history import cached_match_detail
 from services.matchfeed import format_match_notification, group_registered_players, next_matchfeed_counts
