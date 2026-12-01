@@ -11,7 +11,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import discord
 
+from commands.errors import log_command_error
 from commands.scoreboard_view import ScoreboardView
+from services.valorant_api import is_not_found
 from utils.formatting import discord_timestamp, parse_time
 from utils.premier_seasons import extract_premier_seasons
 
@@ -105,6 +107,7 @@ async def results(ctx, interaction, days=7):
             return await interaction.followup.send(f'No Premier matches in the last {days} days.')
         pairs = await ctx.premier.load_summaries(recent[:10])
     except Exception as e:
+        log_command_error("/results", e)
         return await interaction.followup.send(f"Couldn't fetch results: {e}")
     embed = discord.Embed(title=f"{ctx.settings.team_name or 'Premier'} results, last {days} days", colour=16729685)
     wins = 0
@@ -130,6 +133,7 @@ async def mapresults(ctx, interaction, map_name, limit=3):
     try:
         pairs = await ctx.premier.load_summaries((await ctx.history.history())[:25])
     except Exception as e:
+        log_command_error("/mapresults", e)
         return await interaction.followup.send(f"Couldn't fetch results: {e}")
     on_map = [(m, s) for m, s in pairs if 'error' not in s and s['map'].lower() == map_name.lower()]
     if not on_map:
@@ -150,6 +154,7 @@ async def findteam(ctx, interaction, riot_name, riot_tag):
         data = await ctx.api.get(f'/valorant/v2/premier/players/{ctx.settings.affinity}/{quote(riot_name)}/{quote(riot_tag)}')
         await interaction.followup.send(f'```json\n{json.dumps(data, indent=1)[:1800]}\n```')
     except Exception as e:
+        log_command_error("/findteam", e)
         await interaction.followup.send(str(e)[:1800])
 
 async def scout(ctx, interaction, team_name, team_tag, acts=1):
@@ -162,11 +167,13 @@ async def scout(ctx, interaction, team_name, team_tag, acts=1):
     try:
         try:
             team = await ctx.api.cached(team_v2_endpoint, 86400)
-        except Exception:
+        except Exception as exc:
+            logger.info("Premier v2 team lookup failed for %s#%s (%s); trying v1", team_name, team_tag, exc)
             team = await ctx.api.cached(team_endpoint, 86400)
         premier_season_data = await ctx.api.cached(f'/valorant/v1/premier/seasons/{ctx.settings.affinity}', 86400)
         act_list = await ctx.assets.acts()
     except Exception as exc:
+        log_command_error("/scout", exc)
         return await interaction.followup.send(f"Couldn't look up **{team_name}#{team_tag}**: {str(exc)[:300]}")
     selected_acts = act_list[:acts]
     if not selected_acts:
@@ -192,10 +199,9 @@ async def scout(ctx, interaction, team_name, team_tag, acts=1):
                 data = await ctx.api.get(team_endpoint + '/history', season=season['id'])
                 return data.get('league_matches', []) if isinstance(data, dict) else data
             except Exception as exc:
-                message = str(exc)
-                if '404' in message and 'Premier Team not found' in message:
+                if is_not_found(exc):  # the team didn't play Premier that season
                     return []
-                logger.warning(f"Scout history lookup failed for season {season['id']}: {message}")
+                logger.warning(f"Scout history lookup failed for season {season['id']}: {exc}")
                 return []
         return await ctx.cache.get(cache_key, 86400, fetch_history)
     history_lists = await asyncio.gather(*(season_history(season) for season in premier_seasons))

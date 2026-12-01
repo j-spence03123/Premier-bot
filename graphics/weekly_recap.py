@@ -1,6 +1,7 @@
 """Render the weekly squad recap card in the bot's dark card style."""
 
 import io
+import logging
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps
@@ -8,6 +9,8 @@ from PIL import Image, ImageDraw, ImageOps
 from graphics.assets import chip_width, draw_result_chip, draw_soft_box, match_font, readable_font, wrap_image_text
 from graphics.weekly_awards import awards_height, draw_awards
 from services.matchfeed import MATCHFEED_DAY_ZONE
+
+logger = logging.getLogger(__name__)
 
 WIDTH, PAD = 1200, 40
 SMURF_CHIP, SMURF_TEXT = (66, 45, 104), (214, 192, 255)
@@ -66,7 +69,8 @@ def _paste_map_background(image, path, box, radius):
         with Image.open(path) as source:
             art = ImageOps.fit(source.convert("RGB"), (box[2] - box[0], box[3] - box[1]),
                                method=Image.Resampling.LANCZOS)
-    except Exception:
+    except Exception as exc:
+        logger.warning("Weekly recap map art %s could not be read: %s", path, exc)
         return False
     art = Image.blend(art, Image.new("RGB", art.size, PANEL), 0.72)
     # Slightly darker at the bottom where the stat line sits.

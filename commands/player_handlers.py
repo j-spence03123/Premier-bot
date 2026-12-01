@@ -9,10 +9,12 @@ from urllib.parse import quote
 
 import discord
 
+from commands.errors import log_command_error
 from config import REGIONS
 from graphics.player_history import render_player_history
 from graphics.rank_profile import draw_rank_profile
 from services.account_registry import MAX_SMURFS, iter_linked_accounts, matching_account, select_linked_account
+from services.valorant_api import is_not_found
 from utils.riot_id import split_riot_id
 from utils.stored_matches import parse_stored
 
@@ -66,8 +68,9 @@ async def register_account(ctx, interaction, target, riot_id, region, *, smurf=F
     try:
         data = await ctx.api.cached(f'/valorant/v3/mmr/{reg}/pc/{quote(name)}/{quote(tag)}', 300)
     except Exception as e:
-        if '404' in str(e):
+        if is_not_found(e):
             return await interaction.followup.send(f"Couldn't find {name}#{tag} in {reg}. Check the spelling and region.")
+        log_command_error(f"Riot ID check for {name}#{tag}", e)
         if smurf:
             return await interaction.followup.send("Couldn't verify that Riot ID right now. Try again in a moment.")
     resolved = (data.get('account') or {}) if isinstance(data, dict) else {}
@@ -214,6 +217,7 @@ async def rank_cmd(ctx, interaction, name='', tag='', region='', member=None, *,
     try:
         d = await ctx.api.cached(f'/valorant/v3/mmr/{reg}/pc/{quote(name)}/{quote(tag)}', 300)
     except Exception as e:
+        log_command_error("/rank", e)
         return await interaction.followup.send(f"Couldn't fetch rank: {str(e)[:300]}")
     cur, peak = (d.get('current') or {}, d.get('peak') or {})
     try:
@@ -242,6 +246,7 @@ async def player_cmd(ctx, interaction, name='', tag='', mode=None, region='', me
     try:
         data = await ctx.api.cached(f'/valorant/v1/stored-matches/{reg}/{quote(name)}/{quote(tag)}', 300, mode=mode_value, size=10)
     except Exception as e:
+        log_command_error("/player", e)
         return await interaction.followup.send(f"Couldn't fetch matches: {str(e)[:300]}")
     rows = sorted((parse_stored(m) for m in data or []), key=lambda r: r['started'] or '', reverse=True)
     if not rows:

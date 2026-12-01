@@ -51,6 +51,7 @@ class PremierService:
             try:
                 return match, await self.cache.get(f"summary4:{match['id']}", None, build)
             except Exception as exc:
+                logger.warning("Match summary unavailable for %s: %s", match["id"], exc)
                 return match, {"error": str(exc)}
 
         return await asyncio.gather(*(one(m) for m in matches))
@@ -78,7 +79,8 @@ class PremierService:
                 row["tier"], row["tier_name"] = rank
         try:
             maps = await self.assets.icon_maps()
-        except Exception:
+        except Exception as exc:
+            logger.warning("Scoreboard icon catalog unavailable: %s", exc)
             maps = {"agents": {}, "tiers": {}}
         keys, jobs = [], []
         for row in rows:

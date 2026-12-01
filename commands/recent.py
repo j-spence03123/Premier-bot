@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 import discord
 
+from commands.errors import log_command_error
 from graphics.recent_scoreboard import render_recent_scoreboard
 from services.account_registry import select_linked_account
 from services.match_history import cached_match_detail
@@ -118,4 +119,5 @@ async def recent_command(ctx, interaction, player, *, account_slot="Main"):
         card = await view.card("full")
         await interaction.followup.send(file=card, view=view, allowed_mentions=discord.AllowedMentions.none())
     except Exception as exc:
+        log_command_error("/recent", exc)
         await interaction.followup.send(f"Couldn't load the recent match: {str(exc)[:300]}")

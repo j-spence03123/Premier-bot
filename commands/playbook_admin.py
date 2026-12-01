@@ -3,6 +3,7 @@
 import asyncio
 import copy
 import io
+import logging
 import math
 
 import discord
@@ -10,6 +11,8 @@ import discord
 from commands.playbook_views import _safe, strategy_pages
 from services.playbook_images import MAX_IMAGE_BYTES, validate_image
 from services.playbook_service import PlaybookDataError
+
+logger = logging.getLogger(__name__)
 
 
 def _can_manage(interaction, owner_id):
@@ -83,6 +86,7 @@ class ImageUploadModal(discord.ui.Modal):
         except PlaybookDataError:
             return await interaction.followup.send("Invalid image. Use a PNG, JPEG or WebP up to 8 MiB and 8 megapixels.", ephemeral=True)
         except Exception:
+            logger.warning("Playbook image upload failed", exc_info=True)
             return await interaction.followup.send("Could not download the attachment. Please try again.", ephemeral=True)
         if view.is_finished() or view.draft is None or view.draft_token != self.draft_token:
             return await interaction.followup.send("The draft changed while the image was uploading; nothing was replaced.", ephemeral=True)

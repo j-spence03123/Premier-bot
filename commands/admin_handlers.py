@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 import discord
 
+from commands.errors import log_command_error
 from graphics.help_card import render_help_card
 from services.matchfeed import format_match_footer
 from utils.recap_tones import normalize_tone
@@ -70,6 +71,7 @@ async def weekly_recap_preview(ctx, interaction, *, previous=False):
     try:
         card = await ctx.preview_weekly_recap(interaction.guild, previous=previous)
     except Exception as exc:
+        log_command_error("Weekly recap preview", exc)
         return await interaction.followup.send(f"Couldn't build the weekly recap: {exc}", ephemeral=True)
     message = ('Test preview of last week\'s recap. Nothing was posted to the match feed.' if previous else
                'Preview of this week so far. The full recap posts in the match feed channel every Sunday at 20:00 UK time.')
@@ -103,4 +105,5 @@ async def debug(ctx, interaction, what):
         data = await ctx.api.cached(f'/valorant/v1/premier/seasons/{ctx.settings.affinity}', 3600) if what.value == 'schedule' else (await ctx.history.history())[:2]
         await interaction.followup.send(f'```json\n{json.dumps(data, indent=1)[:1800]}\n```')
     except Exception as e:
+        log_command_error("/debug", e)
         await interaction.followup.send(str(e))

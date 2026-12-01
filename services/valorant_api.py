@@ -16,6 +16,15 @@ class ValorantAPIError(RuntimeError):
         super().__init__(f"API {status}: {detail}")
 
 
+# What a HenrikDev request can raise when the API or the network fails, as opposed to a bug in our code.
+API_ERRORS = (ValorantAPIError, aiohttp.ClientError, asyncio.TimeoutError)
+
+
+def is_not_found(exc):
+    """True when the API answered 404, e.g. for a Riot ID or Premier team that doesn't exist."""
+    return isinstance(exc, ValorantAPIError) and exc.status == 404
+
+
 class HenrikDevClient:
     def __init__(self, base_url, api_key, max_concurrency=3, max_attempts=3):
         self.base_url = base_url.rstrip("/")
