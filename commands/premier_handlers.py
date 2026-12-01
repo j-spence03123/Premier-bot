@@ -1,4 +1,4 @@
-"""Feature command implementations; application dependencies are injected at registration."""
+"""Premier schedule, results and scouting. Each handler takes the CommandContext first."""
 from __future__ import annotations
 import logging
 from zoneinfo import ZoneInfo
@@ -10,19 +10,24 @@ import json
 from urllib.parse import quote
 from datetime import timedelta
 from datetime import timezone
+import time
+
+from commands.scoreboard_view import ScoreboardView
+from utils.formatting import discord_timestamp, parse_time
+from utils.premier_seasons import extract_premier_seasons
 
 logger = logging.getLogger(__name__)
 
-async def schedule(interaction, *, load_season, schedule_card_file):
+async def schedule(ctx, interaction):
     await interaction.response.defer()
-    season = load_season()
+    season = ctx.premier.load_season()
     if not season:
         return await interaction.followup.send('No season schedule is configured.')
     today = datetime.now(timezone.utc).date().isoformat()
-    card = await schedule_card_file(season, today)
+    card = await ctx.premier.schedule_card_file(season, today)
     await interaction.followup.send(file=card)
 
-async def setschedule(interaction, days='', local_time='', timezone_name='', channel=None, *, load_queue_schedules, save_queue_schedules):
+async def setschedule(ctx, interaction, days='', local_time='', timezone_name='', channel=None):
     if not interaction.guild:
         return await interaction.response.send_message('Use this command in a server.', ephemeral=True)
     if not interaction.permissions.administrator:
@@ -56,18 +61,18 @@ async def setschedule(interaction, days='', local_time='', timezone_name='', cha
         target = channel or (interaction.channel if isinstance(interaction.channel, discord.TextChannel) else None)
         if target is None:
             return await interaction.response.send_message('Choose a text channel for reminders.', ephemeral=True)
-        configs = load_queue_schedules()
+        configs = ctx.state.load_queue_schedules()
         configs[str(interaction.guild_id)] = {'days': sorted(day_values), 'time': parsed_time.strftime('%H:%M'), 'timezone': zone.key, 'channel_id': target.id, 'last_reminder_date': None}
-        save_queue_schedules(configs)
+        ctx.state.save_queue_schedules(configs)
     day_names = ', '.join((weekdays[d] for d in sorted(set(day_values))))
     await interaction.response.send_message(f"Reminders set for {day_names} at {parsed_time.strftime('%H:%M')} {zone.key} in {target.mention}, 30 minutes before queue.", ephemeral=True)
 
-async def testreminder(interaction, channel=None, *, build_lineup_reminder, load_queue_schedules):
+async def testreminder(ctx, interaction, channel=None):
     if not interaction.guild:
         return await interaction.response.send_message('Use this command in a server.', ephemeral=True)
     if not interaction.permissions.administrator:
         return await interaction.response.send_message('Only server administrators can test reminders.', ephemeral=True)
-    config = load_queue_schedules().get(str(interaction.guild_id))
+    config = ctx.state.load_queue_schedules().get(str(interaction.guild_id))
     target = channel
     if target is None and config:
         target = interaction.guild.get_channel(int(config.get('channel_id', 0)))
@@ -83,7 +88,7 @@ async def testreminder(interaction, channel=None, *, build_lineup_reminder, load
         except (KeyError, ValueError, ZoneInfoNotFoundError):
             pass
     await interaction.response.defer(ephemeral=True)
-    embed, picked_user_ids, lineup_file = await build_lineup_reminder(label, 'This is a test reminder.', interaction.guild)
+    embed, picked_user_ids, lineup_file = await ctx.build_lineup_reminder(label, 'This is a test reminder.', interaction.guild)
     mentions = ' '.join((f'<@{uid}>' for uid in picked_user_ids))
     content = 'Test queue reminder. Players with agent picks:' + (f' {mentions}' if mentions else ' Nobody has picked an agent yet.')
     send_args = {'content': content, 'embed': embed, 'allowed_mentions': discord.AllowedMentions(users=[discord.Object(id=uid) for uid in picked_user_ids])}
@@ -92,17 +97,17 @@ async def testreminder(interaction, channel=None, *, build_lineup_reminder, load
     await target.send(**send_args)
     await interaction.followup.send(f'Test reminder posted in {target.mention}.', ephemeral=True)
 
-async def results(interaction, days=7, *, ScoreboardView, TEAM_NAME, history, load_summaries, parse_time, render_scoreboard, ts):
+async def results(ctx, interaction, days=7):
     await interaction.response.defer()
     try:
         cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-        recent = [m for m in await history() if (parse_time(m.get('started_at')) or cutoff) >= cutoff]
+        recent = [m for m in await ctx.history.history() if (parse_time(m.get('started_at')) or cutoff) >= cutoff]
         if not recent:
             return await interaction.followup.send(f'No Premier matches in the last {days} days.')
-        pairs = await load_summaries(recent[:10])
+        pairs = await ctx.premier.load_summaries(recent[:10])
     except Exception as e:
         return await interaction.followup.send(f"Couldn't fetch results: {e}")
-    embed = discord.Embed(title=f"{TEAM_NAME or 'Premier'} results, last {days} days", colour=16729685)
+    embed = discord.Embed(title=f"{ctx.settings.team_name or 'Premier'} results, last {days} days", colour=16729685)
     wins = 0
     for m, s in pairs:
         if 'error' in s:
@@ -111,20 +116,20 @@ async def results(interaction, days=7, *, ScoreboardView, TEAM_NAME, history, lo
         wins += s['won']
         top = s['rows'][0] if s['rows'] else None
         delta = (m.get('points_after', 0) or 0) - (m.get('points_before', 0) or 0)
-        embed.add_field(name=f"{('WIN' if s['won'] else 'LOSS')} {s['score']} on {s['map']}", value=f"{ts(s['started'])}" + (f'\nPoints: {delta:+d}' if 'points_after' in m else '') + (f"\nTop: {top['name']} ({top['agent']}) {top['k']}/{top['d']}/{top['a']}, ACS {top['acs']}" if top else ''), inline=False)
+        embed.add_field(name=f"{('WIN' if s['won'] else 'LOSS')} {s['score']} on {s['map']}", value=f"{discord_timestamp(s['started'])}" + (f'\nPoints: {delta:+d}' if 'points_after' in m else '') + (f"\nTop: {top['name']} ({top['agent']}) {top['k']}/{top['d']}/{top['a']}, ACS {top['acs']}" if top else ''), inline=False)
     embed.set_footer(text=f'{wins}W - {len(pairs) - wins}L')
     good = [(m, s) for m, s in pairs if 'error' not in s]
     if not good:
         return await interaction.followup.send(embed=embed)
-    file = await render_scoreboard(good[0][1], 'latest.png')
+    file = await ctx.premier.render_scoreboard(good[0][1], 'latest.png')
     embed.set_image(url='attachment://latest.png')
-    view = ScoreboardView(good, embed) if len(good) > 1 else discord.utils.MISSING
+    view = ScoreboardView(good, embed, ctx.premier.render_scoreboard) if len(good) > 1 else discord.utils.MISSING
     await interaction.followup.send(embed=embed, file=file, view=view)
 
-async def mapresults(interaction, map_name, limit=3, *, history, load_summaries, render_scoreboard):
+async def mapresults(ctx, interaction, map_name, limit=3):
     await interaction.response.defer()
     try:
-        pairs = await load_summaries((await history())[:25])
+        pairs = await ctx.premier.load_summaries((await ctx.history.history())[:25])
     except Exception as e:
         return await interaction.followup.send(f"Couldn't fetch results: {e}")
     on_map = [(m, s) for m, s in pairs if 'error' not in s and s['map'].lower() == map_name.lower()]
@@ -135,33 +140,33 @@ async def mapresults(interaction, map_name, limit=3, *, history, load_summaries,
     files = []
     for i, (_, s) in enumerate(on_map[:max(1, min(limit, 5))]):
         e = discord.Embed(title=f"{('WIN' if s['won'] else 'LOSS')} {s['score']}", colour=3066993 if s['won'] else 15158332)
-        files.append(await render_scoreboard(s, f'm{i}.png'))
+        files.append(await ctx.premier.render_scoreboard(s, f'm{i}.png'))
         e.set_image(url=f'attachment://m{i}.png')
         embeds.append(e)
     await interaction.followup.send(embeds=embeds, files=files)
 
-async def findteam(interaction, riot_name, riot_tag, *, AFFINITY, api):
+async def findteam(ctx, interaction, riot_name, riot_tag):
     await interaction.response.defer(ephemeral=True)
     try:
-        data = await api(f'/valorant/v2/premier/players/{AFFINITY}/{quote(riot_name)}/{quote(riot_tag)}')
+        data = await ctx.api.get(f'/valorant/v2/premier/players/{ctx.settings.affinity}/{quote(riot_name)}/{quote(riot_tag)}')
         await interaction.followup.send(f'```json\n{json.dumps(data, indent=1)[:1800]}\n```')
     except Exception as e:
         await interaction.followup.send(str(e)[:1800])
 
-async def scout(interaction, team_name, team_tag, acts=1, *, AFFINITY, api, cache_store, cached, cached_api, extract_premier_seasons, match_detail, parse_time, summarise, time, valorant_acts):
+async def scout(ctx, interaction, team_name, team_tag, acts=1):
     await interaction.response.defer()
     team_name, team_tag = (team_name.strip(), team_tag.strip())
     if not team_name or not team_tag:
         return await interaction.followup.send('Provide both the Premier team name and tag.')
     team_endpoint = f'/valorant/v1/premier/{quote(team_name)}/{quote(team_tag)}'
-    team_v2_endpoint = f'/valorant/v2/premier/teams/{AFFINITY}/{quote(team_name)}/{quote(team_tag)}'
+    team_v2_endpoint = f'/valorant/v2/premier/teams/{ctx.settings.affinity}/{quote(team_name)}/{quote(team_tag)}'
     try:
         try:
-            team = await cached_api(team_v2_endpoint, 86400)
+            team = await ctx.api.cached(team_v2_endpoint, 86400)
         except Exception:
-            team = await cached_api(team_endpoint, 86400)
-        premier_season_data = await cached_api(f'/valorant/v1/premier/seasons/{AFFINITY}', 86400)
-        act_list = await valorant_acts()
+            team = await ctx.api.cached(team_endpoint, 86400)
+        premier_season_data = await ctx.api.cached(f'/valorant/v1/premier/seasons/{ctx.settings.affinity}', 86400)
+        act_list = await ctx.assets.acts()
     except Exception as exc:
         return await interaction.followup.send(f"Couldn't look up **{team_name}#{team_tag}**: {str(exc)[:300]}")
     selected_acts = act_list[:acts]
@@ -181,11 +186,11 @@ async def scout(interaction, team_name, team_tag, acts=1, *, AFFINITY, api, cach
             member_keys.add(f"{player['name']}#{player.get('tag', '')}".lower())
 
     async def season_history(season):
-        cache_key = f"scout-history:{AFFINITY}:{team_name.casefold()}#{team_tag.casefold()}:{season['id']}"
+        cache_key = f"scout-history:{ctx.settings.affinity}:{team_name.casefold()}#{team_tag.casefold()}:{season['id']}"
 
         async def fetch_history():
             try:
-                data = await api(team_endpoint + '/history', season=season['id'])
+                data = await ctx.api.get(team_endpoint + '/history', season=season['id'])
                 return data.get('league_matches', []) if isinstance(data, dict) else data
             except Exception as exc:
                 message = str(exc)
@@ -193,7 +198,7 @@ async def scout(interaction, team_name, team_tag, acts=1, *, AFFINITY, api, cach
                     return []
                 logger.warning(f"Scout history lookup failed for season {season['id']}: {message}")
                 return []
-        return await cached(cache_key, 86400, fetch_history)
+        return await ctx.cache.get(cache_key, 86400, fetch_history)
     history_lists = await asyncio.gather(*(season_history(season) for season in premier_seasons))
     act_windows = [(act['start'], act['end']) for act in selected_acts]
     match_records = {}
@@ -221,15 +226,15 @@ async def scout(interaction, team_name, team_tag, acts=1, *, AFFINITY, api, cach
             return None
         try:
             cache_key = f'scoutmatch:{match_id}'
-            hit = cache_store.peek(cache_key)
+            hit = ctx.cache.peek(cache_key)
             is_fresh = hit and (hit.get('ttl') is None or time.time() - hit['t'] < hit['ttl'])
             if is_fresh:
-                detail = await cached(cache_key, None, lambda: match_detail(match_id))
+                detail = await ctx.cache.get(cache_key, None, lambda: ctx.history.match_detail(match_id))
             else:
                 async with detail_gate:
                     await asyncio.sleep(1.25)
-                    detail = await cached(cache_key, None, lambda: match_detail(match_id))
-            summary = summarise(detail, member_keys, team_id, team_name, team_tag)
+                    detail = await ctx.cache.get(cache_key, None, lambda: ctx.history.match_detail(match_id))
+            summary = ctx.premier.summarise(detail, member_keys, team_id, team_name, team_tag)
             if not summary['rows']:
                 return None
             started = parse_time(summary.get('started'))

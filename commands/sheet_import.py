@@ -67,17 +67,17 @@ async def _lineup_picks(rows, guild, accounts, agent_names, resolved_players):
     return picks
 
 
-async def import_lineup(interaction, sheet, runtime):
+async def import_lineup(ctx, interaction, sheet):
     if not interaction.guild or not interaction.permissions.administrator:
         return await interaction.response.send_message("Only server administrators can import lineups.", ephemeral=True)
     await interaction.response.defer(ephemeral=True)
     try:
-        weeks = (runtime.premier.load_season() or {}).get("weeks", [])
+        weeks = (ctx.premier.load_season() or {}).get("weeks", [])
         if not weeks:
             raise DocImportError("No Premier weeks are configured in /schedule.")
-        text = await runtime.read_google_sheet(sheet)
-        accounts = runtime.state.load_accounts()
-        agent_names = {name.casefold(): name for name in await runtime.agents.names()}
+        text = await ctx.read_google_sheet(sheet)
+        accounts = ctx.state.load_accounts()
+        agent_names = {name.casefold(): name for name in await ctx.agents.names()}
         resolved_players = {}
         map_picks = {}
         updates = {}
@@ -99,9 +99,9 @@ async def import_lineup(interaction, sheet, runtime):
             imported.append(label)
         if not updates:
             raise DocImportError("None of the map columns match the maps in /schedule.")
-        agents = runtime.state.load_agents()
+        agents = ctx.state.load_agents()
         agents.update(updates)
-        runtime.state.save_agents(agents)
+        ctx.state.save_agents(agents)
     except (DocImportError, JsonStoreError) as exc:
         return await interaction.followup.send(f"Lineup import stopped. {exc}"[:1900], ephemeral=True,
                                                allowed_mentions=discord.AllowedMentions.none())
@@ -111,7 +111,7 @@ async def import_lineup(interaction, sheet, runtime):
     await interaction.followup.send(message[:1900], ephemeral=True)
 
 
-async def import_playbook(interaction, sheet, runtime):
+async def import_playbook(ctx, interaction, sheet):
     if not interaction.guild or not interaction.permissions.administrator:
         return await interaction.response.send_message("Only server administrators can import playbooks.", ephemeral=True)
     if not sheet.strip():
@@ -122,14 +122,14 @@ async def import_playbook(interaction, sheet, runtime):
         )
     await interaction.response.defer(ephemeral=True)
     try:
-        strategies = parse_playbook_sheet(await runtime.read_google_sheet(sheet))
-        maps = await runtime.playbook_cards.menu_maps()
+        strategies = parse_playbook_sheet(await ctx.read_google_sheet(sheet))
+        maps = await ctx.playbook_cards.menu_maps()
         for draft in strategies:
-            map_name = runtime.playbook_cards.find_map(maps, draft["map"])
+            map_name = ctx.playbook_cards.find_map(maps, draft["map"])
             if not map_name:
                 raise DocImportError(f"'{draft['map']}' isn't a map in /playbook.")
             draft["map"] = map_name
-        added, skipped = runtime.playbooks.import_strategies(strategies)
+        added, skipped = ctx.playbooks.import_strategies(strategies)
     except (DocImportError, JsonStoreError) as exc:
         return await interaction.followup.send(f"Playbook import stopped. {exc}"[:1900], ephemeral=True,
                                                allowed_mentions=discord.AllowedMentions.none())

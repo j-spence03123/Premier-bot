@@ -63,10 +63,11 @@ async def test_rank_command_sends_image_with_rr_and_last_change(monkeypatch):
     icon_img = AsyncMock(return_value=None)
     renderer = Mock(return_value=BytesIO(b'png'))
     monkeypatch.setattr(player_handlers, 'draw_rank_profile', renderer)
-    await player_handlers.rank_cmd(interaction, AFFINITY='eu', NO_PLAYER='missing', REGIONS={'eu'},
-                                   cached_api=api, icon_maps=AsyncMock(return_value={'tiers': {'16': 'current', '18': 'peak'}}),
-                                   icon_img=icon_img, load_accounts=Mock(),
-                                   resolve_player=lambda *args: ('Friend', 'EU', 'eu'))
+    ctx = SimpleNamespace(
+        settings=SimpleNamespace(affinity='eu'), api=SimpleNamespace(cached=api), state=SimpleNamespace(load_accounts=Mock()),
+        assets=SimpleNamespace(icon_maps=AsyncMock(return_value={'tiers': {'16': 'current', '18': 'peak'}}), icon_img=icon_img),
+        accounts=SimpleNamespace(resolve_player=lambda *args: ('Friend', 'EU', 'eu')))
+    await player_handlers.rank_cmd(ctx, interaction)
     assert renderer.call_args.args[:3] == ('Friend#EU', current, peak)
     assert icon_img.await_count == 2
     file = interaction.followup.send.await_args.kwargs['file']

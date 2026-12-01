@@ -1,4 +1,4 @@
-"""Feature command implementations; application dependencies are injected at registration."""
+"""Administration and troubleshooting commands. Each handler takes the CommandContext first."""
 from __future__ import annotations
 
 HELP_SECTIONS = [
@@ -13,14 +13,15 @@ from datetime import datetime
 import discord
 import json
 from datetime import timezone
+from graphics.help_card import render_help_card
 from services.matchfeed import format_match_footer
 from utils.recap_tones import normalize_tone
 
-async def clearcache(interaction, *, cache_store):
-    cache_store.clear_expiring()
+async def clearcache(ctx, interaction):
+    ctx.cache.clear_expiring()
     await interaction.response.send_message('Cleared. Match summaries stay cached.', ephemeral=True)
 
-async def test_play_card(interaction, *, play_match_image, load_matchfeeds):
+async def test_play_card(ctx, interaction):
     if not interaction.guild or not interaction.permissions.administrator:
         return await interaction.response.send_message('Only server administrators can use this command.', ephemeral=True)
     await interaction.response.defer(ephemeral=True)
@@ -41,14 +42,14 @@ async def test_play_card(interaction, *, play_match_image, load_matchfeeds):
             kills.append({'round': round_number, 'time_in_round_in_ms': 1000 + kill_index * 2500, 'killer': {'puuid': player['puuid']}, 'victim': {'puuid': victim['puuid']}, 'weapon': {'name': weapon, 'type': 'Weapon'}})
     detail = {'metadata': {'map': {'id': '224b0a95-48b9-f703-1bd8-67aca101a61f', 'name': 'Abyss'}, 'started_at': now.isoformat(), 'game_length_in_ms': 44 * 60 * 1000}, 'teams': [{'team_id': 'Red', 'won': False, 'rounds': {'won': 8, 'lost': 13}, 'premier_roster': {'name': 'Queue'}}, {'team_id': 'Blue', 'won': True, 'rounds': {'won': 13, 'lost': 8}, 'premier_roster': {'name': 'Opponents'}}], 'players': [player1, player2, blue], 'kills': kills,
               'rounds': [{'id': number, 'winning_team': 'Red' if result == 'W' else 'Blue'} for number, result in enumerate('WLWLLWWLLWLLLWLLWLLWL', start=1)]}
-    feed = load_matchfeeds().get(str(interaction.guild_id)) or {}
+    feed = ctx.state.load_matchfeeds().get(str(interaction.guild_id)) or {}
     tone = normalize_tone(feed.get('tone'))
-    card = await play_match_image(detail, [player1, player2], [player1, player2], player1, summary_players=[player1, player2], tone=tone,
+    card = await ctx.images.play_match_image(detail, [player1, player2], [player1, player2], player1, summary_players=[player1, player2], tone=tone,
                                   footer=format_match_footer(1, 2),
                                   discord_names={"player#test": "Player", "player2#test": "Player2"})
     await interaction.followup.send(file=card, ephemeral=True)
 
-async def test_rank_card(interaction, scenario, *, rank_change_image):
+async def test_rank_card(ctx, interaction, scenario):
     if not interaction.guild or not interaction.permissions.administrator:
         return await interaction.response.send_message('Only server administrators can use this command.', ephemeral=True)
     await interaction.response.defer(ephemeral=True)
@@ -56,31 +57,31 @@ async def test_rank_card(interaction, scenario, *, rank_change_image):
     from_id, from_name, to_id, to_name, direction = previews[scenario.value]
     from_rr, to_rr, rr_change = (0, 80, -20) if direction == 'down' else (90, 15, 25)
     context = {'subrank': 'After a 13–8 win on Bind', 'promotion': 'After a 13–8 win on Bind  ·  First time in Diamond this act', 'derank': 'After an 8–13 loss on Lotus'}[scenario.value]
-    card = await rank_change_image(interaction.user.display_name, from_id, from_name, to_id, to_name, direction, from_rr, to_rr, rr_change, context=context)
+    card = await ctx.images.rank_change_image(interaction.user.display_name, from_id, from_name, to_id, to_name, direction, from_rr, to_rr, rr_change, context=context)
     direction_text = 'ranked up' if direction == 'up' else 'deranked'
     await interaction.followup.send(content=f'{interaction.user.mention} {direction_text}!', file=card, ephemeral=True)
 
-async def weekly_recap_preview(interaction, *, preview_weekly_recap, previous=False):
+async def weekly_recap_preview(ctx, interaction, *, previous=False):
     if not interaction.guild or not interaction.permissions.administrator:
         return await interaction.response.send_message('Only server administrators can use this command.', ephemeral=True)
     await interaction.response.defer(ephemeral=True, thinking=True)
     try:
-        card = await preview_weekly_recap(interaction.guild, previous=previous)
+        card = await ctx.preview_weekly_recap(interaction.guild, previous=previous)
     except Exception as exc:
         return await interaction.followup.send(f"Couldn't build the weekly recap: {exc}", ephemeral=True)
     message = ('Test preview of last week\'s recap. Nothing was posted to the match feed.' if previous else
                'Preview of this week so far. The full recap posts in the match feed channel every Sunday at 20:00 UK time.')
     await interaction.followup.send(message, file=card, ephemeral=True)
 
-async def help_cmd(interaction, *, HELP_SECTIONS, render_help_card, tree):
+async def help_cmd(ctx, interaction):
     await interaction.response.defer(ephemeral=True)
     listed = {n for _, names in HELP_SECTIONS for n in names}
-    sections = list(HELP_SECTIONS) + [('Other', [c.name for c in tree.get_commands() if c.name not in listed])]
+    sections = list(HELP_SECTIONS) + [('Other', [c.name for c in ctx.tree.get_commands() if c.name not in listed])]
     content = []
     for title, names in sections:
         lines = []
         for n in names:
-            cmd = tree.get_command(n)
+            cmd = ctx.tree.get_command(n)
             if not cmd:
                 continue
             commands = cmd.commands if isinstance(cmd, discord.app_commands.Group) else (cmd,)
@@ -94,10 +95,10 @@ async def help_cmd(interaction, *, HELP_SECTIONS, render_help_card, tree):
     image = await loop.run_in_executor(None, render_help_card, content)
     await interaction.followup.send(file=discord.File(image, filename='help.png'), ephemeral=True)
 
-async def debug(interaction, what, *, AFFINITY, cached_api, history):
+async def debug(ctx, interaction, what):
     await interaction.response.defer(ephemeral=True)
     try:
-        data = await cached_api(f'/valorant/v1/premier/seasons/{AFFINITY}', 3600) if what.value == 'schedule' else (await history())[:2]
+        data = await ctx.api.cached(f'/valorant/v1/premier/seasons/{ctx.settings.affinity}', 3600) if what.value == 'schedule' else (await ctx.history.history())[:2]
         await interaction.followup.send(f'```json\n{json.dumps(data, indent=1)[:1800]}\n```')
     except Exception as e:
         await interaction.followup.send(str(e))

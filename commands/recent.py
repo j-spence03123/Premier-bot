@@ -49,12 +49,12 @@ class RecentScoreboardView(discord.ui.View):
         await self.switch(interaction, "second")
 
 
-async def recent_scoreboard_view(detail, target, *, map_background_path, icon_maps, icon_img):
+async def recent_scoreboard_view(detail, target, *, assets):
     map_data = (detail.get("metadata") or {}).get("map") or {}
     map_id = map_data.get("id") or map_data.get("uuid")
-    path = await map_background_path(map_id, map_data.get("name", "Unknown")) if map_id else None
+    path = await assets.map_background_path(map_id, map_data.get("name", "Unknown")) if map_id else None
     try:
-        catalog = await icon_maps()
+        catalog = await assets.icon_maps()
     except Exception as exc:
         logger.warning(f"Recent scoreboard icon catalog unavailable: {exc}")
         catalog = {}
@@ -70,16 +70,16 @@ async def recent_scoreboard_view(detail, target, *, map_background_path, icon_ma
         if tier_id and catalog.get("tiers", {}).get(tier_id):
             tier_urls[tier_id] = catalog["tiers"][tier_id]
     agent_images, tier_images = await asyncio.gather(
-        asyncio.gather(*(icon_img(url, 55) for url in agent_urls.values())),
-        asyncio.gather(*(icon_img(url, 40) for url in tier_urls.values())),
+        asyncio.gather(*(assets.icon_img(url, 55) for url in agent_urls.values())),
+        asyncio.gather(*(assets.icon_img(url, 40) for url in tier_urls.values())),
     )
     return RecentScoreboardView(detail, target, path, dict(zip(agent_urls, agent_images)),
                                 dict(zip(tier_urls, tier_images)))
 
 
-async def recent_command(interaction, player, *, load_accounts, affinity, cached_api, cached, match_detail, recent_scoreboard_view, account_slot="Main"):
+async def recent_command(ctx, interaction, player, *, account_slot="Main"):
     target = player or interaction.user
-    accounts = load_accounts()
+    accounts = ctx.state.load_accounts()
     main = accounts.get(str(target.id))
     if not main:
         return await interaction.response.send_message(
@@ -90,9 +90,9 @@ async def recent_command(interaction, player, *, load_accounts, affinity, cached
     if not account:
         return await interaction.response.send_message(f"No account is linked in {account_slot}.", ephemeral=True)
     await interaction.response.defer()
-    region = account.get("region") or affinity
+    region = account.get("region") or ctx.settings.affinity
     try:
-        history = await cached_api(
+        history = await ctx.api.cached(
             f"/valorant/v1/stored-matches/{region}/{quote(account['name'])}/{quote(account['tag'])}",
             120, mode="competitive", size=10,
         )
@@ -103,7 +103,7 @@ async def recent_command(interaction, player, *, load_accounts, affinity, cached
         latest = matches[0]
         meta = latest.get("meta") or {}
         match_id = meta["id"]
-        detail = await cached_match_detail(cached, match_detail, match_id, region)
+        detail = await cached_match_detail(ctx.cache.get, ctx.history.match_detail, match_id, region)
         player_stats = latest.get("stats") or {}
         puuid = player_stats.get("puuid")
         participants = detail.get("players", [])
@@ -114,7 +114,7 @@ async def recent_command(interaction, player, *, load_accounts, affinity, cached
                                   if f"{p.get('name', '')}#{p.get('tag', '')}".casefold() == wanted), None)
         if not target_player:
             return await interaction.followup.send("I found the match, but couldn't match the linked account to its scoreboard.")
-        view = await recent_scoreboard_view(detail, target_player)
+        view = await recent_scoreboard_view(detail, target_player, assets=ctx.assets)
         card = await view.card("full")
         await interaction.followup.send(file=card, view=view, allowed_mentions=discord.AllowedMentions.none())
     except Exception as exc:
