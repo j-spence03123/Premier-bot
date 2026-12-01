@@ -11,10 +11,9 @@ from app import App, build_app
 from commands import install_command_cogs
 from commands.context import CommandContext
 from config import load_settings
-from services import background_tasks, discord_helpers, weekly_recap
+from services import discord_helpers
+from services.background_tasks import WORKERS
 from services.update_notes import announce_update_notes
-from utils.formatting import parse_time
-from utils.queue_schedule import next_queue_start
 
 logger = logging.getLogger(__name__)
 
@@ -50,12 +49,7 @@ class BotClient(commands.Bot):
         self.http_session = aiohttp.ClientSession(
             timeout=timeout, connector=aiohttp.TCPConnector(limit=20, ttl_dns_cache=300))
         self.app.bind_session(self.http_session)
-        self._background_tasks = [
-            asyncio.create_task(self.queue_reminder_loop(), name="queue-reminders"),
-            asyncio.create_task(self.play_session_loop(), name="play-sessions"),
-            asyncio.create_task(self.matchfeed_loop(), name="match-feed"),
-            asyncio.create_task(self.weekly_recap_loop(), name="weekly-recap"),
-        ]
+        self._background_tasks = [worker(self, self.app).start() for worker in WORKERS]
 
     async def close(self):
         tasks = list(self._background_tasks)
@@ -111,40 +105,6 @@ class BotClient(commands.Bot):
     async def build_lineup_reminder(self, title, intro, guild=None):
         return await discord_helpers.build_lineup_reminder(title, intro, guild, agents=self.app.agents,
                                                            display_name=self.display_name)
-
-    # ---------- Background tasks ----------
-    async def queue_reminder_loop(self):
-        state = self.app.state
-        return await background_tasks.queue_reminder_loop(
-            client=self, load_queue_schedules=state.load_queue_schedules,
-            build_lineup_reminder=self.build_lineup_reminder, next_queue_start=next_queue_start,
-            save_queue_schedules=state.save_queue_schedules,
-        )
-
-    async def play_session_loop(self):
-        app, state = self.app, self.app.state
-        return await background_tasks.play_session_loop(
-            client=self, load_play_sessions=state.load_play_sessions, load_matchfeeds=state.load_matchfeeds,
-            load_accounts=state.load_accounts, cached_api=app.api.cached, cached=app.cache.get,
-            match_detail=app.history.match_detail, parse_time=parse_time, play_match_image=app.images.play_match_image,
-            save_play_sessions=state.save_play_sessions, AFFINITY=app.settings.affinity,
-        )
-
-    async def matchfeed_loop(self):
-        app, state = self.app, self.app.state
-        return await background_tasks.matchfeed_loop(
-            client=self, load_matchfeeds=state.load_matchfeeds, load_accounts=state.load_accounts,
-            load_rank_states=state.load_rank_states, save_rank_states=state.save_rank_states,
-            cached_api=app.api.cached, cached=app.cache.get, match_detail=app.history.match_detail,
-            parse_time=parse_time, play_match_image=app.images.play_match_image,
-            rank_change_image=app.images.rank_change_image, save_matchfeed_progress=state.save_matchfeed_progress,
-            record_clutches=app.record_clutches, AFFINITY=app.settings.affinity,
-        )
-
-    async def weekly_recap_loop(self):
-        return await weekly_recap.weekly_recap_loop(
-            client=self, save_weekly_recaps=self.app.state.save_weekly_recaps, **self.app.weekly_recap_sources(),
-        )
 
 
 def main():

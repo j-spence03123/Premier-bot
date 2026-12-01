@@ -568,36 +568,6 @@ def _load_clutches(load_clutches):
 
 # ---------- Scheduled posting ----------
 
-async def weekly_recap_loop(*, client, load_matchfeeds, load_accounts, load_weekly_recaps, save_weekly_recaps,
-                            cached_api, history, load_summaries, affinity, groq_api_key, groq_model,
-                            is_cached=None, map_art=None, agent_art=None, load_clutches=None, peek_detail=None):
-    await client.wait_until_ready()
-    prefetched_for = None
-    while not client.is_closed():
-        now = datetime.now(timezone.utc)
-        try:
-            upcoming = next_week_end(now)
-            if prefetched_for != upcoming and is_cached is not None:
-                accounts = load_accounts()
-                if now >= upcoming - prefetch_lead(unique_account_count(accounts)) and load_matchfeeds():
-                    prefetched_for = upcoming
-                    await prefetch_weekly_recap(accounts, cached_api=cached_api, is_cached=is_cached,
-                                                history=history, load_summaries=load_summaries, affinity=affinity,
-                                                start=week_start_for(upcoming), end=upcoming)
-                    now = datetime.now(timezone.utc)
-            await run_weekly_recap(
-                client=client, now=now, load_matchfeeds=load_matchfeeds,
-                load_accounts=load_accounts, load_weekly_recaps=load_weekly_recaps,
-                save_weekly_recaps=save_weekly_recaps, cached_api=cached_api, history=history,
-                load_summaries=load_summaries, affinity=affinity, groq_api_key=groq_api_key, groq_model=groq_model,
-                is_cached=is_cached, map_art=map_art, agent_art=agent_art, load_clutches=load_clutches,
-                peek_detail=peek_detail,
-            )
-        except Exception as exc:
-            logger.exception(f"Weekly recap failed: {exc}")
-        await asyncio.sleep(60)
-
-
 async def prefetch_weekly_recap(accounts, *, cached_api, is_cached, history, load_summaries, affinity, start, end,
                                 pace=REQUEST_PACING_SECONDS):
     """Warm the API cache just before the week closes so the 20:00 post only needs cache hits."""

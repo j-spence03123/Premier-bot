@@ -5,7 +5,16 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from services import background_tasks
-from utils.formatting import parse_time
+
+
+def fake_app(*, api=None, cache=None, state=None, play_match_image=None, rank_change_image=None, record_clutches=None):
+    """An App stand-in with the services the workers use."""
+    return SimpleNamespace(
+        state=SimpleNamespace(**(state or {})), api=SimpleNamespace(cached=api or AsyncMock()),
+        cache=SimpleNamespace(get=cache or AsyncMock()), history=SimpleNamespace(match_detail=AsyncMock()),
+        images=SimpleNamespace(play_match_image=play_match_image or AsyncMock(),
+                               rank_change_image=rank_change_image or AsyncMock()),
+        record_clutches=record_clutches or Mock(), settings=SimpleNamespace(affinity="eu"))
 
 
 @pytest.mark.asyncio
@@ -16,31 +25,30 @@ async def test_background_pollers_run_one_empty_cycle(monkeypatch):
     def client():
         return Mock(wait_until_ready=AsyncMock(), is_closed=Mock(side_effect=[False, True]))
 
-    async_fn = AsyncMock()
-    save = Mock()
     empty = Mock(return_value={})
-    first = client()
-    await background_tasks.queue_reminder_loop(
-        client=first, load_queue_schedules=empty, build_lineup_reminder=async_fn,
-        next_queue_start=Mock(), save_queue_schedules=save,
-    )
-    second = client()
-    await background_tasks.play_session_loop(
-        client=second, load_play_sessions=empty, load_matchfeeds=empty, load_accounts=empty,
-        cached_api=async_fn, cached=async_fn, match_detail=async_fn, parse_time=Mock(),
-        play_match_image=async_fn, save_play_sessions=save, AFFINITY="eu",
-    )
-    third = client()
-    await background_tasks.matchfeed_loop(
-        client=third, load_matchfeeds=empty, load_accounts=empty, load_rank_states=empty,
-        save_rank_states=save, cached_api=async_fn, cached=async_fn, match_detail=async_fn,
-        parse_time=Mock(), play_match_image=async_fn, rank_change_image=async_fn,
-        save_matchfeed_progress=save, AFFINITY="eu",
-    )
-    for bot in (first, second, third):
+    app = fake_app(state={name: empty for name in ("load_queue_schedules", "load_play_sessions", "load_matchfeeds",
+                                                   "load_accounts", "load_rank_states")})
+    bots = []
+    for worker in (background_tasks.QueueReminderWorker, background_tasks.PlaySessionWorker,
+                   background_tasks.MatchFeedWorker):
+        bots.append(client())
+        await worker(bots[-1], app).run()
+    for bot in bots:
         bot.wait_until_ready.assert_awaited_once()
-    assert sleep.await_count == 3
-    async_fn.assert_not_awaited()
+    # The match feed starts cycles 120 seconds apart, so it subtracts the time the cycle took.
+    assert [call.args[0] for call in sleep.await_args_list] == [60, 300, pytest.approx(120, abs=1)]
+    app.api.cached.assert_not_awaited()
+    app.images.play_match_image.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_cycle_is_logged_and_the_worker_keeps_running(monkeypatch, caplog):
+    monkeypatch.setattr(background_tasks.asyncio, "sleep", AsyncMock())
+    client = Mock(wait_until_ready=AsyncMock(), is_closed=Mock(side_effect=[False, False, True]))
+    load = Mock(side_effect=[RuntimeError("disk on fire"), {}])
+    await background_tasks.QueueReminderWorker(client, fake_app(state={"load_queue_schedules": load})).run()
+    assert load.call_count == 2
+    assert "Background task queue-reminders failed" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -78,15 +86,11 @@ async def test_matchfeed_posts_new_match_before_checking_current_ranks(monkeypat
                   get_channel=Mock(return_value=SimpleNamespace(send=send)))
     match_image = AsyncMock(return_value=SimpleNamespace(fp=BytesIO(b"image"), squad_callback_used=True))
     record_clutches = Mock()
-    await background_tasks.matchfeed_loop(
-        client=client, load_matchfeeds=lambda: feeds,
-        load_accounts=lambda: {"1": main},
-        load_rank_states=dict, save_rank_states=Mock(), cached_api=api,
-        cached=AsyncMock(return_value=detail), match_detail=AsyncMock(), parse_time=parse_time,
-        play_match_image=match_image,
-        rank_change_image=AsyncMock(), save_matchfeed_progress=Mock(), AFFINITY="eu",
-        record_clutches=record_clutches,
-    )
+    app = fake_app(api=api, cache=AsyncMock(return_value=detail), play_match_image=match_image,
+                   record_clutches=record_clutches,
+                   state=dict(load_matchfeeds=lambda: feeds, load_accounts=lambda: {"1": main}, load_rank_states=dict,
+                              save_rank_states=Mock(), save_matchfeed_progress=Mock()))
+    await background_tasks.MatchFeedWorker(client, app).run()
     match_id, _, recorded_detail, linked_keys = record_clutches.call_args.args
     assert (match_id, recorded_detail) == ("match", detail) and "friend#euw" in linked_keys
     account_count = 2 if smurf else 1
@@ -125,13 +129,40 @@ async def test_rank_up_card_gets_match_and_act_context(monkeypatch):
                   get_guild=Mock(return_value=guild),
                   get_channel=Mock(return_value=SimpleNamespace(send=AsyncMock(side_effect=lambda **kw: sent.append(kw)))))
     feeds = {"1": {"channel_id": 2, "started_at": "2026-11-01T00:00:00Z", "seen": ["match"]}}
-    await background_tasks.matchfeed_loop(
-        client=client, load_matchfeeds=lambda: feeds, load_accounts=lambda: {"1": {"name": "Friend", "tag": "EUW"}},
+    app = fake_app(api=api, rank_change_image=rank_image, state=dict(
+        load_matchfeeds=lambda: feeds, load_accounts=lambda: {"1": {"name": "Friend", "tag": "EUW"}},
         load_rank_states=lambda: {"friend#euw": {"tier_id": 14, "tier_name": "Gold 3", "rr": 90}},
-        save_rank_states=saved, cached_api=api, cached=AsyncMock(), match_detail=AsyncMock(), parse_time=parse_time,
-        play_match_image=AsyncMock(), rank_change_image=rank_image, save_matchfeed_progress=Mock(), AFFINITY="eu",
-    )
+        save_rank_states=saved, save_matchfeed_progress=Mock()))
+    await background_tasks.MatchFeedWorker(client, app).run()
     assert rank_image.await_args.kwargs["context"] == "After a 13–8 win on Bind  ·  Second time in Platinum this act"
     state = saved.call_args.args[0]["friend#euw"]
     assert state["tier_id"] == 15 and state["act"] == {"season": "new", "complete": True, "groups": {"4": 2}}
     assert sent[0]["content"].endswith("ranked up!")
+
+
+@pytest.mark.asyncio
+async def test_weekly_recap_worker_prefetches_once_per_week_then_runs_the_recap(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from services import weekly_recap
+
+    week_end = datetime(2026, 12, 6, 20, tzinfo=timezone.utc)
+    monkeypatch.setattr(weekly_recap, "next_week_end", lambda now: week_end)
+    monkeypatch.setattr(weekly_recap, "prefetch_lead", lambda count: timedelta(days=30))  # always inside the lead
+    prefetch, run = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(weekly_recap, "prefetch_weekly_recap", prefetch)
+    monkeypatch.setattr(weekly_recap, "run_weekly_recap", run)
+    app = fake_app(state=dict(load_accounts=lambda: {"1": {"name": "A", "tag": "B"}}, load_matchfeeds=lambda: {"1": {}},
+                              save_weekly_recaps=Mock()))
+    app.api.is_cached = Mock()
+    app.history.history = AsyncMock()
+    app.premier = SimpleNamespace(load_summaries=AsyncMock())
+    app.weekly_recap_sources = lambda: {"affinity": "eu"}
+    worker = background_tasks.WeeklyRecapWorker(Mock(), app)
+
+    await worker.run_once()
+    await worker.run_once()
+
+    prefetch.assert_awaited_once()
+    assert prefetch.await_args.kwargs["end"] == week_end
+    assert run.await_count == 2
+    assert run.await_args.kwargs["affinity"] == "eu" and run.await_args.kwargs["save_weekly_recaps"] is app.state.save_weekly_recaps
