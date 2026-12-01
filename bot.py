@@ -15,9 +15,9 @@ from commands.context import CommandContext
 from commands.recent import recent_scoreboard_view as make_recent_scoreboard_view
 from graphics.match_card import draw_play_result
 from graphics.rank_change import draw_rank_change_card
-from services import (background_tasks, match_images, discord_helpers,
-                      account_helpers)
+from services import background_tasks, discord_helpers, match_images
 from services.bot_state import BotState
+from services.accounts import AccountService
 from services.agents import AgentService
 from services.assets import AssetService
 from services.update_notes import announce_update_notes
@@ -200,10 +200,6 @@ load_matchfeeds = state.load_matchfeeds
 save_matchfeeds = state.save_matchfeeds
 
 
-def save_matchfeed_progress(snapshot, guild_key):
-    return account_helpers.save_matchfeed_progress(snapshot, guild_key, load_matchfeeds=load_matchfeeds, save_matchfeeds=save_matchfeeds)
-
-
 load_rank_states = state.load_rank_states
 
 
@@ -239,7 +235,7 @@ async def matchfeed_loop():
         parse_time=parse_time,
         play_match_image=play_match_image,
         rank_change_image=rank_change_image,
-        save_matchfeed_progress=save_matchfeed_progress,
+        save_matchfeed_progress=state.save_matchfeed_progress,
         record_clutches=record_clutches,
         AFFINITY=AFFINITY,
     )
@@ -324,8 +320,7 @@ async def recent_scoreboard_view(detail, target):
                                              icon_maps=assets.icon_maps, icon_img=assets.icon_img)
 
 
-def resolve_player(caller, member, name, tag, region):
-    return account_helpers.resolve_player(caller, member, name, tag, region, load_accounts=load_accounts, split_riot_id=split_riot_id)
+accounts = AccountService(load_accounts=load_accounts)
 
 
 NO_PLAYER = "Give a name and tag (or Name#TAG), mention a member who has registered, or use /register to link your own account."
@@ -409,7 +404,7 @@ def make_command_context() -> CommandContext:
         register_account=register_account,
         render_scoreboard=premier.render_scoreboard,
         resolve_map=agents.resolve_map,
-        resolve_player=resolve_player,
+        resolve_player=accounts.resolve_player,
         save_accounts=save_accounts,
         save_agents=save_agents,
         save_matchfeeds=save_matchfeeds,

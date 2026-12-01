@@ -57,6 +57,21 @@ class BotState:
     def save_matchfeeds(self, value):
         self._write(self.settings.matchfeeds_file, value)
 
+    def save_matchfeed_progress(self, snapshot, guild_key):
+        """Save a feed's seen matches and counts without replacing newer admin settings."""
+        updated = snapshot.get(guild_key)
+        latest = self.load_matchfeeds()
+        current = latest.get(guild_key)
+        if not updated or not current:
+            return False
+        if (current.get("channel_id"), current.get("started_at")) != (updated.get("channel_id"), updated.get("started_at")):
+            return False
+        current["seen"] = list(updated.get("seen", []))
+        if "match_counts" in updated:
+            current["match_counts"] = updated["match_counts"]
+        self.save_matchfeeds(latest)
+        return True
+
     def load_rank_states(self):
         return self._read(self.settings.rankstates_file)
 
