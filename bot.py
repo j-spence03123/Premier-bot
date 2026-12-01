@@ -13,9 +13,7 @@ from commands import (install_command_cogs, player_handlers)
 from commands.autocomplete import choices
 from commands.context import CommandContext
 from commands.recent import recent_scoreboard_view as make_recent_scoreboard_view
-from graphics.match_card import draw_play_result
-from graphics.rank_change import draw_rank_change_card
-from services import background_tasks, discord_helpers, match_images
+from services import background_tasks, discord_helpers
 from services.bot_state import BotState
 from services.accounts import AccountService
 from services.agents import AgentService
@@ -24,6 +22,7 @@ from services.update_notes import announce_update_notes
 from services.cache import JsonCache
 from services.ai_recap import CLAUDE_RECAP_DEADLINE_SECONDS, RECAP_DEADLINE_SECONDS, generate_recap
 from services.match_history import MatchHistoryService
+from services.match_images import MatchImageService
 from services.premier import PremierService
 from services.playbook_cards import PlaybookCards
 from services.playbook_service import PlaybookService
@@ -83,6 +82,7 @@ class BotClient(commands.Bot):
         self.http_session = aiohttp.ClientSession(timeout=timeout, connector=aiohttp.TCPConnector(limit=20, ttl_dns_cache=300))
         api_client.bind_session(self.http_session)
         assets.bind_session(self.http_session)
+        images.bind_session(self.http_session)
         self.queue_reminder_task = asyncio.create_task(queue_reminder_loop(), name="queue-reminders")
         self.play_session_task = asyncio.create_task(play_session_loop(), name="play-sessions")
         self.matchfeed_task = asyncio.create_task(matchfeed_loop(), name="match-feed")
@@ -121,6 +121,12 @@ api_client = HenrikDevClient(BASE, HENRIK_KEY, max_concurrency=3)
 claude_client = (anthropic.AsyncAnthropic(api_key=SETTINGS.anthropic_api_key, timeout=25.0, max_retries=1)
                  if SETTINGS.anthropic_api_key and SETTINGS.recap_provider == "claude" else None)
 assets = AssetService(cache_store, ICON_DIR)
+images = MatchImageService(
+    assets=assets, groq_api_key=SETTINGS.groq_api_key, groq_model=SETTINGS.groq_recap_model,
+    write_recap=functools.partial(generate_recap, claude_client=claude_client, claude_model=SETTINGS.claude_recap_model,
+                                  claude_effort=SETTINGS.claude_recap_effort),
+    recap_deadline=CLAUDE_RECAP_DEADLINE_SECONDS if claude_client else RECAP_DEADLINE_SECONDS,
+)
 
 
 # ---------- API helpers ----------
@@ -216,7 +222,7 @@ async def play_session_loop():
         cached=cached,
         match_detail=match_history.match_detail,
         parse_time=parse_time,
-        play_match_image=play_match_image,
+        play_match_image=images.play_match_image,
         save_play_sessions=save_play_sessions,
         AFFINITY=AFFINITY,
     )
@@ -233,8 +239,8 @@ async def matchfeed_loop():
         cached=cached,
         match_detail=match_history.match_detail,
         parse_time=parse_time,
-        play_match_image=play_match_image,
-        rank_change_image=rank_change_image,
+        play_match_image=images.play_match_image,
+        rank_change_image=images.rank_change_image,
         save_matchfeed_progress=state.save_matchfeed_progress,
         record_clutches=record_clutches,
         AFFINITY=AFFINITY,
@@ -291,33 +297,8 @@ async def preview_weekly_recap(guild, previous=False):
     )
 
 
-async def play_match_image(detail, queued_players, all_teammates, representative, summary_players=None, tone="no_filter", *,
-                           footer=None, recap_context=None, discord_names=None, squad_context=None):
-    return await match_images.play_match_image(
-        detail, queued_players, all_teammates, representative, summary_players, tone,
-        footer=footer, recap_context=recap_context, discord_names=discord_names, squad_context=squad_context,
-        map_background_path=assets.map_background_path,
-        icon_maps=assets.icon_maps, icon_img=assets.icon_img,
-        session=client.http_session, api_key=SETTINGS.groq_api_key, model=SETTINGS.groq_recap_model,
-        generate_recap=functools.partial(generate_recap, claude_client=claude_client,
-                                         claude_model=SETTINGS.claude_recap_model,
-                                         claude_effort=SETTINGS.claude_recap_effort),
-        draw_play_result=draw_play_result,
-        recap_deadline=CLAUDE_RECAP_DEADLINE_SECONDS if claude_client else RECAP_DEADLINE_SECONDS,
-    )
-
-
-async def rank_change_image(player_name, from_id, from_name, to_id, to_name, direction,
-                            from_rr=None, to_rr=None, rr_change=None, *, context=None):
-    return await match_images.rank_change_image(
-        player_name, from_id, from_name, to_id, to_name, direction, from_rr, to_rr, rr_change, context=context,
-        icon_maps=assets.icon_maps, icon_img=assets.icon_img, draw_rank_change_card=draw_rank_change_card,
-    )
-
-
-async def recent_scoreboard_view(detail, target):
-    return await make_recent_scoreboard_view(detail, target, map_background_path=assets.map_background_path,
-                                             icon_maps=assets.icon_maps, icon_img=assets.icon_img)
+recent_scoreboard_view = functools.partial(make_recent_scoreboard_view, map_background_path=assets.map_background_path,
+                                           icon_maps=assets.icon_maps, icon_img=assets.icon_img)
 
 
 accounts = AccountService(load_accounts=load_accounts)
@@ -393,13 +374,13 @@ def make_command_context() -> CommandContext:
         load_summaries=premier.load_summaries,
         map_autocomplete=map_autocomplete,
         match_detail=match_history.match_detail,
-        play_match_image=play_match_image,
+        play_match_image=images.play_match_image,
         playbook_map_autocomplete=playbook_map_autocomplete,
         playbook_service=playbook_service,
         playbook_strategy_file=playbook_cards.strategy_file,
         preview_weekly_recap=preview_weekly_recap,
         read_google_sheet=fetch_import_sheet,
-        rank_change_image=rank_change_image,
+        rank_change_image=images.rank_change_image,
         recent_scoreboard_view=recent_scoreboard_view,
         register_account=register_account,
         render_scoreboard=premier.render_scoreboard,

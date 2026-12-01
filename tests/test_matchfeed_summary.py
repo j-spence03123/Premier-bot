@@ -66,7 +66,7 @@ async def test_play_card_preview_uses_server_tone(monkeypatch, feeds, expected):
 
     monkeypatch.setattr(bot, "load_matchfeeds", lambda: feeds)
     render = AsyncMock(return_value=object())
-    monkeypatch.setattr(bot, "play_match_image", render)
+    monkeypatch.setattr(bot.images, "play_match_image", render)
     interaction = SimpleNamespace(guild=object(), guild_id=1, permissions=SimpleNamespace(administrator=True),
                                   response=SimpleNamespace(defer=AsyncMock()),
                                   followup=SimpleNamespace(send=AsyncMock()))
@@ -77,10 +77,8 @@ async def test_play_card_preview_uses_server_tone(monkeypatch, feeds, expected):
 
 
 @pytest.mark.asyncio
-async def test_matchfeed_card_sends_registered_players_to_summary_only(monkeypatch):
-    monkeypatch.setenv("DISCORD_TOKEN", "test-token")
-    monkeypatch.setenv("HENRIK_API_KEY", "test-key")
-    import bot
+async def test_matchfeed_card_sends_registered_players_to_summary_only():
+    from services.match_images import MatchImageService
 
     friend = {"puuid": "p1", "name": "Friend", "team_id": "Red", "agent": {"id": "agent-id"}}
     stranger = {"puuid": "p2", "name": "Stranger", "team_id": "Red", "agent": {"id": "agent-id"}}
@@ -93,11 +91,10 @@ async def test_matchfeed_card_sends_registered_players_to_summary_only(monkeypat
         captured.append(args)
         return BytesIO(b"png")
 
-    monkeypatch.setattr(bot.client, "http_session", object(), raising=False)
-    monkeypatch.setattr(bot.assets, "icon_img", AsyncMock(return_value=None))
-    monkeypatch.setattr(bot, "generate_recap", ai)
-    monkeypatch.setattr(bot, "draw_play_result", render)
-    card = await bot.play_match_image(detail, [friend], team, friend, summary_players=[friend])
+    assets = SimpleNamespace(icon_maps=AsyncMock(), icon_img=AsyncMock(return_value=None),
+                             map_background_path=AsyncMock())
+    images = MatchImageService(assets=assets, write_recap=ai, draw_match=render)
+    card = await images.play_match_image(detail, [friend], team, friend, summary_players=[friend])
     card.close()
 
     assert ai.await_args.args[4] == [friend]
@@ -144,7 +141,8 @@ async def test_recent_displays_full_scoreboard(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_match_card_overlaps_artwork_and_ai_and_falls_back_on_timeout(monkeypatch):
-    from services import ai_recap, match_images
+    from services import ai_recap
+    from services.match_images import MatchImageService
 
     art_started = asyncio.Event()
     ai_started = asyncio.Event()
@@ -167,10 +165,10 @@ async def test_match_card_overlaps_artwork_and_ai_and_falls_back_on_timeout(monk
 
     monkeypatch.setattr(ai_recap, "RECAP_DEADLINE_SECONDS", 0.05)
     draw = Mock(side_effect=lambda *args: BytesIO(b"png"))
-    card = await asyncio.wait_for(match_images.play_match_image(
+    assets = SimpleNamespace(map_background_path=load_map, icon_maps=AsyncMock(), icon_img=AsyncMock(return_value=None))
+    images = MatchImageService(assets=assets, write_recap=slow_recap, draw_match=draw)
+    card = await asyncio.wait_for(images.play_match_image(
         detail, [player], [player], player, summary_players=[player],
-        map_background_path=load_map, icon_maps=AsyncMock(), icon_img=AsyncMock(return_value=None),
-        session=object(), api_key="test", model="test", generate_recap=slow_recap, draw_play_result=draw,
     ), timeout=2)
     card.close()
     assert ai_cancelled.is_set()
@@ -188,3 +186,22 @@ def test_recap_mentions_use_discord_display_names_and_match_whole_names():
     )
     assert text == "@Server\u00a0Nick dropped a 4K. @Other set it up. Rioter watched."
     assert mentions.findall(text) == ["@Server\u00a0Nick", "@Other"]
+
+
+@pytest.mark.asyncio
+async def test_rank_change_card_loads_both_tier_icons_and_survives_a_missing_catalog():
+    from services.match_images import MatchImageService
+
+    icon_img = AsyncMock(side_effect=lambda url, size: url)
+    assets = SimpleNamespace(icon_maps=AsyncMock(return_value={"tiers": {"20": "plat3.png", "21": "dia1.png"}}),
+                             icon_img=icon_img)
+    draw = Mock(return_value=BytesIO(b"png"))
+    images = MatchImageService(assets=assets, draw_rank_change=draw)
+
+    card = await images.rank_change_image("Friend", 20, "Platinum 3", 21, "Diamond 1", "up", 90, 10, 20)
+    card.close()
+    assert draw.call_args.args[:6] == ("Friend", "Platinum 3", "Diamond 1", "up", "plat3.png", "dia1.png")
+
+    assets.icon_maps.side_effect = RuntimeError("down")
+    (await images.rank_change_image("Friend", 20, "Platinum 3", 21, "Diamond 1", "up")).close()
+    assert draw.call_args.args[4:6] == (None, None)
