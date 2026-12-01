@@ -5,8 +5,13 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 
-from services.update_notes import (DISCORD_LIMIT, announce_update_notes, format_update_message,
-                                   parse_update_notes, pending_update_notes)
+from services.update_notes import (
+    DISCORD_LIMIT,
+    announce_update_notes,
+    format_update_message,
+    parse_update_notes,
+    pending_update_notes,
+)
 
 NOTES = """# Bot updates
 

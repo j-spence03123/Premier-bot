@@ -1,9 +1,9 @@
 """valorant-api.com catalogues and the local cache of icons and map art."""
 
 import asyncio
-from datetime import datetime, timezone
 import hashlib
 import logging
+from datetime import datetime, timezone
 
 from graphics.assets import load_icon_image
 from utils.formatting import parse_time

@@ -4,8 +4,7 @@ import pytest
 
 from services.ai_recap import RECAP_EXAMPLES
 from services.recap_facts import recap_facts
-from services.recap_story import (build_facts_packet, numbers_in, pick_story_angles, player_round_stats,
-                                  validate_recap)
+from services.recap_story import build_facts_packet, numbers_in, pick_story_angles, player_round_stats, validate_recap
 
 PLAYER = {"puuid": "p1", "name": "Player", "team_id": "Red", "agent": {"name": "Jett"},
           "stats": {"kills": 18, "deaths": 16, "assists": 2, "score": 205 * 18}}

@@ -1,8 +1,7 @@
 """Versioned, JSON-compatible strategy data models."""
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Optional
-
+from typing import Any
 
 SCHEMA_VERSION = 1
 SIDES = ("attack", "defence", "legacy")
@@ -24,7 +23,7 @@ class TacticalMarker:
     x: float
     y: float
     label: str = ""
-    points: List[List[float]] = field(default_factory=list)
+    points: list[list[float]] = field(default_factory=list)
 
 
 @dataclass
@@ -34,15 +33,15 @@ class Strategy:
     map: str
     side: str
     objective: str = ""
-    steps: List[str] = field(default_factory=list)
-    assignments: List[Dict[str, str]] = field(default_factory=list)
+    steps: list[str] = field(default_factory=list)
+    assignments: list[dict[str, str]] = field(default_factory=list)
     utility: str = ""
-    links: List[str] = field(default_factory=list)
-    diagram: Optional[Dict[str, Any]] = None
+    links: list[str] = field(default_factory=list)
+    diagram: dict[str, Any] | None = None
     created_at: str = ""
     updated_at: str = ""
     revision: int = 1
-    legacy_source: Optional[Dict[str, Any]] = None
+    legacy_source: dict[str, Any] | None = None
 
     def to_dict(self):
         return asdict(self)

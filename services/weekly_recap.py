@@ -5,9 +5,9 @@ server's match feed channel once that window closes. The calculations live in we
 """
 
 import asyncio
-from datetime import timedelta
 import json
 import logging
+from datetime import timedelta
 from urllib.parse import quote
 
 import aiohttp
@@ -16,9 +16,21 @@ import discord
 from services.account_registry import iter_linked_accounts
 from services.clutch_store import player_clutches
 from services.json_store import JsonStoreError
-from services.weekly_stats import (RECAP_ZONE, REQUEST_PACING_SECONDS, build_week, completed_week, elo_from_rank,
-                                   local_summary, premier_results, recap_caption, week_end_at_or_before, window_games,
-                                   window_rank_changes, window_rank_swing, window_rr)
+from services.weekly_stats import (
+    RECAP_ZONE,
+    REQUEST_PACING_SECONDS,
+    build_week,
+    completed_week,
+    elo_from_rank,
+    local_summary,
+    premier_results,
+    recap_caption,
+    week_end_at_or_before,
+    window_games,
+    window_rank_changes,
+    window_rank_swing,
+    window_rr,
+)
 from utils.formatting import parse_time
 from utils.recap_tones import TONE_PROMPTS, normalize_tone
 

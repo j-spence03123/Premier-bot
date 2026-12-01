@@ -1,15 +1,18 @@
 """Account registration, /rank and /player. Each handler takes the CommandContext first."""
 from __future__ import annotations
-import logging
+
 import asyncio
+import logging
 from collections import Counter
 from datetime import datetime, timezone
-import discord
 from urllib.parse import quote
-from services.account_registry import MAX_SMURFS, iter_linked_accounts, matching_account, select_linked_account
+
+import discord
+
 from config import REGIONS
 from graphics.player_history import render_player_history
 from graphics.rank_profile import draw_rank_profile
+from services.account_registry import MAX_SMURFS, iter_linked_accounts, matching_account, select_linked_account
 from utils.riot_id import split_riot_id
 from utils.stored_matches import parse_stored
 

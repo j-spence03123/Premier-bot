@@ -143,6 +143,7 @@ async def test_rank_up_card_gets_match_and_act_context(monkeypatch):
 @pytest.mark.asyncio
 async def test_weekly_recap_worker_prefetches_once_per_week_then_runs_the_recap(monkeypatch):
     from datetime import datetime, timedelta, timezone
+
     from services import weekly_recap, weekly_stats
 
     week_end = datetime(2026, 12, 6, 20, tzinfo=timezone.utc)

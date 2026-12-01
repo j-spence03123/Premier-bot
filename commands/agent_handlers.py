@@ -1,6 +1,8 @@
 """Agent picks and the /lineup card. Each handler takes the CommandContext first."""
 from __future__ import annotations
+
 import discord
+
 from services.agents import find_lineup_week, pick_storage_key
 from utils.formatting import fmt_range
 

@@ -2,9 +2,9 @@ import json
 
 import pytest
 
+import services.playbook_store as playbook_store
 from services.json_store import JsonStoreError
 from services.playbook_store import PlaybookDataError, load_playbook_store
-import services.playbook_store as playbook_store
 
 
 def test_missing_store_is_empty_without_creating_a_file(tmp_path):

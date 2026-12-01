@@ -1,10 +1,12 @@
 """Open the playbook browser and editor. Each handler takes the CommandContext first."""
 from __future__ import annotations
+
 import discord
 
 from commands.playbook_admin import PlaybookAdminView
 from commands.playbook_views import PlaybookView
 from services.json_store import JsonStoreError
+
 
 async def playbook(ctx, interaction, map_name=''):
     await interaction.response.defer()

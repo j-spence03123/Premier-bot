@@ -4,8 +4,15 @@ from PIL import Image
 
 from graphics.rank_change import draw_rank_change_card
 from utils.formatting import parse_time
-from utils.rank_context import (act_entries, count_rank_entry, match_context, ordinal, rank_card_context,
-                                rank_group, rank_group_name)
+from utils.rank_context import (
+    act_entries,
+    count_rank_entry,
+    match_context,
+    ordinal,
+    rank_card_context,
+    rank_group,
+    rank_group_name,
+)
 from utils.stored_matches import parse_stored
 
 NOW = datetime(2026, 11, 18, 22, tzinfo=timezone.utc)

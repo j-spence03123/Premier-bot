@@ -4,6 +4,7 @@ from PIL import ImageDraw
 
 from .assets import draw_soft_box, match_font
 
+
 def _round_number(round_data, index):
     number = round_data.get("id")
     return number if isinstance(number, int) else index

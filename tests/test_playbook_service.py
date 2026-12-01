@@ -1,5 +1,6 @@
-import pytest
 from concurrent.futures import ThreadPoolExecutor
+
+import pytest
 
 from services.playbook_service import PlaybookConflict, PlaybookDataError, PlaybookService, validate_draft
 

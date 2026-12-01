@@ -1,7 +1,7 @@
 """Recent-match command and interactive scoreboard."""
 
-import logging
 import asyncio
+import logging
 from urllib.parse import quote
 
 import discord

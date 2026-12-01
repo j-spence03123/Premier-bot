@@ -1,10 +1,9 @@
 """Track shared match history and pick contextual callbacks for recaps."""
 
-from datetime import timezone
-from itertools import takewhile
 import json
 import re
-
+from datetime import timezone
+from itertools import takewhile
 
 TRIGGERS = {
     "win": "Match win",

@@ -2,8 +2,9 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps
 
-from .assets import encode_png, match_font, wrap_image_text
 from utils.formatting import fmt_range
+
+from .assets import encode_png, match_font, wrap_image_text
 
 
 def draw_schedule_card(season, map_art, today):

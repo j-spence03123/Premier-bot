@@ -1,15 +1,15 @@
 """Private administrator workflows for creating and editing strategies."""
 
-import copy
 import asyncio
+import copy
 import io
 import math
 
 import discord
 
 from commands.playbook_views import _safe, strategy_pages
-from services.playbook_service import PlaybookDataError
 from services.playbook_images import MAX_IMAGE_BYTES, validate_image
+from services.playbook_service import PlaybookDataError
 
 
 def _can_manage(interaction, owner_id):

@@ -2,8 +2,8 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-import pytest
 import discord
+import pytest
 
 from commands import player_handlers
 from commands.player_handlers import register_account, registered_users, unregister

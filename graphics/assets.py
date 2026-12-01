@@ -1,10 +1,9 @@
 """Shared font, color, and drawing helpers for Pillow renderers."""
 
-from pathlib import Path
 import io
+from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
-
 
 FONT_REG = [
     "segoeui.ttf", "arial.ttf", "DejaVuSans.ttf",

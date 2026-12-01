@@ -1,16 +1,15 @@
 """Premier schedule, results and scouting. Each handler takes the CommandContext first."""
 from __future__ import annotations
-import logging
-from zoneinfo import ZoneInfo
-from zoneinfo import ZoneInfoNotFoundError
+
 import asyncio
-from datetime import datetime
-import discord
 import json
-from urllib.parse import quote
-from datetime import timedelta
-from datetime import timezone
+import logging
 import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import discord
 
 from commands.scoreboard_view import ScoreboardView
 from utils.formatting import discord_timestamp, parse_time
@@ -64,7 +63,7 @@ async def setschedule(ctx, interaction, days='', local_time='', timezone_name=''
         configs = ctx.state.load_queue_schedules()
         configs[str(interaction.guild_id)] = {'days': sorted(day_values), 'time': parsed_time.strftime('%H:%M'), 'timezone': zone.key, 'channel_id': target.id, 'last_reminder_date': None}
         ctx.state.save_queue_schedules(configs)
-    day_names = ', '.join((weekdays[d] for d in sorted(set(day_values))))
+    day_names = ', '.join(weekdays[d] for d in sorted(set(day_values)))
     await interaction.response.send_message(f"Reminders set for {day_names} at {parsed_time.strftime('%H:%M')} {zone.key} in {target.mention}, 30 minutes before queue.", ephemeral=True)
 
 async def testreminder(ctx, interaction, channel=None):
@@ -83,13 +82,13 @@ async def testreminder(ctx, interaction, channel=None):
         try:
             zone = ZoneInfo(config['timezone'])
             hour, minute = map(int, config['time'].split(':'))
-            days = ', '.join((('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[d] for d in config['days']))
+            days = ', '.join(('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[d] for d in config['days'])
             label = f'Test reminder · {days} at {hour:02d}:{minute:02d} {zone.key}'
         except (KeyError, ValueError, ZoneInfoNotFoundError):
             pass
     await interaction.response.defer(ephemeral=True)
     embed, picked_user_ids, lineup_file = await ctx.build_lineup_reminder(label, 'This is a test reminder.', interaction.guild)
-    mentions = ' '.join((f'<@{uid}>' for uid in picked_user_ids))
+    mentions = ' '.join(f'<@{uid}>' for uid in picked_user_ids)
     content = 'Test queue reminder. Players with agent picks:' + (f' {mentions}' if mentions else ' Nobody has picked an agent yet.')
     send_args = {'content': content, 'embed': embed, 'allowed_mentions': discord.AllowedMentions(users=[discord.Object(id=uid) for uid in picked_user_ids])}
     if lineup_file:
@@ -216,7 +215,7 @@ async def scout(ctx, interaction, team_name, team_tag, acts=1):
             match_records.setdefault(str(match_id), match)
     matches = list(match_records.values())
     if not matches:
-        act_names = ', '.join((act['name'] for act in selected_acts))
+        act_names = ', '.join(act['name'] for act in selected_acts)
         return await interaction.followup.send(f'No Premier matches found for **{team_name}#{team_tag}** during {act_names}.')
     detail_gate = asyncio.Semaphore(1)
 
@@ -264,7 +263,7 @@ async def scout(ctx, interaction, team_name, team_tag, acts=1):
             if agent != '?':
                 record['agents'][agent] = record['agents'].get(agent, 0) + 1
     total = len(summaries)
-    act_names = ', '.join((act['name'] for act in selected_acts))
+    act_names = ', '.join(act['name'] for act in selected_acts)
     embed = discord.Embed(title=f'Premier scout · {team_name}#{team_tag}', description=f'**Record:** {wins}W–{total - wins}L · **Win rate:** {wins / total:.0%}\nBased on {total} detailed matches across {len(selected_acts)} VALORANT act(s): {act_names}.', colour=16729685)
     for map_name, record in sorted(maps.items(), key=lambda item: item[0].casefold()):
         picks = sorted(record['agents'].items(), key=lambda item: (-item[1], item[0].casefold()))

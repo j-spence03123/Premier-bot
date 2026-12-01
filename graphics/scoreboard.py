@@ -2,8 +2,9 @@ import io
 
 from PIL import Image, ImageDraw
 
-from .assets import COLS, GREY, WHITE, chip_width, draw_result_chip, font
 from utils.formatting import parse_time, uk_time
+
+from .assets import COLS, GREY, WHITE, chip_width, draw_result_chip, font
 
 
 def draw_scoreboard(s, icons):

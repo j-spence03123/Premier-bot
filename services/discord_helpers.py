@@ -1,7 +1,9 @@
 """Discord member names and the queue reminder embed."""
 import discord
+
 from services.agents import pick_storage_key
 from utils.formatting import fmt_range
+
 
 async def discord_display_name(guild, user_id, *, client):
     member = guild.get_member(user_id) if guild else None

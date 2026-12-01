@@ -1,6 +1,16 @@
 """Administration and troubleshooting commands. Each handler takes the CommandContext first."""
 from __future__ import annotations
 
+import asyncio
+import json
+from datetime import datetime, timezone
+
+import discord
+
+from graphics.help_card import render_help_card
+from services.matchfeed import format_match_footer
+from utils.recap_tones import normalize_tone
+
 HELP_SECTIONS = [
     ("Premier", ["schedule", "results", "mapresults", "scout", "agent", "lineup", "clearagent", "playbook"]),
     ("Players", ["register", "registersmurf", "unregister", "registeredusers", "accounts", "rank", "player", "recent", "play"]),
@@ -8,14 +18,6 @@ HELP_SECTIONS = [
     ("Troubleshooting", ["findteam", "debug"]),
 ]
 
-import asyncio
-from datetime import datetime
-import discord
-import json
-from datetime import timezone
-from graphics.help_card import render_help_card
-from services.matchfeed import format_match_footer
-from utils.recap_tones import normalize_tone
 
 async def clearcache(ctx, interaction):
     ctx.cache.clear_expiring()

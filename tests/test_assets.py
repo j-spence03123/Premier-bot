@@ -23,7 +23,7 @@ def service(tmp_path, **json_by_url):
 
 def test_session_must_be_bound_before_use(tmp_path):
     with pytest.raises(RuntimeError):
-        AssetService(FakeCache(), tmp_path).session
+        _ = AssetService(FakeCache(), tmp_path).session
 
 
 async def test_icon_img_skips_missing_urls(tmp_path):

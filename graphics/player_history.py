@@ -4,8 +4,9 @@ import re
 
 from PIL import Image, ImageDraw, ImageOps
 
-from .assets import draw_result_chip, draw_result_glow, encode_png, match_font
 from utils.formatting import parse_time, uk_time
+
+from .assets import draw_result_chip, draw_result_glow, encode_png, match_font
 
 
 def _date_and_time(value):

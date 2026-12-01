@@ -1,7 +1,7 @@
 """Play-session and automatic matchfeed command implementations."""
 
-from datetime import datetime, timezone
 import re
+from datetime import datetime, timezone
 
 import discord
 from discord import app_commands

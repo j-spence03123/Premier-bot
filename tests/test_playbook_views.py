@@ -1,13 +1,13 @@
+import asyncio
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from io import BytesIO
-import asyncio
 
 import discord
 import pytest
 
+from commands.playbook_admin import DraftModal, ImageUploadModal, PlaybookAdminView
 from commands.playbook_views import PlaybookView, strategy_pages
-from commands.playbook_admin import PlaybookAdminView, DraftModal, ImageUploadModal
 from services.playbook_service import PlaybookService
 
 

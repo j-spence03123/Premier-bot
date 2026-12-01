@@ -2,16 +2,15 @@
 import discord
 from discord import app_commands
 from discord.ext import commands
+
+from commands import matchfeed_commands, premier_handlers, squad_lore
 from commands.autocomplete import choices
 from commands.context import CommandContext
-from utils.recap_tones import TONE_LABELS
-
-from commands import matchfeed_commands
-from commands import premier_handlers
-from commands import squad_lore
 from commands.recent import recent_command
 from services.account_registry import AccountSlot
 from services.squad_lore import TRIGGERS
+from utils.recap_tones import TONE_LABELS
+
 
 class MatchesCog(commands.Cog):
     lore = app_commands.Group(name="squadlore", description="Manage the squad's match recap callbacks",

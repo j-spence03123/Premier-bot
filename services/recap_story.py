@@ -4,8 +4,8 @@ Everything numeric is computed here so the language model never does arithmetic,
 and every number it writes can be checked against the packet it was given.
 """
 
-from collections import Counter
 import re
+from collections import Counter
 
 from services.recap_facts import kill_weapon
 

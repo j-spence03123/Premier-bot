@@ -2,8 +2,8 @@
 
 import asyncio
 import logging
-from pathlib import Path
 import re
+from pathlib import Path
 
 import discord
 

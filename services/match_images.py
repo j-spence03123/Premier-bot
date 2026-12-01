@@ -1,7 +1,7 @@
 """Load assets and render match and rank announcement images."""
 
-import logging
 import asyncio
+import logging
 
 import discord
 

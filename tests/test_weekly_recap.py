@@ -6,12 +6,24 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from PIL import Image
 
-from graphics.weekly_recap import draw_weekly_recap
 import services.weekly_recap as weekly_recap
+from graphics.weekly_recap import draw_weekly_recap
 from services.weekly_recap import collect_player_data, run_weekly_recap, top_game_map_art
-from services.weekly_stats import (PREFETCH_MAX_LEAD, RECAP_ZONE, build_week, completed_week, local_summary,
-                                   next_week_end, prefetch_lead, premier_results, top_games, week_end_at_or_before,
-                                   window_games, window_rank_changes, window_rr)
+from services.weekly_stats import (
+    PREFETCH_MAX_LEAD,
+    RECAP_ZONE,
+    build_week,
+    completed_week,
+    local_summary,
+    next_week_end,
+    prefetch_lead,
+    premier_results,
+    top_games,
+    week_end_at_or_before,
+    window_games,
+    window_rank_changes,
+    window_rr,
+)
 
 START = datetime(2026, 11, 8, 20, tzinfo=RECAP_ZONE)
 END = datetime(2026, 11, 15, 20, tzinfo=RECAP_ZONE)
@@ -269,7 +281,7 @@ def test_top_game_cards_show_map_art(tmp_path):
 
 @pytest.mark.asyncio
 async def test_stored_matches_page_until_they_reach_the_week_start():
-    from services.weekly_recap import _stored_matches, RequestPacer
+    from services.weekly_recap import RequestPacer, _stored_matches
     pages = {
         1: [stored(f"a{i}", END - timedelta(hours=i + 1)) for i in range(30)],
         2: [stored(f"b{i}", END - timedelta(days=2, hours=i)) for i in range(29)] + [stored("old", START - timedelta(hours=1))],

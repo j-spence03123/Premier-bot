@@ -1,8 +1,8 @@
 """Pure matchfeed helpers shared by polling and notification tests."""
 
-from datetime import datetime, timedelta
-from copy import deepcopy
 import json
+from copy import deepcopy
+from datetime import datetime, timedelta
 
 from utils.formatting import UK_ZONE
 

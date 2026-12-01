@@ -11,7 +11,6 @@ from services.weekly_awards import build_awards
 from utils.formatting import parse_time
 from utils.stored_matches import parse_stored
 
-
 RECAP_ZONE = MATCHFEED_DAY_ZONE
 RECAP_WEEKDAY = 6  # Sunday
 RECAP_TIME = time(20, 0)
