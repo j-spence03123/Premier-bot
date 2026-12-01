@@ -11,31 +11,30 @@ from discord import app_commands
 from discord.ext import commands
 from config import REGIONS, SETTINGS
 from commands import (install_command_cogs, player_handlers)
+from commands.autocomplete import choices
 from commands.context import CommandContext
 from commands.recent import recent_scoreboard_view as make_recent_scoreboard_view
 from graphics.lineup import render_lineup_card
 from graphics.match_card import draw_play_result
 from graphics.playbook_card import render_playbook_card, render_strategy_card
 from graphics.rank_change import draw_rank_change_card
-from graphics.schedule import render_schedule_card
-from graphics.scoreboard import draw_scoreboard
-from services import (background_tasks, match_images, premier_helpers, discord_helpers,
+from services import (background_tasks, match_images, discord_helpers,
                       account_helpers, agent_helpers, playbook_helpers)
 from services.bot_state import BotState
 from services.assets import AssetService
 from services.update_notes import announce_update_notes
 from services.cache import JsonCache
 from services.ai_recap import CLAUDE_RECAP_DEADLINE_SECONDS, RECAP_DEADLINE_SECONDS, generate_recap
-from services.json_store import JsonStoreError, read_json
+from services.json_store import JsonStoreError
 from services.match_history import MatchHistoryService
+from services.premier import PremierService
 from services.playbook_service import PlaybookDataError, PlaybookService
 from services.google_sheet_import import read_google_sheet
 from services.valorant_api import HenrikDevClient
 from services import clutch_store, weekly_recap
-from utils.formatting import fmt_range, parse_time
+from utils.formatting import discord_timestamp, fmt_range, parse_time
 from utils.queue_schedule import next_queue_start
 from utils.riot_id import split_riot_id
-from utils.statistics import summarise_match
 
 logger = logging.getLogger(__name__)
 
@@ -153,52 +152,8 @@ match_history = MatchHistoryService(
 )
 
 
-def ts(d, style='F'):
-    return premier_helpers.ts(d, style, parse_time=parse_time)
-
-
-async def team_members():
-    return await match_history.team_members()
-
-
-async def history():
-    return await match_history.history()
-
-
-async def match_detail(match_id: str, region=None):
-    return await match_history.match_detail(match_id, region)
-
-
-def summarise(detail: dict, members: set, premier_team_id=None, premier_team_name=None,
-              premier_team_tag=None):
-    return summarise_match(
-        detail, members, premier_team_id, premier_team_name, premier_team_tag, TEAM_NAME
-    )
-
-
-async def current_rank(name, tag):
-    return await premier_helpers.current_rank(name, tag, AFFINITY=AFFINITY, cached_api=cached_api)
-
-
-async def render_scoreboard(s, filename):
-    return await premier_helpers.render_scoreboard(s, filename, current_rank=current_rank, draw_scoreboard=draw_scoreboard, icon_img=assets.icon_img, icon_maps=assets.icon_maps)
-
-
-async def load_summaries(matches):
-    return await premier_helpers.load_summaries(matches, cached=cached, match_detail=match_detail, summarise=summarise, team_members=team_members)
-
-
-# ---------- Commands ----------
-def load_season():
-    return premier_helpers.load_season(JsonStoreError=JsonStoreError, SEASON_FILE=SEASON_FILE, read_json=read_json)
-
-
-def season_maps():
-    return premier_helpers.season_maps(load_season=load_season)
-
-
-async def schedule_card_file(season, today):
-    return await premier_helpers.schedule_card_file(season, today, map_background_path=assets.map_background_path, render_schedule_card=render_schedule_card, valorant_map_catalog=assets.map_catalog)
+premier = PremierService(match_history=match_history, assets=assets, cache=cache_store, cached_api=cached_api,
+                         affinity=AFFINITY, team_name=TEAM_NAME, season_file=SEASON_FILE)
 
 
 load_queue_schedules = state.load_queue_schedules
@@ -226,7 +181,7 @@ async def queue_reminder_loop():
 
 
 async def map_autocomplete(interaction: discord.Interaction, current: str):
-    return await premier_helpers.map_autocomplete(interaction, current, app_commands=app_commands, season_maps=season_maps)
+    return choices(premier.season_maps(), current)
 
 
 load_accounts = state.load_accounts
@@ -265,7 +220,7 @@ async def play_session_loop():
         load_accounts=load_accounts,
         cached_api=cached_api,
         cached=cached,
-        match_detail=match_detail,
+        match_detail=match_history.match_detail,
         parse_time=parse_time,
         play_match_image=play_match_image,
         save_play_sessions=save_play_sessions,
@@ -282,7 +237,7 @@ async def matchfeed_loop():
         save_rank_states=save_rank_states,
         cached_api=cached_api,
         cached=cached,
-        match_detail=match_detail,
+        match_detail=match_history.match_detail,
         parse_time=parse_time,
         play_match_image=play_match_image,
         rank_change_image=rank_change_image,
@@ -307,8 +262,8 @@ async def weekly_recap_loop():
         save_weekly_recaps=save_weekly_recaps,
         cached_api=cached_api,
         is_cached=api_is_cached,
-        history=history,
-        load_summaries=load_summaries,
+        history=match_history.history,
+        load_summaries=premier.load_summaries,
         affinity=AFFINITY,
         groq_api_key=SETTINGS.groq_api_key,
         groq_model=SETTINGS.groq_model,
@@ -336,7 +291,7 @@ async def preview_weekly_recap(guild, previous=False):
     return await weekly_recap.preview_weekly_recap(
         guild, now=datetime.now(timezone.utc), previous=previous, load_accounts=load_accounts,
         load_weekly_recaps=load_weekly_recaps, load_matchfeeds=load_matchfeeds, cached_api=cached_api,
-        is_cached=api_is_cached, map_art=assets.map_art, history=history, load_summaries=load_summaries, affinity=AFFINITY,
+        is_cached=api_is_cached, map_art=assets.map_art, history=match_history.history, load_summaries=premier.load_summaries, affinity=AFFINITY,
         agent_art=assets.agent_art, load_clutches=state.load_clutches, peek_detail=peek_match_detail,
         http_session=client.http_session, groq_api_key=SETTINGS.groq_api_key, groq_model=SETTINGS.groq_model,
     )
@@ -400,17 +355,17 @@ save_agents = state.save_agents
 
 
 def assign_agent(map_name, user_id, agent, *, guild_id=None):
-    week = agent_helpers.find_lineup_week(load_season(), map_name=map_name)
+    week = agent_helpers.find_lineup_week(premier.load_season(), map_name=map_name)
     return agent_helpers.assign_agent(map_name, user_id, agent, load_agents=load_agents,
                                       save_agents=save_agents, week=week, guild_id=guild_id)
 
 
 def current_week():
-    return agent_helpers.current_week(load_season=load_season)
+    return agent_helpers.current_week(load_season=premier.load_season)
 
 
 def resolve_map(text):
-    return agent_helpers.resolve_map(text, current_week=current_week, load_season=load_season)
+    return agent_helpers.resolve_map(text, current_week=current_week, load_season=premier.load_season)
 
 
 NO_MAP = "I couldn't work out the map. Pick one from the list that appears as you type, or check season.json."
@@ -469,7 +424,7 @@ def make_command_context() -> CommandContext:
         cached_api=cached_api,
         discord_display_name=discord_display_name,
         find_playbook_map=find_playbook_map,
-        history=history,
+        history=match_history.history,
         icon_img=assets.icon_img,
         icon_maps=assets.icon_maps,
         lineup_card_file=lineup_card_file,
@@ -478,10 +433,10 @@ def make_command_context() -> CommandContext:
         load_matchfeeds=load_matchfeeds,
         load_play_sessions=load_play_sessions,
         load_queue_schedules=load_queue_schedules,
-        load_season=load_season,
-        load_summaries=load_summaries,
+        load_season=premier.load_season,
+        load_summaries=premier.load_summaries,
         map_autocomplete=map_autocomplete,
-        match_detail=match_detail,
+        match_detail=match_history.match_detail,
         play_match_image=play_match_image,
         playbook_map_autocomplete=playbook_map_autocomplete,
         playbook_service=playbook_service,
@@ -491,7 +446,7 @@ def make_command_context() -> CommandContext:
         rank_change_image=rank_change_image,
         recent_scoreboard_view=recent_scoreboard_view,
         register_account=register_account,
-        render_scoreboard=render_scoreboard,
+        render_scoreboard=premier.render_scoreboard,
         resolve_map=resolve_map,
         resolve_player=resolve_player,
         save_accounts=save_accounts,
@@ -499,10 +454,10 @@ def make_command_context() -> CommandContext:
         save_matchfeeds=save_matchfeeds,
         save_play_sessions=save_play_sessions,
         save_queue_schedules=save_queue_schedules,
-        schedule_card_file=schedule_card_file,
-        summarise=summarise,
+        schedule_card_file=premier.schedule_card_file,
+        summarise=premier.summarise,
         tree=tree,
-        ts=ts,
+        ts=discord_timestamp,
         valorant_acts=assets.acts,
     )
 
