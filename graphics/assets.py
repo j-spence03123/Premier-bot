@@ -246,3 +246,182 @@ def draw_result_chip(image, box, color, text, chip_font, fill_opacity=40, gradie
 
 def chip_width(text, chip_font, padding=14):
     return int(chip_font.getlength(text)) + padding * 2
+
+
+# ---------- Shared pieces for the card designs: palette, map-art header, round bar, pills, tags, glow ----------
+
+BACKGROUND = (17, 17, 22)
+PANEL = (28, 27, 32)
+PANEL_EDGE = (42, 40, 46)
+TEXT = (247, 246, 248)
+BODY_TEXT = (220, 219, 225)
+MUTED = (160, 157, 168)
+DIM = (111, 108, 120)
+CORAL = (240, 99, 106)
+GREEN = (102, 207, 147)
+RED = (240, 99, 106)
+BLUE = (164, 194, 245)
+GOLD = (255, 205, 90)
+AMBER = (242, 180, 92)
+PURPLE = (196, 120, 240)
+LOSS_TEXT = (244, 151, 158)
+
+
+def fit_text(draw, text, text_font, width):
+    """``text`` cut with an ellipsis so it fits in ``width`` pixels."""
+    text = str(text)
+    if draw.textlength(text, font=text_font) <= width:
+        return text
+    while text and draw.textlength(text + "…", font=text_font) > width:
+        text = text[:-1]
+    return text.rstrip() + "…"
+
+
+def paste_contained(image, icon, box):
+    """Paste ``icon`` scaled to fit and centred in ``box``; does nothing without an icon."""
+    if icon is None:
+        return
+    left, top, right, bottom = box
+    fitted = ImageOps.contain(icon.convert("RGBA"), (right - left, bottom - top), method=Image.Resampling.LANCZOS)
+    image.paste(fitted, (left + (right - left - fitted.width) // 2, top + (bottom - top - fitted.height) // 2), fitted)
+
+
+def draw_map_hero(image, path, box):
+    """Cover-crop map art into ``box``, darkest on the left (where the title sits) and fading into the card below.
+
+    Returns False when there is no readable art, leaving the box as it was.
+    """
+    if not path or not Path(path).exists():
+        return False
+    left, top, right, bottom = box
+    width, height = right - left, bottom - top
+    try:
+        with Image.open(path) as source:
+            art = ImageOps.fit(source.convert("RGB"), (width, height), method=Image.Resampling.LANCZOS)
+    except (OSError, ValueError):
+        return False
+    shade = Image.new("RGB", (width, height), (10, 10, 14))
+    across = Image.linear_gradient("L").rotate(90).resize((width, height))  # 255 on the left, 0 on the right
+    art = Image.composite(shade, art, across.point(lambda value: round(140 + value * 95 / 255)))
+    down = Image.linear_gradient("L").resize((width, height))  # 0 at the top, 255 at the bottom
+    art = Image.composite(Image.new("RGB", (width, height), BACKGROUND), art,
+                          down.point(lambda value: max(0, value - 140) * 255 // 115))
+    image.paste(art, (left, top))
+    return True
+
+
+def draw_pill(image, x, y, text, color, pill_font, height=30, padding=12, align="left", fill_opacity=34,
+              text_color=None):
+    """Outlined pill tinted in ``color`` with text in ``color`` (or ``text_color``); returns (left, right)."""
+    width = int(pill_font.getlength(text)) + padding * 2
+    left = x - width if align == "right" else x - width // 2 if align == "center" else x
+    draw_soft_box(image, (left, y, left + width, y + height), color, opacity=fill_opacity, radius=7,
+                  outline=(*color, 140))
+    ImageDraw.Draw(image).text((left + width / 2, y + height / 2), text, font=pill_font, fill=text_color or color,
+                               anchor="mm")
+    return left, left + width
+
+
+def tag_width(text, tag_font):
+    return int(tag_font.getlength(text)) + 16
+
+
+def draw_tag(image, x, y, text, tag_font, height=28):
+    """Match feed tag chip in that tag's colours; returns the x where the next chip can start."""
+    fill, colour, *opacity = PLAY_TAG_STYLES.get(text.split(" x", 1)[0], ((68, 68, 78), (235, 235, 240)))
+    width = tag_width(text, tag_font)
+    draw_soft_box(image, (x, y, x + width, y + height), fill, opacity=opacity[0] if opacity else 100, radius=5,
+                  outline=(*colour, 110) if not opacity else None)
+    bbox = tag_font.getbbox(text, anchor="mm")
+    ImageDraw.Draw(image).text((x + width / 2, y + height / 2 - (bbox[1] + bbox[3]) / 2), text, font=tag_font,
+                               fill=colour, anchor="mm")
+    return x + width + 6
+
+
+def draw_glow(image, center, size, color, strength=0.3):
+    """Soft radial light in ``color`` centred on ``center``; ``size`` is the (width, height) of the glow."""
+    cx, cy = center
+    width, height = size
+    glow = Image.radial_gradient("L").resize((width, height))  # 0 in the middle, 255 at the edge
+    alpha = glow.point(lambda value: round(max(0, 255 - value * 1.4) * strength))
+    layer = Image.new("RGBA", (width, height), (*color, 0))
+    layer.putalpha(alpha)
+    left, top = cx - width // 2, cy - height // 2
+    crop_box = (max(left, 0), max(top, 0), min(left + width, image.width), min(top + height, image.height))
+    if crop_box[0] >= crop_box[2] or crop_box[1] >= crop_box[3]:
+        return
+    layer = layer.crop((crop_box[0] - left, crop_box[1] - top, crop_box[2] - left, crop_box[3] - top))
+    base = image.crop(crop_box).convert("RGBA")
+    base.alpha_composite(layer)
+    image.paste(base.convert(image.mode), crop_box[:2])
+
+
+def draw_bar(draw, box, fraction, color, track=(46, 44, 51)):
+    """Rounded progress bar filled to ``fraction`` (0-1)."""
+    left, top, right, bottom = box
+    radius = (bottom - top) // 2
+    draw.rounded_rectangle(box, radius=radius, fill=track)
+    filled = round((right - left) * max(0.0, min(fraction, 1.0)))
+    if filled:
+        draw.rounded_rectangle((left, top, left + max(filled, bottom - top), bottom), radius=radius, fill=color)
+
+
+ROUND_BAR_HEIGHT = 52
+ROUND_BAR_WIN, ROUND_BAR_LOSS = (79, 181, 127), (184, 74, 87)
+
+
+def draw_round_bar(image, top, results, left, right):
+    """Slim round-by-round bar: one segment per round, split at halftime with each half's score above it.
+
+    Overtime rounds go in the second half. Round numbers show only at the ends of each half.
+    """
+    draw = ImageDraw.Draw(image)
+    halves = [(1, results[:12]), (13, results[12:])]
+    halves = [(first, rounds) for first, rounds in halves if rounds]
+    gap_between, gap = 16, 2
+    total = right - left - gap_between * (len(halves) - 1)
+    count = len(results)
+    label_font, score_font, number_font = match_font(12, True), match_font(13, True), match_font(11)
+    x = left
+    for first, rounds in halves:
+        width = total * len(rounds) / count
+        label = "1ST HALF" if first == 1 else "2ND HALF"
+        baseline = top + 11
+        draw.text((x, baseline), label, font=label_font, fill=MUTED, anchor="ls")
+        won, lost = sum(rounds), len(rounds) - sum(rounds)
+        lost_text = str(lost)
+        draw.text((x + width, baseline), lost_text, font=score_font, fill=LOSS_TEXT, anchor="rs")
+        offset = draw.textlength(lost_text, font=score_font)
+        draw.text((x + width - offset, baseline), " – ", font=score_font, fill=DIM, anchor="rs")
+        offset += draw.textlength(" – ", font=score_font)
+        draw.text((x + width - offset, baseline), str(won), font=score_font, fill=GREEN, anchor="rs")
+        cell = (width - gap * (len(rounds) - 1)) / len(rounds)
+        for position, won_round in enumerate(rounds):
+            cell_left = x + position * (cell + gap)
+            draw.rounded_rectangle((round(cell_left), top + 20, round(cell_left + cell), top + 30), radius=2,
+                                   fill=ROUND_BAR_WIN if won_round else ROUND_BAR_LOSS)
+        draw.text((x, top + 36), str(first), font=number_font, fill=DIM, anchor="lt")
+        draw.text((x + width, top + 36), str(first + len(rounds) - 1), font=number_font, fill=DIM, anchor="rt")
+        x += width + gap_between
+    return draw
+
+
+def draw_dashed_box(draw, box, colour, radius=12, dash=9, gap=6, width=2):
+    """Rounded box drawn with a dashed outline (straight edges dashed, corners solid)."""
+    left, top, right, bottom = box
+    for x0, y0, x1, y1 in ((left + radius, top, right - radius, top), (left + radius, bottom, right - radius, bottom),
+                           (left, top + radius, left, bottom - radius), (right, top + radius, right, bottom - radius)):
+        length = max(abs(x1 - x0), abs(y1 - y0))
+        position = 0
+        while position < length:
+            end = min(position + dash, length)
+            if x0 == x1:
+                draw.line((x0, y0 + position, x1, y0 + end), fill=colour, width=width)
+            else:
+                draw.line((x0 + position, y0, x0 + end, y1), fill=colour, width=width)
+            position = end + gap
+    diameter = radius * 2
+    for corner, start in (((left, top), 180), ((right - diameter, top), 270), ((right - diameter, bottom - diameter), 0),
+                          ((left, bottom - diameter), 90)):
+        draw.arc((corner[0], corner[1], corner[0] + diameter, corner[1] + diameter), start, start + 90, fill=colour,
+                 width=width)

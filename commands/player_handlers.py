@@ -14,7 +14,7 @@ from graphics.player_history import render_player_history
 from graphics.rank_profile import draw_rank_profile
 from services.account_registry import MAX_SMURFS, iter_linked_accounts, matching_account, select_linked_account
 from services.errors import is_unexpected
-from services.valorant_api import is_not_found, mmr_path, stored_matches_path
+from services.valorant_api import is_not_found, mmr_history_path, mmr_path, stored_matches_path
 from utils.riot_id import riot_key, split_riot_id
 from utils.stored_matches import parse_stored
 
@@ -230,8 +230,20 @@ async def rank_cmd(ctx, interaction, name='', tag='', region='', member=None, *,
     current_icon, peak_icon = await asyncio.gather(
         ctx.assets.icon_img(icons.get(str(current_id)), 132), ctx.assets.icon_img(icons.get(str(peak_id)), 132))
     loop = asyncio.get_running_loop()
-    image = await loop.run_in_executor(None, draw_rank_profile, f'{name}#{tag}', cur, peak, current_icon, peak_icon)
+    image = await loop.run_in_executor(None, draw_rank_profile, f'{name}#{tag}', cur, peak, current_icon, peak_icon, d)
     await interaction.followup.send(file=discord.File(image, filename='rank.png'))
+
+def add_rr_changes(rows, history):
+    """Set ``rr`` on each row whose match appears in the MMR history (the RR gained or lost in that game)."""
+    changes = {}
+    for entry in history if isinstance(history, list) else []:
+        if isinstance(entry, dict) and entry.get("match_id") and type(entry.get("mmr_change_to_last_game")) is int:
+            changes[str(entry["match_id"])] = entry["mmr_change_to_last_game"]
+    for row in rows:
+        if row.get("id") and str(row["id"]) in changes:
+            row["rr"] = changes[str(row["id"])]
+    return rows
+
 
 async def player_cmd(ctx, interaction, name='', tag='', mode=None, region='', member=None, *, account_slot="Main"):
     await interaction.response.defer()
@@ -248,7 +260,8 @@ async def player_cmd(ctx, interaction, name='', tag='', mode=None, region='', me
     except Exception as e:
         log_command_error("/player", e)
         return await interaction.followup.send(f"Couldn't fetch matches: {str(e)[:300]}")
-    rows = sorted((parse_stored(m) for m in data or []), key=lambda r: r['started'] or '', reverse=True)
+    rows = sorted(({**parse_stored(m), 'id': (m.get('meta') or {}).get('id')} for m in data or []),
+                  key=lambda r: r['started'] or '', reverse=True)
     if not rows:
         return await interaction.followup.send(f'No {mode_value} matches found for {name}#{tag}.')
     try:
@@ -256,6 +269,13 @@ async def player_cmd(ctx, interaction, name='', tag='', mode=None, region='', me
     except Exception as exc:
         logger.warning("Player rank unavailable: %s", exc, exc_info=is_unexpected(exc))
         mmr = None
+    if mode_value == 'competitive':
+        try:
+            history = await ctx.api.cached(mmr_history_path(reg, name, tag), 300)
+        except Exception as exc:
+            logger.warning("Player RR history unavailable: %s", exc, exc_info=is_unexpected(exc))
+            history = None
+        add_rr_changes(rows, history)
     try:
         catalog = await ctx.assets.icon_maps()
     except Exception as exc:

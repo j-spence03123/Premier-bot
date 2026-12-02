@@ -58,11 +58,13 @@ class AssetService:
                 "agent_icon_urls": {a["uuid"].lower(): list(dict.fromkeys(url for url in portraits(a) if url))
                                     for a in agents},
                 "agent_names": {a["uuid"].lower(): a["displayName"] for a in agents},
+                "agent_roles": {a["uuid"].lower(): (a.get("role") or {}).get("displayName") for a in agents
+                                if (a.get("role") or {}).get("displayName")},
                 "tiers": {str(t["tier"]): t.get("smallIcon") for t in tiers[-1]["tiers"]},
             }
 
         try:
-            return await self.cache.get("icons:maps5", 7 * 86400, fetch)
+            return await self.cache.get("icons:maps6", 7 * 86400, fetch)
         except Exception as exc:
             logger.warning("Agent and rank icon catalog unavailable (%s); trying the older saved copy", exc, exc_info=is_unexpected(exc))
             return await self.cache.get("icons:maps2", None, fetch)
@@ -123,6 +125,15 @@ class AssetService:
         if not agent_id:
             return None
         return await self.icon_img(f"https://media.valorant-api.com/agents/{agent_id}/displayicon.png", 112)
+
+    async def tier_art(self, tier_id):
+        """Small rank badge for a competitive tier id, or None when it can't be loaded."""
+        try:
+            url = (await self.icon_maps()).get("tiers", {}).get(str(tier_id))
+        except Exception as exc:
+            logger.warning("Rank icon catalog unavailable for tier %s: %s", tier_id, exc, exc_info=is_unexpected(exc))
+            return None
+        return await self.icon_img(url, 64)
 
     async def map_art(self, map_id, map_name):
         """Splash art path for a map, looked up by name in the map catalog, falling back to its ID."""

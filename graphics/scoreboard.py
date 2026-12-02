@@ -1,64 +1,58 @@
-import io
+"""Premier results scoreboard, in the same style as /recent."""
 
 from PIL import Image, ImageDraw
 
 from utils.formatting import parse_time, uk_time
 
-from .assets import COLS, GREY, WHITE, chip_width, draw_result_chip, font
+from .assets import BACKGROUND, GREEN, MUTED, RED, TEXT, draw_map_hero, draw_pill, encode_png, fit_text, match_font
+from .recent_scoreboard import PAD, WIDTH, draw_strip_block, draw_team_tables, table_height
+from .round_strip import LABELLED_STRIP_HEIGHT
 
 
-def draw_scoreboard(s, icons):
-    W, ROW, HEAD, TEAMHEAD, GAP = 1000, 44, 96, 34, 12
-    n = len(s["rows"]) + len(s["enemy_rows"])
-    H = HEAD + 2 * TEAMHEAD + n * ROW + 2 * GAP + 8
-    img = Image.new("RGB", (W, H), (15, 25, 35))
-    d = ImageDraw.Draw(img)
-    accent = (46, 204, 113) if s["won"] else (231, 76, 60)
+def _rows(rows, icons):
+    return [{**row, "fd": row.get("fd"), "agent_icon": icons.get(("a", row.get("agent_id"))),
+             "rank_icon": icons.get(("t", row.get("tier")))} for row in rows]
 
-    d.rectangle([0, 0, W, 6], fill=accent)
-    label, label_font = ("VICTORY" if s["won"] else "DEFEAT"), font(26, True)
-    draw_result_chip(img, (24, 26, 24 + chip_width(label, label_font), 70), accent, label, label_font, gradient=False)
-    d = ImageDraw.Draw(img)
-    d.text((W // 2, 46), f"{s['rw']} : {s['rl']}", font=font(42, True), fill=WHITE, anchor="mm")
+
+def draw_scoreboard(s, icons, map_path=None):
+    """``s`` is a match summary (see utils.statistics.summarise_match), optionally with ``points`` and
+    ``round_results``; ``icons`` maps ("a", agent_id) and ("t", tier) to images."""
+    teams = [(s["us"], s.get("rw"), True, _rows(s["rows"], icons)),
+             (s["them"], s.get("rl"), False, _rows(s["enemy_rows"], icons))]
+    results = s.get("round_results") or None
+    hero = 214
+    strip_h = LABELLED_STRIP_HEIGHT - 18 if results else 0
+    height = hero + strip_h + 26 + table_height(teams) + 8
+    image = Image.new("RGB", (WIDTH, height), BACKGROUND)
+    draw_map_hero(image, map_path, (0, 0, WIDTH, hero))
+    draw = ImageDraw.Draw(image)
     started = parse_time(s.get("started"))
-    sub = s["map"] + (uk_time(started).strftime("  \u2022  %d %b %Y %H:%M UK") if started else "")
-    d.text((W - 24, 48), sub, font=font(18), fill=(190, 200, 210), anchor="rm")
-
-    f_name, f_tag, f_val, f_lab = font(17, True), font(13), font(16), font(13, True)
-    y = HEAD
-    for label, rows, tint in ((s["us"], s["rows"], (52, 152, 219)), (s["them"], s["enemy_rows"], (231, 76, 60))):
-        d.rectangle([0, y, W, y + TEAMHEAD], fill=(30, 42, 56))
-        d.rectangle([0, y, 5, y + TEAMHEAD], fill=tint)
-        d.text((24, y + TEAMHEAD // 2), label, font=font(17, True), fill=WHITE, anchor="lm")
-        d.text((425, y + TEAMHEAD // 2), "RANK", font=f_lab, fill=GREY, anchor="mm")
-        for name, x in COLS:
-            d.text((x, y + TEAMHEAD // 2), name, font=f_lab, fill=GREY, anchor="mm")
-        y += TEAMHEAD
-        for i, r in enumerate(rows):
-            if i % 2 == 0:
-                d.rectangle([0, y, W, y + ROW], fill=(20, 32, 45))
-            cy = y + ROW // 2
-            ic = icons.get(("a", r["agent_id"]))
-            if ic:
-                img.paste(ic, (24, cy - 18), ic)
-            else:
-                d.text((42, cy), r["agent"][:3], font=f_lab, fill=GREY, anchor="mm")
-            d.text((70, cy), r["name"], font=f_name, fill=WHITE, anchor="lm")
-            d.text((70 + d.textlength(r["name"], font=f_name) + 6, cy), f"#{r['tag']}", font=f_tag, fill=GREY, anchor="lm")
-            tic = icons.get(("t", r["tier"]))
-            if tic:
-                img.paste(tic, (425 - 15, cy - 15), tic)
-            else:
-                d.text((425, cy), "-", font=f_val, fill=GREY, anchor="mm")
-            diff = r["k"] - r["d"]
-            vals = [r["acs"], r["k"], r["d"], r["a"], f"{diff:+d}", f"{r['k'] / max(r['d'], 1):.2f}", r["adr"], f"{r['hs']}%", r.get("fb", 0)]
-            for (name, x), v in zip(COLS, vals):
-                colour = (46, 204, 113) if name == "+/-" and diff > 0 else (231, 76, 60) if name == "+/-" and diff < 0 else WHITE
-                d.text((x, cy), str(v), font=f_val, fill=colour, anchor="mm")
-            y += ROW
-        y += GAP
-
-    buf = io.BytesIO()
-    img.save(buf, "PNG")
-    buf.seek(0)
-    return buf
+    date = uk_time(started).strftime("%a %d %b, %H:%M UK").upper() if started else "TIME UNAVAILABLE"
+    draw.text((PAD, 104), f"PREMIER · {s['map'].upper()} · {date}", font=match_font(14, True), fill=(207, 205, 212),
+              anchor="ls")
+    won, drawn = s["won"], s.get("rw") == s.get("rl")
+    colour = MUTED if drawn and not won else GREEN if won else RED
+    name_font, score_font = match_font(40, True), match_font(60, True)
+    x = PAD
+    us = fit_text(draw, s["us"], name_font, 330)
+    draw.text((x, 176), us, font=name_font, fill=TEXT, anchor="ls")
+    x += draw.textlength(us, font=name_font) + 24
+    draw.text((x, 180), str(s["rw"]), font=score_font, fill=colour, anchor="ls")
+    x += draw.textlength(str(s["rw"]), font=score_font) + 12
+    draw.rounded_rectangle((x, 154, x + 30, 160), radius=3, fill=(111, 108, 120))
+    x += 42
+    draw.text((x, 180), str(s["rl"]), font=score_font, fill=TEXT, anchor="ls")
+    x += draw.textlength(str(s["rl"]), font=score_font) + 24
+    label = "DRAW" if drawn and not won else "VICTORY" if won else "DEFEAT"
+    if isinstance(s.get("points"), int):
+        label += f" · {s['points']:+d} PTS"
+    pill_font = match_font(21, True)
+    pill_left = WIDTH - PAD - int(pill_font.getlength(label)) - 32
+    draw.text((x, 176), fit_text(draw, s["them"], name_font, max(pill_left - x - 24, 60)), font=name_font,
+              fill=(207, 205, 212), anchor="ls")
+    draw_pill(image, WIDTH - PAD, 140, label, colour, pill_font, height=42, padding=16, align="right")
+    y = hero
+    if results:
+        y = draw_strip_block(image, hero, results, None) - 18
+    draw_team_tables(image, y + 22, teams)
+    return encode_png(image)

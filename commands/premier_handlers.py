@@ -13,6 +13,7 @@ import discord
 
 from commands.errors import log_command_error
 from commands.scoreboard_view import ScoreboardView
+from services.agents import pick_storage_key
 from services.errors import is_unexpected
 from services.valorant_api import is_not_found
 from utils.formatting import discord_timestamp, parse_time
@@ -26,8 +27,36 @@ async def schedule(ctx, interaction):
     if not season:
         return await interaction.followup.send('No season schedule is configured.')
     today = datetime.now(timezone.utc).date().isoformat()
-    card = await ctx.premier.schedule_card_file(season, today)
+    guild_id = interaction.guild_id if interaction.guild else None
+    card = await ctx.premier.schedule_card_file(season, today, picks=current_week_picks(ctx, season, today, guild_id),
+                                                queue=queue_chips(ctx.state.load_queue_schedules().get(str(guild_id))))
     await interaction.followup.send(file=card)
+
+
+def current_week_picks(ctx, season, today, guild_id):
+    """Agent names picked for the first week that isn't over, or None when there is no such week."""
+    week = next((week for week in season.get('weeks', []) if week.get('end', '') >= today
+                 and 'playoff' not in str(week.get('map', '')).casefold()), None)
+    if not week:
+        return None
+    try:
+        data = ctx.agents.load_agents()
+    except Exception as exc:
+        logger.warning("Agent picks unavailable for the schedule: %s", exc, exc_info=is_unexpected(exc))
+        return None
+    return list(data.get(pick_storage_key(data, week['map'], week, guild_id), {}).values())
+
+
+def queue_chips(config):
+    """(["WED 19:00", ...], "UK time") from a server's queue schedule, or None when it has none."""
+    try:
+        days = [('MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN')[day] for day in config['days']]
+        zone = config['timezone']
+        clock = config['time']
+    except (KeyError, IndexError, TypeError):
+        return None
+    label = 'UK time' if zone in ('Europe/London', 'GB') else f'{zone} time'
+    return [f'{day} {clock}' for day in days], label
 
 async def setschedule(ctx, interaction, days='', local_time='', timezone_name='', channel=None):
     if not interaction.guild:
@@ -99,6 +128,13 @@ async def testreminder(ctx, interaction, channel=None):
     await target.send(**send_args)
     await interaction.followup.send(f'Test reminder posted in {target.mention}.', ephemeral=True)
 
+def with_points(match, summary):
+    """The summary with the Premier points the match was worth, when the history entry has them."""
+    if "points_after" not in match:
+        return summary
+    return {**summary, "points": (match.get("points_after") or 0) - (match.get("points_before") or 0)}
+
+
 async def results(ctx, interaction, days=7):
     await interaction.response.defer()
     try:
@@ -121,7 +157,7 @@ async def results(ctx, interaction, days=7):
         delta = (m.get('points_after', 0) or 0) - (m.get('points_before', 0) or 0)
         embed.add_field(name=f"{('WIN' if s['won'] else 'LOSS')} {s['score']} on {s['map']}", value=f"{discord_timestamp(s['started'])}" + (f'\nPoints: {delta:+d}' if 'points_after' in m else '') + (f"\nTop: {top['name']} ({top['agent']}) {top['k']}/{top['d']}/{top['a']}, ACS {top['acs']}" if top else ''), inline=False)
     embed.set_footer(text=f'{wins}W - {len(pairs) - wins}L')
-    good = [(m, s) for m, s in pairs if 'error' not in s]
+    good = [(m, with_points(m, s)) for m, s in pairs if 'error' not in s]
     if not good:
         return await interaction.followup.send(embed=embed)
     file = await ctx.premier.render_scoreboard(good[0][1], 'latest.png')
@@ -136,7 +172,7 @@ async def mapresults(ctx, interaction, map_name, limit=3):
     except Exception as e:
         log_command_error("/mapresults", e)
         return await interaction.followup.send(f"Couldn't fetch results: {e}")
-    on_map = [(m, s) for m, s in pairs if 'error' not in s and s['map'].lower() == map_name.lower()]
+    on_map = [(m, with_points(m, s)) for m, s in pairs if 'error' not in s and s['map'].lower() == map_name.lower()]
     if not on_map:
         return await interaction.followup.send(f'No recent Premier matches found on {map_name}.')
     wins = sum((s['won'] for _, s in on_map))

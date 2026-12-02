@@ -23,11 +23,7 @@ BRONZE, BRONZE_EDGE = (214, 140, 84), (104, 70, 44)
 PODIUM = ((GOLD, GOLD_EDGE), (SILVER, SILVER_EDGE), (BRONZE, BRONZE_EDGE))
 WHITE, MUTED, RULE = (243, 242, 246), (171, 170, 182), (64, 61, 70)
 
-HEADER_HEIGHT = 150
-RR_ROW = 44
 GAME_CARD_HEIGHT = 196
-SIDE_ROW = 40
-SUMMARY_LINE = 32
 GAP = 26
 
 
@@ -123,9 +119,6 @@ def _draw_game_cards(image, draw, measure, y, games, map_art):
 
 # ---------- Layout: header, awards, RR split, top games, Premier, summary ----------
 
-MAIN_COLUMN = 720  # width of the main-account RR column when smurfs get their own column
-RANK_CHIP_ROW = 32  # extra height for a row whose rank chip drops below the name
-SMURF_ROW_HEIGHT = 64
 TIER_SHORT = {"Platinum": "Plat", "Diamond": "Dia", "Ascendant": "Asc", "Immortal": "Imm"}
 RANK_UP, RANK_UP_TEXT = (39, 104, 71), (139, 238, 189)
 RANK_DOWN, RANK_DOWN_TEXT = (104, 39, 39), (238, 139, 139)
@@ -166,67 +159,64 @@ def _rank_changes_by_account(week):
     return changes
 
 
-def _main_row_height(player, changes):
-    return RR_ROW + (RANK_CHIP_ROW if (player["name"], False) in changes else 0)
+RR_ROW = 46
 
 
-def _rr_panel_height(mains, smurfs, changes):
-    main_height = sum(_main_row_height(player, changes) for player in mains) or RR_ROW
-    smurf_height = len(smurfs) * SMURF_ROW_HEIGHT
-    return 44 + max(main_height, smurf_height)
+def _rr_height(active):
+    return 44 + max(len(active), 1) * RR_ROW
 
 
-def _draw_main_rows(image, draw, measure, y, players, changes, right):
-    """Main accounts: name, record, RR bar and total; a rank change drops in as a chip under the name."""
-    body, small = match_font(23), match_font(18)
-    if not players:
-        draw.text((PAD, y), "No main accounts played this week.", font=body, fill=MUTED)
+def _draw_rr_rows(image, draw, measure, y, mains, smurfs, changes, rank_icons):
+    """One list: main accounts with an RR bar around zero, then smurfs; rank changes sit next to the name."""
+    if not mains and not smurfs:
+        draw.text((PAD, y), "Nobody played this week.", font=match_font(22), fill=MUTED)
         return draw
-    record_x = PAD + 236
-    bar_left, bar_right = PAD + 400, right - 125
+    record_x, bar_left, bar_right = PAD + 470, PAD + 610, WIDTH - PAD - 130
     middle = (bar_left + bar_right) // 2
-    biggest = max([abs(player["rr"]) for player in players if player["rr"]] or [1])
-    for player in players:
-        name_font = readable_font(player["name"], 24)
-        draw.text((PAD, y), _fit(measure, player["name"], name_font, record_x - PAD - 12), font=name_font, fill=WHITE)
-        record = f"{_plural(player['games'], 'game')} · {player['wins']}W {player['losses']}L"
-        draw.text((record_x, y + 4), _fit(measure, record, small, bar_left - record_x - 14), font=small, fill=MUTED)
-        bar_y = y + 12
-        draw.rounded_rectangle((bar_left, bar_y, bar_right, bar_y + 10), radius=5, fill=TILE)
-        if player["rr"]:
-            length = max(6, round((middle - bar_left) * min(abs(player["rr"]) / biggest, 1)))
-            if player["rr"] > 0:
-                draw.rounded_rectangle((middle, bar_y, middle + length, bar_y + 10), radius=5, fill=GREEN)
-            else:
-                draw.rounded_rectangle((middle - length, bar_y, middle, bar_y + 10), radius=5, fill=CORAL)
+    biggest = max([abs(player["rr"]) for player in mains + smurfs if player["rr"]] or [1])
+    for player in mains + smurfs:
+        smurf = player["smurf"]
+        centre = y + RR_ROW // 2
+        icon = (rank_icons or {}).get(str(player.get("tier"))) if player.get("tier") else None
+        if icon is not None and not smurf:
+            icon = ImageOps.contain(icon.convert("RGBA"), (30, 30), method=Image.Resampling.LANCZOS)
+            image.paste(icon, (PAD, centre - icon.height // 2), icon)
+            draw = ImageDraw.Draw(image)
+        name_x = PAD + 42
+        name_font = readable_font(player["name"], 21 if not smurf else 19)
+        name = _fit(measure, player["name"], name_font, 200)
+        draw.text((name_x, centre), name, font=name_font, fill=WHITE if not smurf else (214, 213, 220), anchor="lm")
+        x = name_x + measure.textlength(name, font=name_font) + 10
+        if smurf:
+            draw = _plain_chip(image, round(x), centre - 11, "SMURF", SMURF_CHIP, SMURF_TEXT)
+            x += round(measure.textlength("SMURF", font=match_font(12, True))) + 26
+        change = changes.get((player["name"], smurf))
+        if change and x + _rank_chip_width(measure, change) < record_x - 10:
+            draw = _draw_rank_chip(image, round(x), centre - 13, change)
+        record = f"{player['games']} · {player['wins']}W {player['losses']}L"
+        draw.text((record_x, centre), _fit(measure, record, match_font(16), bar_left - record_x - 12), font=match_font(16),
+                  fill=MUTED, anchor="lm")
+        if not smurf:
+            draw.rounded_rectangle((bar_left, centre - 5, bar_right, centre + 5), radius=5, fill=TILE)
+            if player["rr"]:
+                length = max(6, round((middle - bar_left) * min(abs(player["rr"]) / biggest, 1)))
+                if player["rr"] > 0:
+                    draw.rounded_rectangle((middle, centre - 5, middle + length, centre + 5), radius=5, fill=GREEN)
+                else:
+                    draw.rounded_rectangle((middle - length, centre - 5, middle, centre + 5), radius=5, fill=CORAL)
+            draw.line((middle, centre - 10, middle, centre + 10), fill=(85, 82, 92), width=2)
         label, color = _rr_text(player)
-        draw.text((right, y), label, font=match_font(23, True), fill=color, anchor="ra")
-        change = changes.get((player["name"], False))
-        if change:
-            draw = _draw_rank_chip(image, PAD, y + RR_ROW - 8, change)
-        y += _main_row_height(player, changes)
+        draw.text((WIDTH - PAD, centre), label, font=match_font(21 if not smurf else 19, True), fill=color, anchor="rm")
+        y += RR_ROW
     return draw
 
 
-def _draw_smurf_rows(image, draw, measure, x, y, players, changes, right):
-    """Smurf accounts as a compact list: name and RR, with the record and any rank change underneath."""
-    for player in players:
-        label, color = _rr_text(player)
-        label_font = match_font(22, True)
-        name_font = readable_font(player["name"], 22)
-        name_width = right - x - measure.textlength(label, font=label_font) - 16
-        draw.text((x, y), _fit(measure, player["name"], name_font, name_width), font=name_font, fill=WHITE)
-        draw.text((right, y), label, font=label_font, fill=color, anchor="ra")
-        record = f"{_plural(player['games'], 'game')} · {player['wins']}W {player['losses']}L"
-        small = match_font(16)
-        change = changes.get((player["name"], True))
-        if change:
-            draw = _draw_rank_chip(image, x, y + 30, change)
-            record_x = x + _rank_chip_width(measure, change) + 10
-        else:
-            record_x = x
-        draw.text((record_x, y + 33), _fit(measure, record, small, right - record_x), font=small, fill=MUTED)
-        y += SMURF_ROW_HEIGHT
+def _plain_chip(image, x, y, text, fill, colour):
+    chip_font = match_font(12, True)
+    width = round(ImageDraw.Draw(image).textlength(text, font=chip_font)) + 16
+    draw_soft_box(image, (x, y, x + width, y + 22), fill, opacity=255, radius=5)
+    draw = ImageDraw.Draw(image)
+    draw.text((x + width / 2, y + 11), text, font=chip_font, fill=colour, anchor="mm")
     return draw
 
 
@@ -263,58 +253,63 @@ def _draw_smurf_best(image, draw, measure, y, game):
 
 
 def _premier_height(premier):
-    return (64 + len(premier["matches"]) * SIDE_ROW + 10) if premier else 0
+    return (44 + max(len(premier["matches"]) * 42, 110)) if premier else 0
 
 
 def _draw_premier(image, draw, measure, y, premier):
-    height = _premier_height(premier)
-    draw.rounded_rectangle((PAD, y, WIDTH - PAD, y + height), radius=12, fill=PANEL, outline=PANEL_EDGE)
-    draw.text((PAD + 20, y + 18), "PREMIER", font=match_font(20, True), fill=CORAL)
-    record = f"{premier['wins']}W {premier['losses']}L"
-    points = f" · {premier['points']:+d} points" if premier["points"] is not None else ""
-    bold = match_font(21, True)
-    points_color = GREEN if (premier["points"] or 0) >= 0 else CORAL
-    draw.text((WIDTH - PAD - 20, y + 18), points, font=bold, fill=points_color, anchor="ra")
-    draw.text((WIDTH - PAD - 20 - measure.textlength(points, font=bold), y + 18), record, font=bold, fill=WHITE,
-              anchor="ra")
-    row_y = y + 64
+    _section_title(draw, measure, y, "PREMIER")
+    y += 44
+    draw.text((PAD, y), f"{premier['wins']}W {premier['losses']}L", font=match_font(34, True), fill=WHITE)
+    if premier["points"] is not None:
+        draw.text((PAD, y + 46), f"{premier['points']:+d} points", font=match_font(22, True),
+                  fill=GREEN if premier["points"] >= 0 else CORAL)
+    maps = {match["map"] for match in premier["matches"]}
+    if len(maps) == 1:
+        draw.text((PAD, y + 78), f"All on {next(iter(maps))}", font=match_font(16), fill=MUTED)
+    left, right = PAD + 270, WIDTH - PAD
     for match in premier["matches"]:
         letter, color = _result(match)
-        draw_result_chip(image, (PAD + 18, row_y - 3, PAD + 46, row_y + 27), color, letter, match_font(18, True),
-                         gradient=False)
+        draw_result_chip(image, (left, y + 4, left + 30, y + 34), color, letter, match_font(16, True), gradient=False)
         draw = ImageDraw.Draw(image)
-        score_width = measure.textlength(match["score"], font=match_font(22))
-        text = f"{match['map']} vs {match['opponent']}"
-        draw.text((PAD + 56, row_y), _fit(measure, text, match_font(22), WIDTH - PAD * 2 - 120 - score_width),
-                  font=match_font(22), fill=WHITE)
-        draw.text((WIDTH - PAD - 20, row_y), match["score"], font=match_font(22), fill=MUTED, anchor="ra")
-        row_y += SIDE_ROW
+        text = f"vs {match['opponent']}" if len(maps) == 1 else f"{match['map']} vs {match['opponent']}"
+        points = match.get("points")
+        points_width = 80 if points is not None else 0
+        draw.text((left + 46, y + 19), _fit(measure, text, match_font(20), right - left - 200 - points_width),
+                  font=match_font(20), fill=WHITE, anchor="lm")
+        if points is not None:
+            draw.text((right, y + 19), f"{points:+d}", font=match_font(19, True), fill=GREEN if points >= 0 else CORAL,
+                      anchor="rm")
+        draw.text((right - points_width, y + 19), match["score"], font=match_font(19), fill=MUTED, anchor="rm")
+        y += 42
     return draw
 
 
-def _footer(measure, week, players, start, end):
+def _footer(measure, week, players):
     parts = []
     idle = [player["name"] for player in players if not player["games"]]
     if idle:
         shown = idle[:4]
-        text = "Didn't play: " + ", ".join(shown) + (f" +{len(idle) - len(shown)} more" if len(idle) > 4 else "")
-        parts.append(text)
+        parts.append("Didn't play: " + ", ".join(shown) + (f" +{len(idle) - len(shown)} more" if len(idle) > 4 else ""))
     if any(player["partial"] for player in players):
         parts.append("* may miss older games")
-    parts.append(f"{start:%a %d %b %H:%M} – {end:%a %d %b %H:%M} UK")
-    text = "  ·  ".join(parts)
-    return _fit(measure, text, match_font(17), WIDTH - PAD * 2)
+    return _fit(measure, "  ·  ".join(parts), match_font(16), WIDTH - PAD * 2)
 
 
-def draw_weekly_recap(week, map_art=None, agent_icons=None):
+def _triangle(draw, x, y, colour, up):
+    points = ((x, y + 7), (x + 7, y - 6), (x + 14, y + 7)) if up else ((x, y - 6), (x + 7, y + 7), (x + 14, y - 6))
+    draw.polygon(points, fill=colour)
+
+
+def draw_weekly_recap(week, map_art=None, agent_icons=None, rank_icons=None):
     """``map_art`` maps casefolded map names to splash image paths used behind the top-game cards.
 
-    ``agent_icons`` maps casefolded agent names to images for the award tiles.
+    ``agent_icons`` maps casefolded agent names to images for the award tiles; ``rank_icons`` maps tier ids
+    (as strings) to rank badges for the RR list.
     """
     map_art = map_art or {}
     measure = ImageDraw.Draw(Image.new("RGB", (WIDTH, 1)))
-    body = match_font(22)
-    summary_lines = wrap_image_text(measure, week.get("summary") or "", body, WIDTH - PAD * 2, 8)
+    body = match_font(20)
+    summary_lines = wrap_image_text(measure, week.get("summary") or "", body, WIDTH - 2 * PAD - 8, 6)
     players = week["players"]
     active = [player for player in players if player["games"]]
     mains = [player for player in active if not player["smurf"]]
@@ -330,26 +325,17 @@ def draw_weekly_recap(week, map_art=None, agent_icons=None):
     if award_height:
         sections.append((award_height, lambda image, draw, y: draw_awards(image, y, awards, agent_icons)))
 
-    rr_height = _rr_panel_height(mains, smurfs, changes)
-
     def draw_rr(image, draw, y):
-        main_right = PAD + MAIN_COLUMN - 24 if smurfs else WIDTH - PAD
-        _section_title(draw, measure, y, "RR THIS WEEK", main_right)
-        draw = _draw_main_rows(image, draw, measure, y + 44, mains, changes, main_right)
-        if smurfs:
-            left = PAD + MAIN_COLUMN
-            _section_title(draw, measure, y, "SMURFS", WIDTH - PAD, left)
-            draw = _draw_smurf_rows(image, draw, measure, left, y + 44, smurfs, changes, WIDTH - PAD)
-        return draw
+        _section_title(draw, measure, y, "RR THIS WEEK")
+        return _draw_rr_rows(image, draw, measure, y + 44, mains, smurfs, changes, rank_icons)
 
-    sections.append((rr_height, draw_rr))
-
+    sections.append((_rr_height(active), draw_rr))
     games_height = 44 + (GAME_CARD_HEIGHT if games else RR_ROW) + (14 + 64 if smurf_games else 0)
 
     def draw_games(image, draw, y):
         _section_title(draw, measure, y, "TOP GAMES")
         if not games:
-            draw.text((PAD, y + 44), "No games to rank this week.", font=body, fill=MUTED)
+            draw.text((PAD, y + 44), "No games to rank this week.", font=match_font(22), fill=MUTED)
         draw = _draw_game_cards(image, draw, measure, y + 44, games, map_art)
         if smurf_games:
             draw = _draw_smurf_best(image, draw, measure, y + games_height - 64, smurf_games[0])
@@ -359,46 +345,59 @@ def draw_weekly_recap(week, map_art=None, agent_icons=None):
     if premier:
         sections.append((_premier_height(premier), lambda image, draw, y: _draw_premier(image, draw, measure, y,
                                                                                         premier)))
-    if summary_lines:
-        def draw_summary(image, draw, y):
-            _section_title(draw, measure, y, "SUMMARY")
-            for index, line in enumerate(summary_lines):
-                draw.text((PAD, y + 44 + index * SUMMARY_LINE), line, font=body, fill=WHITE)
-            return draw
 
-        sections.append((44 + len(summary_lines) * SUMMARY_LINE, draw_summary))
-
-    height = 20 + HEADER_HEIGHT + sum(GAP + section_height for section_height, _ in sections) + 60
+    header_height = 140 + (20 + len(summary_lines) * 30 if summary_lines else 0)
+    footer_text = _footer(measure, week, players)
+    height = 20 + header_height + sum(GAP + section_height for section_height, _ in sections) + (64 if footer_text else 30)
     image = Image.new("RGB", (WIDTH, height), BACKGROUND)
     draw = ImageDraw.Draw(image)
 
-    # Header: date range and squad totals.
+    # Header: dates, squad totals, then the summary.
     start = week["start"].astimezone(MATCHFEED_DAY_ZONE)
     end = week["end"].astimezone(MATCHFEED_DAY_ZONE)
-    draw.rounded_rectangle((20, 20, WIDTH - 20, 20 + HEADER_HEIGHT), radius=14, fill=PANEL, outline=PANEL_EDGE)
-    draw.text((PAD, 38), "WEEKLY RECAP", font=match_font(20, True), fill=CORAL)
-    draw.text((PAD, 66), f"{start:%d %b} – {end:%d %b}", font=match_font(50, True), fill=WHITE)
-    draw.text((PAD, 128), f"{start:%a %H:%M} – {end:%a %H:%M} UK", font=match_font(21), fill=MUTED)
+    draw.rounded_rectangle((20, 20, WIDTH - 20, 20 + header_height), radius=14, fill=PANEL, outline=PANEL_EDGE)
+    draw.text((PAD, 40), f"WEEKLY RECAP · {start:%a %H:%M} – {end:%a %H:%M} UK".upper(), font=match_font(15, True),
+              fill=CORAL)
+    same_month = start.month == end.month
+    dates = f"{start.day} – {end.day} {end:%b}" if same_month else f"{start.day} {start:%b} – {end.day} {end:%b}"
+    draw.text((PAD, 62), dates, font=match_font(46, True), fill=WHITE)
     squad = week["squad"]
-    rank_ups = sum(change["direction"] == "up" for change in week["rank_changes"])
-    tiles = (("GAMES", str(squad["games"])), ("RECORD", f"{squad['wins']}W {squad['losses']}L"),
-             ("RANK UPS", str(rank_ups)))
-    tile_font, right = match_font(36, True), WIDTH - PAD
+    ups = sum(change["direction"] == "up" for change in week["rank_changes"])
+    downs = sum(change["direction"] != "up" for change in week["rank_changes"])
+    tile_font, right = match_font(30, True), WIDTH - PAD
+    tiles = (("GAMES", str(squad["games"])), ("RECORD", f"{squad['wins']}W {squad['losses']}L"), ("RANKS", None))
     for label, value in reversed(tiles):
-        tile_width = max(140, round(measure.textlength(value, font=tile_font)) + 32)
-        box = (right - tile_width, 62, right, 152)
+        if value is None:
+            value_width = measure.textlength(f"{ups}  {downs}", font=tile_font) + 46
+        else:
+            value_width = measure.textlength(value, font=tile_font)
+        tile_width = max(140, round(value_width) + 32)
+        box = (right - tile_width, 44, right, 128)
         draw.rounded_rectangle(box, radius=10, fill=TILE, outline=PANEL_EDGE)
-        draw.text((box[0] + 16, box[1] + 12), label, font=match_font(15, True), fill=MUTED)
-        draw.text((box[0] + 16, box[1] + 36), value, font=tile_font, fill=WHITE)
+        draw.text((box[0] + 16, box[1] + 12), label, font=match_font(14, True), fill=MUTED)
+        if value is None:
+            x = box[0] + 16
+            _triangle(draw, x, box[1] + 56, GREEN, True)
+            draw.text((x + 20, box[1] + 36), str(ups), font=tile_font, fill=GREEN)
+            x += 20 + measure.textlength(str(ups), font=tile_font) + 16
+            _triangle(draw, x, box[1] + 56, CORAL, False)
+            draw.text((x + 20, box[1] + 36), str(downs), font=tile_font, fill=CORAL)
+        else:
+            draw.text((box[0] + 16, box[1] + 36), value, font=tile_font, fill=WHITE)
         right = box[0] - 12
+    if summary_lines:
+        draw.line((PAD, 152, WIDTH - PAD, 152), fill=(52, 50, 58))
+        for index, line in enumerate(summary_lines):
+            draw.text((PAD, 168 + index * 30), line, font=body, fill=WHITE)
 
-    y = 20 + HEADER_HEIGHT
+    y = 20 + header_height
     for section_height, draw_section in sections:
         y += GAP
         draw = draw_section(image, draw, y)
         y += section_height
 
-    draw.text((PAD, height - 38), _footer(measure, week, players, start, end), font=match_font(17), fill=MUTED)
+    if footer_text:
+        draw.text((PAD, height - 40), footer_text, font=match_font(16), fill=MUTED)
     buffer = io.BytesIO()
     image.save(buffer, "PNG")
     buffer.seek(0)

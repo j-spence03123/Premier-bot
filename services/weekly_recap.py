@@ -257,18 +257,32 @@ async def award_agent_icons(awards, agent_art):
     return {name: icon for name, icon in zip(names, icons) if icon is not None and not isinstance(icon, BaseException)}
 
 
+async def rank_badges(players, tier_art):
+    """Rank badges for the RR list, keyed by tier id as a string. Missing badges are simply left out."""
+    if tier_art is None:
+        return {}
+    tiers = sorted({player["tier"] for player in players if isinstance(player.get("tier"), int) and player["tier"] > 2})
+    try:
+        icons = await asyncio.gather(*(tier_art(tier) for tier in tiers), return_exceptions=True)
+    except Exception as exc:
+        logger.warning("Rank badges unavailable for the weekly recap: %s", exc, exc_info=is_unexpected(exc))
+        return {}
+    return {str(tier): icon for tier, icon in zip(tiers, icons) if icon is not None and not isinstance(icon, BaseException)}
+
+
 async def build_guild_recap(guild, players, premier, start, end, *, tone, http_session, api_key, model, map_art=None,
-                            agent_art=None):
+                            agent_art=None, tier_art=None):
     from graphics.weekly_recap import draw_weekly_recap
 
     week = build_week(await guild_players(guild, players), start, end, premier)
-    summary, backgrounds, icons = await asyncio.gather(
+    summary, backgrounds, icons, badges = await asyncio.gather(
         ai_summary(http_session, api_key, model, week, tone),
         top_game_map_art(week["top_games"] + week["smurf_top_games"], map_art),
         award_agent_icons(week["awards"], agent_art),
+        rank_badges(week["players"], tier_art),
     )
     week["summary"] = summary or local_summary(week)
-    buffer = await asyncio.to_thread(draw_weekly_recap, week, backgrounds, icons)
+    buffer = await asyncio.to_thread(draw_weekly_recap, week, backgrounds, icons, badges)
     stamp = end.astimezone(RECAP_ZONE).strftime("%Y-%m-%d")
     return discord.File(buffer, filename=f"weekly-recap-{stamp}.png"), week
 
@@ -324,7 +338,8 @@ class WeeklyRecapService:
     async def build_card(self, guild, players, premier, start, end, *, tone, http_session):
         file, _ = await build_guild_recap(guild, players, premier, start, end, tone=tone, http_session=http_session,
                                           api_key=self.groq_api_key, model=self.groq_model,
-                                          map_art=self.assets.map_art, agent_art=self.assets.agent_art)
+                                          map_art=self.assets.map_art, agent_art=self.assets.agent_art,
+                                          tier_art=getattr(self.assets, "tier_art", None))
         return file
 
     # ---------- Scheduled posting ----------

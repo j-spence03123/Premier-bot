@@ -233,6 +233,7 @@ def build_week(players, start, end, premier=None):
         "players": [{
             "name": player["name"], "smurf": player.get("smurf", False), "rr": player["rr"],
             "partial": player.get("partial", False), "rank": player.get("rank"),
+            "tier": (player.get("current") or {}).get("tier_id"),
             "games": len(player["games"]),
             "wins": sum(game["won"] is True for game in player["games"]),
             "losses": sum(game["won"] is False for game in player["games"]),

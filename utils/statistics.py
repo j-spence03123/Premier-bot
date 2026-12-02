@@ -1,5 +1,7 @@
 """Pure calculations for VALORANT match scoreboards."""
 
+from utils.rounds import round_results
+
 
 def build_row(player, total_rounds, first_bloods=0):
     stats = player.get("stats", {})
@@ -76,9 +78,22 @@ def _first_blood_counts(kills):
     return counts
 
 
-def _rows_for(players, team_id, total_rounds, first_bloods):
+def _first_death_counts(kills):
+    by_round = {}
+    for kill in kills or []:
+        by_round.setdefault(kill.get("round", 0), []).append(kill)
+    counts = {}
+    for round_kills in by_round.values():
+        first = min(round_kills, key=lambda kill: kill.get("time_in_round_in_ms", 0))
+        victim = (first.get("victim") or {}).get("puuid")
+        counts[victim] = counts.get(victim, 0) + 1
+    return counts
+
+
+def _rows_for(players, team_id, total_rounds, first_bloods, first_deaths=None):
     rows = [
-        build_row(player, total_rounds, first_bloods.get(player.get("puuid"), 0))
+        {**build_row(player, total_rounds, first_bloods.get(player.get("puuid"), 0)),
+         "fd": (first_deaths or {}).get(player.get("puuid"), 0)}
         for player in players
         if player.get("team_id") == team_id
     ]
@@ -104,6 +119,7 @@ def summarise_match(detail, members, premier_team_id=None, premier_team_name=Non
     rounds_lost = (mine.get("rounds") or {}).get("lost", 0)
     total_rounds = max(rounds_won + rounds_lost, 1)
     first_bloods = _first_blood_counts(detail.get("kills"))
+    first_deaths = _first_death_counts(detail.get("kills"))
     return {
         "map": (meta.get("map") or {}).get("name", "Unknown"),
         "started": meta.get("started_at"),
@@ -113,6 +129,8 @@ def summarise_match(detail, members, premier_team_id=None, premier_team_name=Non
         "rl": rounds_lost,
         "us": (mine.get("premier_roster") or {}).get("name") or default_team_name or "Your team",
         "them": (theirs.get("premier_roster") or {}).get("name") or "Opponent",
-        "rows": _rows_for(players, side, total_rounds, first_bloods),
-        "enemy_rows": _rows_for(players, other_id, total_rounds, first_bloods),
+        "rows": _rows_for(players, side, total_rounds, first_bloods, first_deaths),
+        "enemy_rows": _rows_for(players, other_id, total_rounds, first_bloods, first_deaths),
+        "map_id": (meta.get("map") or {}).get("id"),
+        "round_results": round_results(detail, side, rounds_won, rounds_lost),
     }

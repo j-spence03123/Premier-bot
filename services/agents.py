@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from datetime import datetime, timezone
+from functools import partial
 
 import discord
 
@@ -99,9 +100,11 @@ class AgentService:
         return None, len(picks)
 
     async def lineup_card_file(self, map_name, week_label, slots):
-        agent_icons = {}
+        agent_icons, roles = {}, {}
         try:
             catalog = await self.assets.icon_maps()
+            roles = {catalog.get("agent_names", {}).get(uuid, "").casefold(): role
+                     for uuid, role in catalog.get("agent_roles", {}).items()}
             uuid_by_name = {name.casefold(): uuid for uuid, name in catalog.get("agent_names", {}).items()}
             icon_jobs = {}
             for slot in slots:
@@ -111,11 +114,17 @@ class AgentService:
                 agent_uuid = uuid_by_name.get(agent.casefold())
                 url = catalog.get("agents", {}).get(agent_uuid) if agent_uuid else None
                 if url and agent.casefold() not in icon_jobs:
-                    icon_jobs[agent.casefold()] = self.assets.icon_img(url, 72)
+                    icon_jobs[agent.casefold()] = self.assets.icon_img(url, 120)
             loaded_icons = await asyncio.gather(*icon_jobs.values()) if icon_jobs else []
             agent_icons = dict(zip(icon_jobs.keys(), loaded_icons))
         except Exception as exc:
             logger.warning("Lineup agent icons unavailable: %s", exc, exc_info=is_unexpected(exc))
+        try:
+            map_path = await self.assets.map_art(None, map_name)
+        except Exception as exc:
+            logger.warning("Lineup map art unavailable: %s", exc, exc_info=is_unexpected(exc))
+            map_path = None
         loop = asyncio.get_running_loop()
-        buffer = await loop.run_in_executor(None, render_lineup_card, map_name, week_label, slots, agent_icons)
+        buffer = await loop.run_in_executor(None, partial(render_lineup_card, map_name, week_label, slots, agent_icons,
+                                                          map_path=map_path, roles=roles))
         return discord.File(buffer, filename="lineup.png")

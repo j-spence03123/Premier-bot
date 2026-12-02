@@ -1,15 +1,38 @@
-import io
 import logging
 import re
-from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw
 
 from utils.formatting import parse_time, uk_time
 from utils.match_summary import _clutch_rounds, _deaths_by_round, _play_headline, _play_recap
 from utils.riot_id import riot_key
 
-from .assets import PLAY_TAG_STYLES, chip_width, draw_soft_box, match_font, readable_font, wrap_image_text
+from .assets import (
+    BACKGROUND,
+    BLUE,
+    BODY_TEXT,
+    DIM,
+    GOLD,
+    GREEN,
+    MUTED,
+    PANEL,
+    PANEL_EDGE,
+    RED,
+    TEXT,
+    draw_bar,
+    draw_gradient_box,
+    draw_map_hero,
+    draw_round_bar,
+    draw_tag,
+    encode_png,
+    fit_text,
+    match_font,
+    paste_contained,
+    readable_font,
+    tag_width,
+    wrap_image_text,
+)
+from .round_strip import round_results
 
 logger = logging.getLogger(__name__)
 _reported_gaps = set()
@@ -386,7 +409,6 @@ def draw_play_result(detail, queued_players, all_teammates, representative, map_
     round_count = max(our_score + their_score, 1)
     tracked = _build_tracked(detail, queued_players, all_teammates, round_count, kills_per_round,
                              first_bloods, first_deaths, top_score, low_score)
-    width, hero_h, gap = 1200, 270, 18
     focus = summary_players if summary_players is not None else all_teammates
     registered_only = summary_players is not None
     focus_ids = {p.get("puuid") for p in focus if p.get("puuid")}
@@ -396,150 +418,182 @@ def draw_play_result(detail, queued_players, all_teammates, representative, map_
         recap += " " + fallback_context
     recap, mention_pattern = _recap_mentions(recap, focus, discord_names)
     headline = ((ai_recap or {}).get("headline") or _play_headline(focus, our_score, their_score, registered_only, tone)).upper()
-    recap_font = readable_font(recap, 23)
-    measure_draw = ImageDraw.Draw(Image.new("RGB", (width, 1)))
-    columns, side_pad, column_gap = 2, 24, 18
-    recap_lines = wrap_image_text(measure_draw, recap, recap_font, width - 2 * side_pad, 20,
+    drawn = "won" in rounds and "lost" in rounds and our_score == their_score and not won
+    results = (round_results(detail, representative.get("team_id"), our_score, their_score)
+               if type(rounds.get("won")) is int and type(rounds.get("lost")) is int else None)
+    return _draw_match_card(map_name, started, duration, won, drawn, our_score, their_score, results, headline, recap,
+                            mention_pattern, tracked, detail, round_count, map_path, footer)
+
+
+# Player row columns: centre x of each stat, and the ACS block's left edge and width.
+ROW_LEFT, ROW_RIGHT = 24, 1176
+STAT_CENTRES = (768, 880, 992, 1104)
+ACS_LEFT, ACS_WIDTH = 520, 190
+TAG_ROOM = ACS_LEFT - 40 - 116 - ROW_LEFT
+
+
+def _tag_rows(draw, tags, tag_font):
+    rows, used = 1, 0
+    for tag in tags:
+        width = tag_width(tag, tag_font) + 6
+        if used and used + width > TAG_ROOM:
+            rows += 1
+            used = 0
+        used += width
+    return rows if tags else 0
+
+
+def _row_height(rows):
+    return max(88, 14 + 32 + rows * 34 + 10) if rows else 88
+
+
+def _draw_match_card(map_name, started, duration, won, drawn, our_score, their_score, results, headline, recap,
+                     mention_pattern, tracked, detail, round_count, map_path, footer):
+    width, side_pad = 1200, 32
+    measure = ImageDraw.Draw(Image.new("RGB", (width, 1)))
+    recap_font = readable_font(recap, 22)
+    recap_lines = wrap_image_text(measure, recap, recap_font, width - 2 * side_pad, 20,
                                   keep_nonbreaking_spaces=mention_pattern is not None)
-    summary_h = 114 + max(0, len(recap_lines) - 1) * 42
-    card_width = (width - 2 * side_pad - column_gap) // columns
     tag_font = match_font(14, True)
-    tag_width_limit = card_width - 132
-    max_tag_rows = 1
-    for item in tracked:
-        used, tag_rows = 0, 1
-        for tag in item["tags"]:
-            tag_width = int(measure_draw.textlength(tag, font=tag_font)) + 16
-            if used and used + tag_width > tag_width_limit:
-                tag_rows += 1
-                used = 0
-            used += tag_width + 6
-        max_tag_rows = max(max_tag_rows, tag_rows)
-    card_h = 208 + (max_tag_rows - 1) * 28
-    rows = max(1, (len(tracked) + columns - 1) // columns)
-    cards_top = hero_h + summary_h + 22
-    cards_bottom = cards_top + rows * (card_h + gap) - gap
-    footer_height = 58 if footer else 26
-    height = cards_bottom + footer_height
-    image = Image.new("RGB", (width, height), (17, 17, 22))
+    ordered = sorted(tracked, key=lambda item: item["st"].get("score", 0), reverse=True)
+    row_heights = [_row_height(_tag_rows(measure, item["tags"], tag_font)) for item in ordered]
+    hero_h = 262 if results else 210
+    headline_y = hero_h + 14
+    recap_top = headline_y + 52
+    header_y = recap_top + len(recap_lines) * 36 + 22
+    rows_top = header_y + 30
+    rows_bottom = rows_top + sum(row_heights) + 8 * max(len(ordered) - 1, 0)
+    height = rows_bottom + (78 if footer else 28)
+    image = Image.new("RGB", (width, height), BACKGROUND)
+    try:
+        draw_map_hero(image, map_path, (0, 0, width, hero_h))
+    except Exception as exc:
+        logger.warning("Match card map art could not be drawn from %s: %s", map_path, exc)
     draw = ImageDraw.Draw(image)
-    if map_path and Path(map_path).exists():
-        try:
-            bg = Image.open(map_path).convert("RGB")
-            ratio = max(width / bg.width, hero_h / bg.height)
-            bg = bg.resize((int(bg.width * ratio), int(bg.height * ratio)))
-            left, top = (bg.width - width) // 2, (bg.height - hero_h) // 2
-            bg = bg.crop((left, top, left + width, top + hero_h))
-            bg = Image.blend(bg, Image.new("RGB", bg.size, (8, 9, 12)), 0.60)
-            image.paste(bg, (0, 0))
-        except Exception as exc:
-            logger.warning("Match card map art could not be drawn from %s: %s", map_path, exc)
-    draw.rectangle((0, hero_h, width, height), fill=(17, 17, 22))
-    accent = (72, 181, 105) if won else (220, 86, 94)
-    headline_color = (102, 207, 147) if won else (240, 99, 106)
-    if not won and "won" in rounds and "lost" in rounds and our_score == their_score:
-        accent = (116, 116, 130)
-        headline_color = (191, 190, 201)
-    f_sub = match_font(19)
-    draw.text((side_pad, 169), map_name.upper(), font=match_font(56, True), fill=(250, 250, 252), anchor="lm")
-    if started:
-        date_label = uk_time(started).strftime("%a %d %b %Y, %H:%M UK")
-    else:
-        date_label = "Time unavailable"
-    draw.text((side_pad, 224), f"Competitive · {duration} · {date_label}", font=f_sub, fill=(207, 205, 210), anchor="lm")
-    badge = f"{'WIN' if won else 'DRAW' if our_score == their_score else 'LOSS'} {our_score}-{their_score}"
-    badge_font = match_font(23, True)
-    badge_box = (width - side_pad - max(208, chip_width(badge, badge_font)), 186, width - side_pad, 238)
-    draw_soft_box(image, badge_box, accent, opacity=238, radius=7)
-    draw = ImageDraw.Draw(image)
-    draw.text(((badge_box[0] + badge_box[2]) // 2, (badge_box[1] + badge_box[3]) // 2), badge,
-              font=badge_font, fill=(255, 250, 250), anchor="mm")
-    headline_size = 32
-    headline_font = readable_font(headline, headline_size, True)
-    while headline_size > 22 and draw.textlength(headline, font=headline_font) > width - 64:
-        headline_size -= 1
-        headline_font = readable_font(headline, headline_size, True)
-    if draw.textlength(headline, font=headline_font) > width - 64:
-        while headline and draw.textlength(headline + "...", font=headline_font) > width - 64:
-            headline = headline[:-1]
-        headline = headline.rstrip() + "..."
-    draw.text((side_pad, hero_h + 44), headline, font=headline_font, fill=headline_color, anchor="lm")
+
+    # Header: map, match facts and the score.
+    result_colour = MUTED if drawn else GREEN if won else RED
+    title_bottom = 186
+    date_label = uk_time(started).strftime("%a %d %b, %H:%M UK") if started else "Time unavailable"
+    draw.text((side_pad, title_bottom - 82), f"COMPETITIVE · {duration.upper()} · {date_label.upper()}",
+              font=match_font(14, True), fill=(207, 205, 212), anchor="ls")
+    draw.text((side_pad, title_bottom), map_name.upper(), font=match_font(64, True), fill=TEXT, anchor="ls")
+    score_font = match_font(72, True)
+    theirs = str(their_score)
+    draw.text((width - side_pad, title_bottom), theirs, font=score_font, fill=TEXT, anchor="rs")
+    x = width - side_pad - draw.textlength(theirs, font=score_font) - 14
+    dash_width = 34
+    draw.rounded_rectangle((x - dash_width, title_bottom - 32, x, title_bottom - 25), radius=3, fill=DIM)
+    x -= dash_width + 14
+    draw.text((x, title_bottom), str(our_score), font=score_font, fill=result_colour, anchor="rs")
+    label = "DRAW" if drawn else "VICTORY" if won else "DEFEAT"
+    draw.text((width - side_pad, title_bottom - 82), label, font=match_font(15, True), fill=result_colour, anchor="rs")
+    if results:
+        draw = draw_round_bar(image, title_bottom + 22, results, side_pad, width - side_pad)
+
+    # Headline and recap, with server names highlighted.
+    headline_colour = (191, 190, 201) if drawn else GREEN if won else RED
+    size = 30
+    headline_font = readable_font(headline, size, True)
+    while size > 22 and draw.textlength(headline, font=headline_font) > width - 2 * side_pad:
+        size -= 1
+        headline_font = readable_font(headline, size, True)
+    headline = fit_text(draw, headline, headline_font, width - 2 * side_pad)
+    draw.text((side_pad, headline_y + 20), headline, font=headline_font, fill=headline_colour, anchor="lm")
     for line_index, line in enumerate(recap_lines):
-        y = hero_h + 100 + line_index * 42
+        y = recap_top + line_index * 36 + 14
         parts = mention_pattern.split(line) if mention_pattern else [line]
         prefix = ""
         for index, part in enumerate(parts):
             x = side_pad + draw.textlength(prefix, font=recap_font)
-            color = (149, 190, 255) if index % 2 else (226, 226, 232)
-            draw.text((x, y), part, font=recap_font, fill=color, anchor="lm")
+            draw.text((x, y), part, font=recap_font, fill=(149, 190, 255) if index % 2 else (226, 226, 232), anchor="lm")
             prefix += part
-    for index, item in enumerate(tracked):
-        col, row = index % columns, index // columns
-        if len(tracked) % columns and row == rows - 1:
-            x = (width - card_width) // 2
-        else:
-            x = side_pad + col * (card_width + column_gap)
-        y = cards_top + row * (card_h + gap)
-        right = x + card_width
-        draw.rounded_rectangle((x, y, right, y + card_h), radius=14, fill=(28, 27, 31), outline=(42, 40, 45), width=1)
-        p, st = item["p"], item["st"]
-        icon = p.get("_play_icon")
-        icon_size = 76
-        icon_x, icon_y = x + 18, y + 18
-        draw.rounded_rectangle((icon_x, icon_y, icon_x + icon_size, icon_y + icon_size), radius=8, fill=(28, 27, 31))
-        if icon:
-            icon = ImageOps.contain(icon.convert("RGBA"), (icon_size, icon_size), method=Image.Resampling.LANCZOS)
-            fitted_x = icon_x + (icon_size - icon.width) // 2
-            fitted_y = icon_y + (icon_size - icon.height) // 2
-            image.paste(icon, (fitted_x, fitted_y), icon)
-        player_name = str(p.get("name", "?"))
-        player_name_size = 25
-        player_name_font = readable_font(player_name, player_name_size, True)
-        player_name_x = x + 112
-        while player_name_size > 18 and draw.textlength(player_name, font=player_name_font) > right - player_name_x - 20:
-            player_name_size -= 1
-            player_name_font = readable_font(player_name, player_name_size, True)
-        player_blue = (164, 194, 245)
-        draw.text((player_name_x, y + 18), player_name, font=player_name_font, fill=player_blue, anchor="lt")
-        tx, tag_row = player_name_x, 0
-        for tag in item["tags"]:
-            tw = int(draw.textlength(tag, font=tag_font)) + 16
-            max_right = right - 20
-            if tx + tw > max_right:
-                tag_row += 1
-                tx = player_name_x
-            tag_key = tag.split(" x", 1)[0]
-            tag_colour, tag_text, *tag_opacity = PLAY_TAG_STYLES.get(tag_key, ((68, 68, 78), (235, 235, 240)))
-            tag_y = y + 54 + tag_row * 32
-            draw_soft_box(image, (tx, tag_y, tx + tw, tag_y + 30), tag_colour,
-                          opacity=tag_opacity[0] if tag_opacity else 88, radius=5,
-                          outline=(*tag_text, 105) if not tag_opacity else None)
-            text_bbox = tag_font.getbbox(tag, anchor="mm")
-            text_center_offset = (text_bbox[1] + text_bbox[3]) / 2
-            draw.text((tx + tw / 2, tag_y + 15 - text_center_offset),
-                      tag, font=tag_font, fill=tag_text, anchor="mm")
-            tx += tw + 6
-        stat_label_y = y + 118 + tag_row * 32
-        stat_value_y = stat_label_y + 31
-        labels = [("KDA", f"{st.get('kills',0)}/{st.get('deaths',0)}/{st.get('assists',0)}"),
-                  ("ACS", str(round(st.get("score", 0) / round_count))),
-                  ("KD", f"{st.get('kills',0) / max(st.get('deaths',0),1):.2f}")]
-        cell_w = (right - x - 44) // 3
-        for cell, (label, value) in enumerate(labels):
-            cx = x + 22 + cell * cell_w + cell_w // 2
-            draw.text((cx, stat_label_y), label, font=match_font(16), fill=(154, 151, 160), anchor="mm")
-            draw.text((cx, stat_value_y), value, font=match_font(24, True), fill=(247, 246, 248), anchor="mm")
-        subtext_y = stat_value_y + 33
-        draw.text(((x + right) // 2, subtext_y),
-                  f"HS {item['hs']}% | FB {item['fb']} | FD {item['fd']}",
-                  font=match_font(15), fill=(155, 152, 161), anchor="mm")
+
+    # Column headings, printed once.
+    heading_font = match_font(12, True)
+    draw.text((ROW_LEFT + 116, header_y + 10), "PLAYER", font=heading_font, fill=MUTED, anchor="lm")
+    draw.text((ACS_LEFT, header_y + 10), "ACS", font=heading_font, fill=MUTED, anchor="lm")
+    for centre, heading in zip(STAT_CENTRES, ("K / D / A", "K/D", "HS%", "FB / FD")):
+        draw.text((centre, header_y + 10), heading, font=heading_font, fill=MUTED, anchor="mm")
+
+    lobby_scores = sorted(((p.get("stats") or {}).get("score", 0) for p in detail.get("players") or []), reverse=True)
+    best_acs = max(round((item["st"].get("score", 0)) / round_count) for item in ordered) if ordered else 1
+    top_lobby = max(round(lobby_scores[0] / round_count), best_acs, 1) if lobby_scores else max(best_acs, 1)
+    y = rows_top
+    for item, row_h in zip(ordered, row_heights):
+        draw = _draw_player_row(image, item, y, row_h, round_count, lobby_scores, top_lobby, tag_font)
+        y += row_h + 8
+
     if footer:
-        footer_y = height - 25
-        footer_font = match_font(19)
-        footer_color = (173, 170, 180)
-        draw.line((side_pad, cards_bottom + 16, width - side_pad, cards_bottom + 16), fill=(42, 40, 45))
-        draw.text((side_pad, footer_y), footer, font=footer_font, fill=footer_color, anchor="lm")
-    buffer = io.BytesIO()
-    image.save(buffer, "PNG")
-    buffer.seek(0)
-    return buffer
+        footer_font = match_font(14, True)
+        text = footer.upper()
+        box_w = int(footer_font.getlength(text)) + 28
+        draw.rounded_rectangle((side_pad, rows_bottom + 24, side_pad + box_w, rows_bottom + 54), radius=6,
+                               fill=(42, 41, 48), outline=(61, 58, 68))
+        draw.text((side_pad + box_w / 2, rows_bottom + 39), text, font=footer_font, fill=BODY_TEXT, anchor="mm")
+    return encode_png(image)
+
+
+def _draw_player_row(image, item, y, row_h, round_count, lobby_scores, top_lobby, tag_font):
+    p, st = item["p"], item["st"]
+    mvp = "MVP" in item["tags"]
+    box = (ROW_LEFT, y, ROW_RIGHT, y + row_h)
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle(box, radius=12, fill=PANEL, outline=(107, 90, 42) if mvp else PANEL_EDGE, width=1)
+    if mvp:
+        draw_gradient_box(image, (box[0] + 1, box[1] + 1, box[2] - 1, box[3] - 1), GOLD, 34, 0, radius=11, fade_at=0.55)
+        draw = ImageDraw.Draw(image)
+    icon_top = y + (row_h - 64) // 2
+    paste_contained(image, p.get("_play_icon"), (ROW_LEFT + 12, icon_top, ROW_LEFT + 76, icon_top + 64))
+    name_x = ROW_LEFT + 116
+    name = str(p.get("name", "?"))
+    agent_obj = p.get("agent") or p.get("character") or {}
+    agent_name = (agent_obj.get("name") or "") if isinstance(agent_obj, dict) else str(agent_obj)
+    size = 23
+    name_font = readable_font(name, size, True)
+    while size > 17 and draw.textlength(name, font=name_font) > TAG_ROOM - 90:
+        size -= 1
+        name_font = readable_font(name, size, True)
+    name = fit_text(draw, name, name_font, TAG_ROOM - 90)
+    name_y = y + 30 if item["tags"] else y + row_h // 2
+    draw.text((name_x, name_y), name, font=name_font, fill=BLUE, anchor="lm")
+    if agent_name:
+        agent_x = name_x + draw.textlength(name, font=name_font) + 10
+        draw.text((agent_x, name_y + 1), fit_text(draw, agent_name, match_font(15), ACS_LEFT - 40 - agent_x),
+                  font=match_font(15), fill=MUTED, anchor="lm")
+    tx, ty = name_x, y + 46
+    for tag in item["tags"]:
+        if tx > name_x and tx + tag_width(tag, tag_font) > name_x + TAG_ROOM:
+            tx, ty = name_x, ty + 34
+        tx = draw_tag(image, tx, ty, tag, tag_font)
+    draw = ImageDraw.Draw(image)
+
+    centre_y = y + row_h // 2
+    acs = round(st.get("score", 0) / round_count)
+    place = sum(score > st.get("score", 0) for score in lobby_scores) + 1
+    draw.text((ACS_LEFT, centre_y - 6), str(acs), font=match_font(24, True), fill=TEXT, anchor="ls")
+    draw.text((ACS_LEFT + ACS_WIDTH, centre_y - 8), f"#{place} in lobby", font=match_font(13), fill=MUTED, anchor="rs")
+    draw_bar(draw, (ACS_LEFT, centre_y + 4, ACS_LEFT + ACS_WIDTH, centre_y + 12), acs / top_lobby, GOLD if mvp else BLUE)
+    kills, deaths, assists = st.get("kills", 0), st.get("deaths", 0), st.get("assists", 0)
+    kd = kills / max(deaths, 1)
+    kd_colour = GREEN if kd >= 1.1 else RED if kd < 0.9 else TEXT
+    value_font, slash_font = match_font(22, True), match_font(22)
+    _draw_split(draw, STAT_CENTRES[0], centre_y, [str(kills), str(deaths), str(assists)], "/", value_font, slash_font)
+    draw.text((STAT_CENTRES[1], centre_y), f"{kd:.2f}", font=value_font, fill=kd_colour, anchor="mm")
+    draw.text((STAT_CENTRES[2], centre_y), f"{item['hs']}%", font=value_font, fill=TEXT, anchor="mm")
+    _draw_split(draw, STAT_CENTRES[3], centre_y, [str(item["fb"]), str(item["fd"])], " / ", value_font, slash_font)
+    return draw
+
+
+def _draw_split(draw, centre, y, values, separator, value_font, separator_font):
+    """Values joined by a dim separator, centred on ``centre``."""
+    pieces = []
+    for index, value in enumerate(values):
+        if index:
+            pieces.append((separator, separator_font, DIM))
+        pieces.append((value, value_font, TEXT))
+    total = sum(draw.textlength(text, font=piece_font) for text, piece_font, _ in pieces)
+    x = centre - total / 2
+    for text, piece_font, colour in pieces:
+        draw.text((x, y), text, font=piece_font, fill=colour, anchor="lm")
+        x += draw.textlength(text, font=piece_font)

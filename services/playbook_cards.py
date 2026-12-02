@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+from functools import partial
 from pathlib import Path
 
 import discord
@@ -42,8 +43,8 @@ class PlaybookCards:
             return picked
         return next((s["map"] for s in self.playbook_service.list() if s["map"].casefold() == key), None)
 
-    async def diagram_file(self, strategy):
-        """The strategy's uploaded image, or its markers drawn on a top-down map."""
+    async def diagram_file(self, strategy, *, header=True):
+        """The strategy's uploaded image, or its markers drawn on a top-down map (with a title unless ``header`` is off)."""
         diagram = strategy.get("diagram") or {}
         if image_asset := diagram.get("image_asset"):
             try:
@@ -69,13 +70,31 @@ class PlaybookCards:
         if background is None:
             return None
         loop = asyncio.get_running_loop()
-        buffer = await loop.run_in_executor(None, render_playbook_card, map_name, strategy.get("side", ""),
-                                            strategy.get("name", ""), background, diagram.get("markers", []))
+        buffer = await loop.run_in_executor(None, partial(render_playbook_card, map_name, strategy.get("side", ""),
+                                                          strategy.get("name", ""), background,
+                                                          diagram.get("markers", []), header=header))
         return discord.File(buffer, filename="playbook-map.png") if buffer else None
+
+    async def role_icons(self, page_text):
+        """Icons for agents named at the start of numbered lines ("1. Jett — entry"), keyed by agent name."""
+        lines = [re.sub(r"^\s*\d+[.)]\s*", "", line).casefold() for line in str(page_text or "").splitlines()
+                 if re.match(r"^\s*\d+[.)]\s", line)]
+        if not lines:
+            return {}
+        try:
+            catalog = await self.assets.icon_maps()
+        except Exception as exc:
+            logger.warning("Agent icons unavailable for playbook roles: %s", exc, exc_info=is_unexpected(exc))
+            return {}
+        wanted = {name: uuid for uuid, name in catalog.get("agent_names", {}).items()
+                  if any(line.startswith(name.casefold()) for line in lines)}
+        loaded = await asyncio.gather(*(self.assets.icon_img(catalog.get("agents", {}).get(uuid), 80)
+                                        for uuid in wanted.values()))
+        return {name: icon for name, icon in zip(wanted, loaded) if icon is not None}
 
     async def strategy_file(self, strategy, page_text):
         """(card file, whether it includes a map image) for one page of a strategy."""
-        diagram_file = await self.diagram_file(strategy)
+        diagram_file = await self.diagram_file(strategy, header=False)
         image_bytes = None
         if diagram_file:
             try:
@@ -83,5 +102,6 @@ class PlaybookCards:
             finally:
                 diagram_file.close()
         loop = asyncio.get_running_loop()
-        buffer = await loop.run_in_executor(None, render_strategy_card, strategy, page_text, image_bytes)
+        agent_icons = await self.role_icons(page_text)
+        buffer = await loop.run_in_executor(None, render_strategy_card, strategy, page_text, image_bytes, agent_icons)
         return discord.File(buffer, filename="playbook.png"), bool(image_bytes)

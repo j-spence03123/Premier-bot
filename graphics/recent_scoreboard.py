@@ -1,21 +1,137 @@
-"""Render the /recent match scoreboard in the matchfeed style."""
+"""Render the /recent match scoreboard, and the team tables shared with the Premier results card."""
 
-from pathlib import Path
+from PIL import Image, ImageDraw
 
-from PIL import Image, ImageDraw, ImageOps
-
-from .assets import chip_width, draw_soft_box, encode_png, match_font
-from .round_strip import ROUND_STRIP_HEIGHT, draw_round_strip, round_results
-
-# Header bar colours for each side: (fill, text). Won rounds use ours, lost rounds theirs.
-YOUR_TEAM = ((33, 72, 59), (153, 224, 185))
-OPPONENTS = ((75, 38, 46), (244, 151, 158))
 from utils.formatting import parse_time, uk_time
 from utils.recent_scoreboard import build_scoreboard
 
+from .assets import (
+    BACKGROUND,
+    BLUE,
+    CORAL,
+    DIM,
+    GOLD,
+    GREEN,
+    MUTED,
+    RED,
+    TEXT,
+    draw_map_hero,
+    encode_png,
+    fit_text,
+    match_font,
+    paste_contained,
+)
+from .round_strip import LABELLED_STRIP_HEIGHT, draw_end_legend, draw_round_strip, round_ends, round_results
+
+# Header band colours for each side: (fill, text).
+YOUR_TEAM = ((33, 72, 59), (153, 224, 185))
+OPPONENTS = ((75, 38, 46), (244, 151, 158))
+WIDTH, PAD = 1400, 32
+COLUMNS = ("ACS", "K", "D", "A", "+/−", "K/D", "ADR", "HS%", "FB", "FD")
+# Lower is better for these, so they never get the lobby-best highlight.
+LOWER_IS_BETTER = {"D", "FD"}
+CELL = 84
+FIRST_CENTRE = WIDTH - PAD - 10 - CELL * len(COLUMNS) + CELL // 2
+TEAM_HEADER, ROW = 46, 58
+
+
+def column_values(row):
+    """Values for each column from a normalized row: k, d, a, acs, adr, hs, fb, fd."""
+    return {"ACS": row["acs"], "K": row["k"], "D": row["d"], "A": row["a"], "+/−": row["k"] - row["d"],
+            "K/D": row["k"] / max(row["d"], 1), "ADR": row["adr"], "HS%": row["hs"], "FB": row["fb"],
+            "FD": row.get("fd")}
+
+
+def lobby_best(rows):
+    best = {}
+    for column in COLUMNS:
+        if column in LOWER_IS_BETTER:
+            continue
+        values = [column_values(row)[column] for row in rows if column_values(row)[column] is not None]
+        if values:
+            best[column] = max(values)
+    return best
+
+
+def table_height(teams):
+    return sum(TEAM_HEADER + len(rows) * ROW + 22 for _, _, _, rows in teams)
+
+
+def draw_team_tables(image, y, teams):
+    """``teams`` is a list of (title, rounds won, ours, rows); each row is normalized and may set ``me``.
+
+    Rows carry name, tag, agent_icon, rank_icon and the stat values. Lobby-best values are drawn in gold.
+    """
+    best = lobby_best([row for *_, rows in teams for row in rows])
+    draw = ImageDraw.Draw(image)
+    for title, score, ours, rows in teams:
+        fill, text = YOUR_TEAM if ours else OPPONENTS
+        draw.rounded_rectangle((PAD, y, WIDTH - PAD, y + TEAM_HEADER), radius=8, fill=fill)
+        draw.rectangle((PAD, y + TEAM_HEADER - 8, WIDTH - PAD, y + TEAM_HEADER), fill=fill)
+        title_font = match_font(15, True)
+        title = fit_text(draw, title.upper(), title_font, 320)
+        draw.text((PAD + 108, y + TEAM_HEADER / 2), title, font=title_font, fill=text, anchor="lm")
+        if score is not None:
+            draw.text((PAD + 108 + draw.textlength(title, font=title_font) + 14, y + TEAM_HEADER / 2 + 1), str(score),
+                      font=match_font(22, True), fill=text, anchor="lm")
+        for index, column in enumerate(COLUMNS):
+            draw.text((FIRST_CENTRE + index * CELL, y + TEAM_HEADER / 2), column, font=match_font(13, True),
+                      fill=(196, 193, 202), anchor="mm")
+        y += TEAM_HEADER
+        for index, row in enumerate(rows):
+            draw.rectangle((PAD, y, WIDTH - PAD, y + ROW - 2), fill=(28, 27, 32) if index % 2 == 0 else (33, 32, 38))
+            if row.get("me"):
+                draw.rectangle((PAD, y, WIDTH - PAD, y + ROW - 2), fill=(36, 40, 54))
+                draw.rectangle((PAD, y, PAD + 4, y + ROW - 2), fill=BLUE)
+            paste_contained(image, row.get("agent_icon"), (PAD + 14, y + 7, PAD + 56, y + 49))
+            paste_contained(image, row.get("rank_icon"), (PAD + 64, y + 12, PAD + 96, y + 44))
+            draw = ImageDraw.Draw(image)
+            name_font = match_font(19, True)
+            name = fit_text(draw, row.get("name") or "Unknown", name_font, 260)
+            draw.text((PAD + 108, y + ROW / 2 - 1), name, font=name_font, fill=BLUE if row.get("me") else TEXT,
+                      anchor="lm")
+            if row.get("tag"):
+                draw.text((PAD + 108 + draw.textlength(name, font=name_font) + 6, y + ROW / 2), f"#{row['tag']}",
+                          font=match_font(14), fill=MUTED, anchor="lm")
+            values = column_values(row)
+            for position, column in enumerate(COLUMNS):
+                value = values[column]
+                if value is None:
+                    text, colour = "—", DIM
+                elif column == "+/−":
+                    text, colour = f"{value:+d}", GREEN if value > 0 else RED if value < 0 else TEXT
+                else:
+                    text = f"{value:.2f}" if column == "K/D" else f"{value}%" if column == "HS%" else str(value)
+                    colour = TEXT
+                if column in best and value == best[column]:
+                    colour = GOLD
+                draw.text((FIRST_CENTRE + position * CELL, y + ROW / 2), text, font=match_font(19, True), fill=colour,
+                          anchor="mm")
+            y += ROW
+        y += 22
+    return y
+
+
+def draw_score(draw, right, baseline, ours, theirs, colour, label, size=68):
+    """Big 'ours – theirs' score, right-aligned, with a result label above it."""
+    score_font = match_font(size, True)
+    draw.text((right, baseline), str(theirs), font=score_font, fill=TEXT, anchor="rs")
+    x = right - draw.textlength(str(theirs), font=score_font) - 12
+    draw.rounded_rectangle((x - 32, baseline - size * 0.44, x, baseline - size * 0.44 + 7), radius=3, fill=DIM)
+    x -= 44
+    draw.text((x, baseline), str(ours), font=score_font, fill=colour, anchor="rs")
+    draw.text((right, baseline - size - 12), label, font=match_font(15, True), fill=colour, anchor="rs")
+
+
+def draw_strip_block(image, top, results, ends):
+    """Labelled round strip and, when round ends are known, their key; returns the y below it."""
+    draw_round_strip(image, top + 42, results, WIDTH, PAD, YOUR_TEAM, OPPONENTS, ends=ends, half_labels=True)
+    if ends:
+        draw_end_legend(ImageDraw.Draw(image), PAD, top + 82)
+    return top + LABELLED_STRIP_HEIGHT
+
 
 def render_recent_scoreboard(detail, target, period, map_path, agent_icons, rank_icons):
-    width, pad, hero, row_h = 1400, 24, 260, 70
     rows = build_scoreboard(detail, period)
     side = target.get("team_id")
     teams = detail.get("teams") or []
@@ -23,86 +139,60 @@ def render_recent_scoreboard(detail, target, period, map_path, agent_icons, rank
     ordered = [side] + [t.get("team_id") for t in teams if t.get("team_id") != side]
     ordered += [r["player"].get("team_id") for r in rows if r["player"].get("team_id") not in ordered]
     ordered = list(dict.fromkeys(ordered))
-    groups = [(team_id, sorted((r for r in rows if r["player"].get("team_id") == team_id),
-                               key=lambda r: r["score"], reverse=True)) for team_id in ordered]
-    groups = [(team_id, group) for team_id, group in groups if group]
     score = team.get("rounds") or {}
+    rounds_by_team = {t.get("team_id"): (t.get("rounds") or {}).get("won") for t in teams}
+    groups = []
+    for team_id in ordered:
+        group = sorted((r for r in rows if r["player"].get("team_id") == team_id), key=lambda r: r["score"], reverse=True)
+        if not group:
+            continue
+        normalized = []
+        for row in group:
+            player = row["player"]
+            normalized.append({**row, "name": str(player.get("name") or "Unknown"), "tag": player.get("tag") or "",
+                               "agent_icon": agent_icons.get(player.get("puuid")),
+                               "rank_icon": rank_icons.get(str((player.get("tier") or {}).get("id"))),
+                               "me": player.get("puuid") == target.get("puuid")})
+        ours = team_id == side
+        groups.append(("Your team" if ours else "Opponents", rounds_by_team.get(team_id), ours, normalized))
     results = (round_results(detail, side, score["won"], score["lost"])
                if type(score.get("won")) is int and type(score.get("lost")) is int else None)
-    strip_h = ROUND_STRIP_HEIGHT if results else 0
-    height = hero + strip_h + 76 + sum(48 + len(group) * row_h + 14 for _, group in groups) + 18
-    image = Image.new("RGB", (width, height), (17, 17, 22))
+    ends = round_ends(detail) if results else None
+    hero = 214
+    strip_h = LABELLED_STRIP_HEIGHT - (0 if ends else 18) if results else 0
+    height = hero + strip_h + 70 + table_height(groups) + 8
+    image = Image.new("RGB", (WIDTH, height), BACKGROUND)
+    draw_map_hero(image, map_path, (0, 0, WIDTH, hero))
     draw = ImageDraw.Draw(image)
-    if map_path and Path(map_path).exists():
-        try:
-            with Image.open(map_path) as source:
-                background = ImageOps.fit(source.convert("RGB"), (width, hero), method=Image.Resampling.LANCZOS)
-            image.paste(Image.blend(background, Image.new("RGB", background.size, (8, 9, 12)), .6), (0, 0))
-        except OSError:
-            pass
     meta = detail.get("metadata") or {}
     map_name = (meta.get("map") or {}).get("name", "Unknown")
     started = parse_time(meta.get("started_at"))
-    date = uk_time(started).strftime("%a %d %b %Y, %H:%M UK") if started else "Time unavailable"
+    date = uk_time(started).strftime("%a %d %b, %H:%M UK") if started else "Time unavailable"
     duration = meta.get("game_length_in_ms") or 0
-    draw.text((pad, 142), map_name.upper(), font=match_font(56, True), fill=(250, 250, 252), anchor="lm")
-    draw.text((pad, 205), f"Competitive · {duration // 60000} min · {date}" if duration else f"Competitive · {date}",
-              font=match_font(19), fill=(207, 205, 210), anchor="lm")
+    facts = f"COMPETITIVE · {duration // 60000} MIN · {date.upper()}" if duration else f"COMPETITIVE · {date.upper()}"
+    draw.text((PAD, 104), facts, font=match_font(14, True), fill=(207, 205, 212), anchor="ls")
+    draw.text((PAD, 182), map_name.upper(), font=match_font(60, True), fill=TEXT, anchor="ls")
     won = team.get("won")
     if won is False and score.get("won") is not None and score.get("won") == score.get("lost"):
         won = None
-    label = f"{'WIN' if won else 'LOSS' if won is False else 'DRAW'} {score.get('won', '?')}-{score.get('lost', '?')}"
-    chip_font = match_font(23, True)
-    box = (width - pad - max(190, chip_width(label, chip_font)), 177, width - pad, 230)
-    colour = (72, 181, 105) if won else (220, 86, 94) if won is False else (116, 116, 130)
-    draw_soft_box(image, box, colour, opacity=238, radius=7)
-    draw = ImageDraw.Draw(image)
-    draw.text(((box[0] + box[2]) // 2, (box[1] + box[3]) // 2), label, font=chip_font, fill=(255, 250, 250), anchor="mm")
+    colour = GREEN if won else RED if won is False else MUTED
+    draw_score(draw, WIDTH - PAD, 182, score.get("won", "?"), score.get("lost", "?"), colour,
+               "VICTORY" if won else "DEFEAT" if won is False else "DRAW")
+    y = hero
     if results:
-        draw_round_strip(image, hero + 33, results, width, pad, YOUR_TEAM, OPPONENTS)
+        y = draw_strip_block(image, hero, results, ends) - (0 if ends else 18)
         draw = ImageDraw.Draw(image)
     period_title = {"full": "FULL MATCH", "first": "FIRST HALF", "second": "SECOND HALF + OVERTIME"}[period]
-    draw.text((pad, hero + strip_h + 36), f"SCOREBOARD  /  {period_title}", font=match_font(22, True),
-              fill=(240, 99, 106), anchor="lm")
-    columns = [("ACS", 535), ("K", 620), ("D", 690), ("A", 760), ("+/−", 845),
-               ("K/D", 940), ("ADR", 1040), ("HS%", 1135), ("FB", 1230), ("FD", 1320)]
-    y = hero + strip_h + 76
-    for team_id, group in groups:
-        ours = team_id == side
-        draw.rectangle((pad, y, width - pad, y + 38), fill=YOUR_TEAM[0] if ours else OPPONENTS[0])
-        draw.text((pad + 15, y + 19), "YOUR TEAM" if ours else "OPPONENTS",
-                  font=match_font(15, True), fill=YOUR_TEAM[1] if ours else OPPONENTS[1], anchor="lm")
-        draw.text((410, y + 19), "RANK", font=match_font(14, True), fill=(192, 189, 198), anchor="mm")
-        for label, x in columns:
-            draw.text((x, y + 19), label, font=match_font(14, True), fill=(192, 189, 198), anchor="mm")
-        y += 48
-        for index, row in enumerate(group):
-            player = row["player"]
-            draw.rectangle((pad, y, width - pad, y + row_h - 3), fill=(28, 27, 32) if index % 2 == 0 else (34, 33, 39))
-            if player.get("puuid") == target.get("puuid"):
-                draw.rectangle((pad, y, pad + 4, y + row_h - 3), fill=(164, 194, 245))
-            icon = agent_icons.get(player.get("puuid"))
-            if icon:
-                icon = ImageOps.contain(icon.convert("RGBA"), (55, 55), method=Image.Resampling.LANCZOS)
-                image.paste(icon, (pad + 10 + (55 - icon.width) // 2, y + 6 + (55 - icon.height) // 2), icon)
-            name = str(player.get("name") or "Unknown")
-            name_font = match_font(19, True)
-            while name and draw.textlength(name, font=name_font) > 225:
-                name = name[:-1]
-            if name != str(player.get("name") or "Unknown"):
-                name = name[:-1] + "…"
-            draw.text((pad + 78, y + 24), name, font=name_font, fill=(247, 246, 248), anchor="lm")
-            draw.text((pad + 78, y + 49), "#" + str(player.get("tag") or ""), font=match_font(13), fill=(160, 157, 168), anchor="lm")
-            tier = player.get("tier") or {}
-            icon = rank_icons.get(str(tier.get("id")))
-            if icon:
-                icon = ImageOps.contain(icon.convert("RGBA"), (40, 40), method=Image.Resampling.LANCZOS)
-                image.paste(icon, (390 + (40 - icon.width) // 2, y + 14 + (40 - icon.height) // 2), icon)
-            values = [str(row["acs"]), str(row["k"]), str(row["d"]), str(row["a"]),
-                      f"{row['k'] - row['d']:+d}", f"{row['k'] / max(row['d'], 1):.2f}",
-                      str(row["adr"]), f"{row['hs']}%", str(row["fb"]), str(row["fd"])]
-            for value, (_, x) in zip(values, columns):
-                draw.text((x, y + 34), value, font=match_font(19, True), fill=(240, 239, 244), anchor="mm")
-            y += row_h
-        y += 14
+    title = f"SCOREBOARD  ·  {period_title}"
+    title_font = match_font(20, True)
+    draw.text((PAD, y + 34), title, font=title_font, fill=CORAL, anchor="lm")
+    legend_font = match_font(13)
+    legend = " = best in lobby"
+    draw.text((WIDTH - PAD, y + 34), legend, font=legend_font, fill=MUTED, anchor="rm")
+    draw.text((WIDTH - PAD - draw.textlength(legend, font=legend_font), y + 34), "Gold", font=legend_font, fill=GOLD,
+              anchor="rm")
+    rule_left = PAD + draw.textlength(title, font=title_font) + 16
+    rule_right = WIDTH - PAD - draw.textlength("Gold" + legend, font=legend_font) - 16
+    draw.line((rule_left, y + 35, rule_right, y + 35), fill=(64, 61, 70))
+    draw_team_tables(image, y + 66, groups)
     return encode_png(image)

@@ -10,11 +10,19 @@ from graphics.rank_profile import at_peak, draw_rank_profile
 
 
 def test_rank_profile_renders_with_and_without_optional_fields():
-    for current, peak in [({'tier': {'name': 'Platinum 2'}, 'rr': 0, 'last_change': -19},
-                           {'tier': {'name': 'Diamond 1'}, 'rr': 55}), ({}, {})]:
-        buffer = draw_rank_profile('Player#TAG', current, peak)
+    mmr = {'seasonal': [{'season': {'short': 'e9a3'}, 'wins': 38, 'games': 64}]}
+    for current, peak, data in [({'tier': {'id': 16, 'name': 'Platinum 2'}, 'rr': 0, 'last_change': -19},
+                                 {'tier': {'id': 18, 'name': 'Diamond 1'}, 'rr': 55}, mmr), ({}, {}, None)]:
+        buffer = draw_rank_profile('Player#TAG', current, peak, mmr=data)
         with Image.open(buffer) as image:
-            assert image.size == (1200, 500)
+            assert image.size == (1200, 334)
+
+
+def test_act_labels_read_as_words():
+    from graphics.rank_profile import act_label, rank_colour, short_act
+    assert act_label('e9a3') == 'Episode 9 Act 3' and short_act('e9a3') == 'E9 A3'
+    assert act_label('beta') == 'BETA'
+    assert rank_colour(18) == (196, 120, 240) and rank_colour(None) != rank_colour(18)
 
 
 def test_at_peak_detection():
@@ -25,32 +33,36 @@ def test_at_peak_detection():
     assert not at_peak({}, {})
 
 
-def test_at_peak_card_renders_badge_and_borrows_current_rr():
-    current = {'tier': {'id': 18, 'name': 'Diamond 1'}, 'rr': 42, 'last_change': 18}
-    peak = {'tier': {'id': 18, 'name': 'Diamond 1'}, 'season': {'short': 'e9a3'}}
-    with Image.open(draw_rank_profile('Player#TAG', current, peak)) as at, \
-            Image.open(draw_rank_profile('Player#TAG', current, {**peak, 'tier': {'id': 19, 'name': 'Diamond 2'}})) as below:
-        assert at.size == (1200, 500)
-        assert at.getpixel((620, 300)) == (240, 99, 106)  # coral border on the peak panel
-        assert below.getpixel((620, 300)) != (240, 99, 106)
-
-
-def test_at_peak_card_never_shows_peak_rr_below_current(monkeypatch):
+def _labels(monkeypatch):
     from graphics import rank_profile
     labels = []
     original = rank_profile.ImageDraw.ImageDraw.text
 
     def capture(self, xy, text, *args, **kwargs):
-        labels.append((xy[0], text))
+        labels.append(text)
         return original(self, xy, text, *args, **kwargs)
 
     monkeypatch.setattr(rank_profile.ImageDraw.ImageDraw, "text", capture)
+    return labels
+
+
+def test_peak_line_says_at_peak_or_how_far_below(monkeypatch):
+    labels = _labels(monkeypatch)
     current = {'tier': {'id': 18, 'name': 'Diamond 1'}, 'rr': 10}
     draw_rank_profile('Player#TAG', current, {'tier': {'id': 18, 'name': 'Diamond 1'}, 'rr': 0})
-    assert (880, '10 RR') in labels and (880, '0 RR') not in labels
+    assert '  ·  at peak' in labels
     labels.clear()
-    draw_rank_profile('Player#TAG', current, {'tier': {'id': 19, 'name': 'Diamond 2'}, 'rr': 0})
-    assert (880, '0 RR') in labels  # below peak, the peak's own RR is shown as reported
+    draw_rank_profile('Player#TAG', current, {'tier': {'id': 20, 'name': 'Diamond 3'}, 'rr': 0})
+    assert '  ·  2 ranks below' in labels
+    assert '0 RR' not in labels  # HenrikDev's peak RR is unreliable, so it is never shown
+
+
+def test_rank_profile_shows_the_act_record(monkeypatch):
+    labels = _labels(monkeypatch)
+    mmr = {'seasonal': [{'season': {'short': 'e9a3'}, 'wins': 38, 'games': 64}]}
+    draw_rank_profile('Player#TAG', {'tier': {'id': 18, 'name': 'Diamond 1'}, 'rr': 47}, {}, mmr=mmr)
+    assert 'THIS ACT · 64 GAMES' in labels and '38W' in labels and '26L' in labels
+    assert any('Episode 9 Act 3' in label for label in labels)
 
 
 @pytest.mark.asyncio
@@ -69,6 +81,7 @@ async def test_rank_command_sends_image_with_rr_and_last_change(monkeypatch):
         accounts=SimpleNamespace(resolve_player=lambda *args: ('Friend', 'EU', 'eu')))
     await player_handlers.rank_cmd(ctx, interaction)
     assert renderer.call_args.args[:3] == ('Friend#EU', current, peak)
+    assert renderer.call_args.args[5] == {'current': current, 'peak': peak}
     assert icon_img.await_count == 2
     file = interaction.followup.send.await_args.kwargs['file']
     assert file.filename == 'rank.png'

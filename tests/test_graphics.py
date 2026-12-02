@@ -6,10 +6,10 @@ from graphics.help_card import render_help_card
 from graphics.lineup import render_lineup_card
 from graphics.match_card import _assign_unique_tags, _build_tracked, draw_play_result
 from graphics.playbook_card import render_playbook_card, render_strategy_card
-from graphics.player_history import rank_summary, render_player_history
+from graphics.player_history import rank_summary, render_player_history, tier_name
 from graphics.rank_change import draw_rank_change_card
 from graphics.recent_scoreboard import render_recent_scoreboard
-from graphics.round_strip import ROUND_STRIP_HEIGHT
+from graphics.round_strip import LABELLED_STRIP_HEIGHT, round_ends
 from graphics.round_strip import round_results as _round_results
 from graphics.schedule import render_schedule_card
 
@@ -245,8 +245,20 @@ def test_lineup_renderer_returns_a_five_slot_card():
     buffer = render_lineup_card("Ascent", "Week 1", [], {})
 
     width, height = _png_size(buffer)
-    assert width == 900
-    assert height == 156 + 5 * 112 + 24
+    assert width == 1200
+    assert height == 170 + 8 + 270 + 24
+
+
+def test_lineup_card_draws_picks_roles_and_open_slots():
+    slots = [{"player": "Ana", "agent": "Jett", "riot": ""},
+             {"player": "Open slot", "agent": None, "riot": "Waiting for an agent pick"}]
+    icon = Image.new("RGBA", (120, 120), (200, 30, 30, 255))
+    plain = render_lineup_card("Ascent", "Week 1", slots, {})
+    full = render_lineup_card("Ascent", "Week 1", slots, {"jett": icon}, roles={"jett": "Duelist"})
+    assert _png_size(full) == _png_size(plain)
+    assert full.getvalue() != plain.getvalue()
+    with_riot = render_lineup_card("Ascent", "Week 1", [{"player": "Ana", "agent": "Jett", "riot": "Ana#EU"}], {})
+    assert _png_size(with_riot)[1] == _png_size(plain)[1] + 30
 
 
 def test_player_history_renders_grouped_rows_with_missing_icons():
@@ -260,7 +272,19 @@ def test_player_history_renders_grouped_rows_with_missing_icons():
     width, height = _png_size(render_player_history("Player", "EU", "competitive", rows, {}))
 
     assert width == 1200
-    assert height == 364 + 2 * (46 + 106) + 20
+    assert height == 304 + 2 * (44 + 74) + 18
+    # RR per game and a rank change between games both draw without changing the layout.
+    rows[0].update(rr=21, tier=18)
+    rows[1].update(rr=-14, tier=17)
+    assert _png_size(render_player_history("Player", "EU", "competitive", rows, {})) == (width, height)
+
+
+def test_tier_names_cover_every_rank_group():
+    assert tier_name(3) == "Iron 1"
+    assert tier_name(18) == "Diamond 1"
+    assert tier_name(26) == "Immortal 3"
+    assert tier_name(27) == "Radiant"
+    assert tier_name(0) is None and tier_name(None) is None
 
 
 def test_player_rank_summary_uses_latest_act_and_preserves_zero_rr():
@@ -291,7 +315,16 @@ def test_tactical_map_renders_markers_and_missing_map_is_optional(tmp_path):
     markers = [{"kind": "player", "x": 0.2, "y": 0.5, "label": "1"},
                {"kind": "smoke", "x": 0.7, "y": 0.5, "label": ""},
                {"kind": "path", "x": 0.2, "y": 0.5, "points": [[0.2, 0.5], [0.7, 0.5]]}]
-    assert _png_size(render_playbook_card("Ascent", "attack", "Execute", background, markers)) == (1024, 1080)
+    assert _png_size(render_playbook_card("Ascent", "attack", "Execute", background, markers)) == (1024, 1110)
+    assert _png_size(render_playbook_card("Ascent", "attack", "Execute", background, markers, header=False)) == (1024, 992)
+
+
+def test_route_is_drawn_under_the_player_it_starts_from():
+    background = Image.new("RGBA", (936, 936), (70, 70, 75, 255))
+    player = {"kind": "player", "x": 0.5, "y": 0.5, "label": ""}
+    route = {"kind": "path", "x": 0.5, "y": 0.5, "points": [[0.1, 0.5], [0.5, 0.5], [0.9, 0.5]]}
+    image = Image.open(render_playbook_card("Ascent", "attack", "Execute", background, [player, route], header=False))
+    assert image.getpixel((44 + 468, 468)) == (240, 99, 106)  # the player's fill, not the route's dark outline
 
 
 def test_strategy_card_grows_for_description_and_keeps_uploaded_image():
@@ -308,7 +341,11 @@ def test_strategy_card_grows_for_description_and_keeps_uploaded_image():
 def test_rank_change_renderer_returns_fixed_size_png_without_icons():
     buffer = draw_rank_change_card("Player", "Gold 3", "Platinum 1", "up", None, None)
 
-    assert _png_size(buffer) == (1200, 500)
+    assert _png_size(buffer) == (1200, 322)
+    with_context = draw_rank_change_card("Player", "Gold 3", "Platinum 1", "up", None, None, 90, 15, 25,
+                                         context="After a 13–8 win on Bind  ·  First time in Platinum this act")
+    derank = draw_rank_change_card("Player", "Gold 3", "Gold 2", "down", None, None, 0, 80, -20)
+    assert _png_size(with_context) == _png_size(derank) == (1200, 322)
 
 
 def test_match_card_renderer_accepts_missing_icons_and_map_art():
@@ -359,7 +396,14 @@ def test_recent_scoreboard_adds_round_strip_when_rounds_match_the_score():
     detail["rounds"] = [{"id": index, "winning_team": "Red" if index % 3 else "Blue"} for index in range(21)]
     detail["rounds"][19]["winning_team"] = "Blue"  # 13 won, 8 lost, final round won
     _, strip_height = _png_size(render_recent_scoreboard(detail, players[0], "full", None, {}, {}))
-    assert strip_height == plain_height + ROUND_STRIP_HEIGHT
+    assert strip_height == plain_height + LABELLED_STRIP_HEIGHT - 18
+    for index, round_data in enumerate(detail["rounds"]):
+        round_data["result"] = ("Elimination", "Bomb detonated", "Bomb defused", "Round timer expired")[index % 4]
+    assert round_ends(detail)[:4] == ["e", "s", "d", "t"]
+    _, ends_height = _png_size(render_recent_scoreboard(detail, players[0], "full", None, {}, {}))
+    assert ends_height == plain_height + LABELLED_STRIP_HEIGHT
+    detail["rounds"][3]["result"] = None
+    assert round_ends(detail) is None  # a partial picture is worse than none
 
 
 def _roast_lobby():

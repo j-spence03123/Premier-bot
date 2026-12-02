@@ -2,11 +2,30 @@
 
 import re
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw
 
 from utils.formatting import parse_time, uk_time
 
-from .assets import draw_result_chip, draw_result_glow, encode_png, match_font
+from .assets import (
+    BACKGROUND,
+    BLUE,
+    CORAL,
+    DIM,
+    GREEN,
+    MUTED,
+    PANEL,
+    PANEL_EDGE,
+    RED,
+    TEXT,
+    draw_bar,
+    draw_result_chip,
+    draw_result_glow,
+    draw_soft_box,
+    encode_png,
+    fit_text,
+    match_font,
+    paste_contained,
+)
 
 
 def _date_and_time(value):
@@ -44,131 +63,180 @@ def rank_summary(mmr):
             "wins": wins, "games": games}
 
 
+TIER_GROUPS = ("Iron", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Ascendant", "Immortal")
+LEFT, RIGHT = 24, 1176
+SCORE_CENTRE = 444
+
+
+def tier_name(tier_id):
+    """'Diamond 1' for tier 18; Radiant for 27 and above; None for unrated or unknown."""
+    if not isinstance(tier_id, int) or tier_id < 3:
+        return None
+    if tier_id >= 27:
+        return "Radiant"
+    return f"{TIER_GROUPS[(tier_id - 3) // 3]} {(tier_id - 3) % 3 + 1}"
+
+
+def _triangle(draw, x, y, colour, up=True, size=7):
+    points = ((x, y + size), (x + size, y - size + 1), (x + 2 * size, y + size)) if up else (
+        (x, y - size + 1), (x + size, y + size), (x + 2 * size, y - size + 1))
+    draw.polygon(points, fill=colour)
+
+
+def _rank_chip(image, x, y, text, up):
+    """'▲ DIAMOND 1' chip, green for a rank up and red for a derank; returns its right edge."""
+    colour = GREEN if up else RED
+    chip_font = match_font(12, True)
+    width = int(chip_font.getlength(text)) + 40
+    draw_soft_box(image, (x, y, x + width, y + 24), colour, opacity=30, radius=5, outline=(*colour, 130))
+    draw = ImageDraw.Draw(image)
+    _triangle(draw, x + 9, y + 12, colour, up, 5)
+    draw.text((x + 26, y + 12), text, font=chip_font, fill=colour, anchor="lm")
+    return x + width
+
+
+def _columns(show_rr):
+    headings = (["RR"] if show_rr else []) + ["K/D/A", "K/D", "ACS", "ADR", "HS%"]
+    left = SCORE_CENTRE + 60
+    cell = (RIGHT - 12 - left) / len(headings)
+    return [(heading, round(left + cell * (index + 0.5))) for index, heading in enumerate(headings)]
+
+
 def render_player_history(name, tag, mode, rows, icons, mmr=None, rank_icon=None):
-    """Draw one dated row per match; icons are preloaded Pillow images."""
-    width, pad, row_h = 1200, 24, 96
+    """Draw one dated row per match; icons are preloaded Pillow images.
+
+    A row may carry ``rr`` (RR gained or lost in that game), which adds an RR column.
+    """
+    width, row_h = 1200, 68
     groups = []
     for row in rows:
         date, clock = _date_and_time(row.get("started"))
         if not groups or groups[-1][0] != date:
             groups.append((date, []))
         groups[-1][1].append((row, clock))
-    header_end = 354
-    height = header_end + 10 + sum(46 + len(items) * (row_h + 10) for _, items in groups) + 20
-    image = Image.new("RGB", (width, height), (17, 17, 22))
+    show_rr = any(isinstance(row.get("rr"), int) for row in rows)
+    columns = _columns(show_rr)
+    header_end = 304
+    height = header_end + sum(44 + len(items) * (row_h + 6) for _, items in groups) + 18
+    image = Image.new("RGB", (width, height), BACKGROUND)
     draw = ImageDraw.Draw(image)
-    white, muted, blue, coral = (247, 246, 248), (160, 157, 168), (164, 194, 245), (240, 99, 106)
-    green, panel, edge, track = (102, 207, 147), (28, 27, 32), (51, 49, 56), (46, 44, 51)
-    title, label, value = match_font(38, True), match_font(14, True), match_font(22, True)
-    draw.rectangle((0, 0, width, 7), fill=coral)
+    label = match_font(12, True)
 
-    # Player panel: rank badge, name, rank with an RR bar, and the act record with a win-rate bar.
+    # Player panel and act record.
     rank = rank_summary(mmr)
-    draw.rounded_rectangle((pad, 28, width - pad, 208), radius=12, fill=panel, outline=edge)
-    if rank_icon:
-        badge = ImageOps.contain(rank_icon.convert("RGBA"), (96, 96), method=Image.Resampling.LANCZOS)
-        image.paste(badge, (pad + 24 + (96 - badge.width) // 2, 70 + (96 - badge.height) // 2), badge)
-    text_x = pad + 144
-    draw.text((text_x, 50), _fit(draw, f"{name}#{tag}", title, 580), font=title, fill=white, anchor="lt")
-    rank_line = rank["rank"] + (f"  ·  {rank['rr']} RR" if rank["rr"] is not None else "")
-    draw.text((text_x, 106), _fit(draw, rank_line, match_font(24, True), 580), font=match_font(24, True),
-              fill=white, anchor="lt")
+    split = 790
+    draw.rounded_rectangle((LEFT, 24, split - 8, 136), radius=12, fill=PANEL, outline=PANEL_EDGE)
+    paste_contained(image, rank_icon, (LEFT + 22, 34, LEFT + 114, 126))
+    text_x = LEFT + 136
+    title = match_font(34, True)
+    name_text = fit_text(draw, name, title, 420)
+    draw.text((text_x, 62), name_text, font=title, fill=TEXT, anchor="lm")
+    draw.text((text_x + draw.textlength(name_text, font=title), 62), f"#{tag}", font=match_font(34), fill=MUTED,
+              anchor="lm")
+    rank_line = rank["rank"] + (f" · {rank['rr']} RR" if rank["rr"] is not None else "")
+    rank_font = match_font(20, True)
+    rank_line = fit_text(draw, rank_line, rank_font, 300)
+    draw.text((text_x, 106), rank_line, font=rank_font, fill=TEXT, anchor="lm")
     if isinstance(rank["rr"], int):
-        bar_w = 300
-        draw.rounded_rectangle((text_x, 150, text_x + bar_w, 158), radius=4, fill=track)
-        filled = round(bar_w * max(0, min(rank["rr"], 100)) / 100)
-        if filled:
-            draw.rounded_rectangle((text_x, 150, text_x + max(filled, 8), 158), radius=4, fill=blue)
-        rr_text = f"{rank['rr']} / 100 RR" if rank["rr"] <= 100 else f"{rank['rr']} RR"
-        draw.text((text_x + bar_w + 14, 154), rr_text, font=match_font(15), fill=muted, anchor="lm")
-    draw.line((770, 52, 770, 184), fill=edge, width=2)
-    act_x, act_right = 800, width - pad - 28
-    draw.text((act_x, 52), f"{rank['act']} · ACT RECORD" if rank["act"] else "ACT RECORD", font=label,
-              fill=muted, anchor="lt")
+        bar_x = text_x + draw.textlength(rank_line, font=rank_font) + 18
+        draw_bar(draw, (bar_x, 102, split - 40, 110), rank["rr"] / 100, BLUE)
+    draw.rounded_rectangle((split + 8, 24, RIGHT, 136), radius=12, fill=PANEL, outline=PANEL_EDGE)
+    act_x = split + 32
+    draw.text((act_x, 50), f"{rank['act']} RECORD" if rank["act"] else "ACT RECORD", font=label, fill=MUTED,
+              anchor="lm")
     wins_act, games_act = rank["wins"], rank["games"]
     if isinstance(wins_act, int) and isinstance(games_act, int) and 0 <= wins_act <= games_act and games_act:
-        losses_act = games_act - wins_act
-        record_font = match_font(32, True)
-        draw.text((act_x, 78), f"{wins_act}W", font=record_font, fill=green, anchor="lt")
-        offset = draw.textlength(f"{wins_act}W  ", font=record_font)
-        draw.text((act_x + offset, 78), f"{losses_act}L", font=record_font, fill=coral, anchor="lt")
-        split = act_x + round((act_right - act_x) * wins_act / games_act)
-        draw.rounded_rectangle((act_x, 134, act_right, 142), radius=4, fill=coral)
-        if wins_act:
-            draw.rounded_rectangle((act_x, 134, max(split, act_x + 8), 142), radius=4, fill=green)
-        draw.text((act_x, 158), f"{games_act} games  ·  {round(100 * wins_act / games_act)}% win rate",
-                  font=match_font(16), fill=muted, anchor="lt")
+        record_font = match_font(28, True)
+        draw.text((act_x, 84), f"{wins_act}W", font=record_font, fill=GREEN, anchor="lm")
+        offset = draw.textlength(f"{wins_act}W ", font=record_font)
+        draw.text((act_x + offset, 84), f"{games_act - wins_act}L", font=record_font, fill=RED, anchor="lm")
+        offset += draw.textlength(f"{games_act - wins_act}L", font=record_font)
+        draw.text((act_x + offset + 10, 86), f"· {round(100 * wins_act / games_act)}%", font=match_font(16),
+                  fill=MUTED, anchor="lm")
+        draw_bar(draw, (act_x, 112, RIGHT - 24, 120), wins_act / games_act, GREEN, track=RED)
     else:
-        draw.text((act_x, 82), "—", font=match_font(32, True), fill=muted, anchor="lt")
-        draw.text((act_x, 158), "Act stats unavailable", font=match_font(16), fill=muted, anchor="lt")
+        draw.text((act_x, 90), "Act stats unavailable", font=match_font(16), fill=MUTED, anchor="lm")
 
-    # Stats strip for the matches below, with a form guide (oldest to newest, left to right).
-    wins = sum(row.get("won") is True for row in rows)
-    losses = sum(row.get("won") is False for row in rows)
-    kills, deaths = sum(row["k"] for row in rows), sum(row["d"] for row in rows)
-    average = lambda key: round(sum(row[key] for row in rows) / len(rows)) if rows else 0
-    draw.rounded_rectangle((pad, 228, width - pad, 330), radius=12, fill=panel, outline=edge)
-    draw.text((pad + 24, 250), f"LAST {len(rows)} · {mode.upper()}", font=label, fill=muted, anchor="lt")
-    record = f"{wins}W {losses}L"
-    draw.text((pad + 24, 276), record, font=match_font(26, True), fill=white, anchor="lt")
-    dot_x = pad + 24 + draw.textlength(record, font=match_font(26, True)) + 22
+    # Form and averages for the matches below.
+    draw.rounded_rectangle((LEFT, 152, RIGHT, 232), radius=12, fill=PANEL, outline=PANEL_EDGE)
+    draw.text((LEFT + 24, 176), f"LAST {len(rows)} · {mode.upper()} · OLDEST FIRST", font=label, fill=MUTED,
+              anchor="lm")
+    x = LEFT + 24
+    chip_font = match_font(12, True)
     for row in reversed(rows[:10]):
         won = row.get("won")
-        colour = green if won is True else coral if won is False else muted
-        draw.ellipse((dot_x, 283, dot_x + 14, 297), fill=colour)
-        dot_x += 20
-    first_cell = 400
-    draw.line((pad + first_cell, 248, pad + first_cell, 310), fill=edge, width=2)
+        colour = GREEN if won is True else RED if won is False else MUTED
+        draw.rounded_rectangle((x, 196, x + 24, 220), radius=6, fill=colour)
+        draw.text((x + 12, 208), "W" if won is True else "L" if won is False else "D", font=chip_font,
+                  fill=(17, 17, 22), anchor="mm")
+        x += 30
+    wins = sum(row.get("won") is True for row in rows)
+    losses = sum(row.get("won") is False for row in rows)
+    record_font = match_font(20, True)
+    draw.text((x + 6, 208), f"{wins}W {losses}L", font=record_font, fill=TEXT, anchor="lm")
+    x += 6 + draw.textlength(f"{wins}W {losses}L", font=record_font) + 14
+    if show_rr:
+        total = sum(row["rr"] for row in rows if isinstance(row.get("rr"), int))
+        draw.text((x, 208), f"{total:+d} RR", font=record_font, fill=GREEN if total > 0 else RED if total < 0 else MUTED,
+                  anchor="lm")
+    kills, deaths = sum(row["k"] for row in rows), sum(row["d"] for row in rows)
+    average = lambda key: round(sum(row[key] for row in rows) / len(rows)) if rows else 0  # noqa: E731
     summaries = [("K/D", f"{kills / max(deaths, 1):.2f}"), ("AVG ACS", str(average("acs"))),
                  ("AVG ADR", str(average("adr"))), ("AVG HS", f"{average('hs')}%")]
-    cell = (width - 2 * pad - first_cell) / len(summaries)
+    first_cell = 420
+    cell = (RIGHT - LEFT - first_cell) / len(summaries)
     for index, (heading, text) in enumerate(summaries):
-        x = pad + first_cell + cell * (index + 0.5)
-        draw.text((x, 258), heading, font=label, fill=muted, anchor="mm")
-        draw.text((x, 292), text, font=match_font(26, True), fill=white, anchor="mm")
+        cx = LEFT + first_cell + cell * (index + 0.5)
+        draw.text((cx, 176), heading, font=label, fill=MUTED, anchor="mm")
+        draw.text((cx, 206), text, font=match_font(26, True), fill=TEXT, anchor="mm")
 
+    # Column headings once, then one row per match grouped by day.
+    draw.text((LEFT + 24, 274), "MATCH", font=label, fill=MUTED, anchor="lm")
+    draw.text((SCORE_CENTRE, 274), "SCORE", font=label, fill=MUTED, anchor="mm")
+    for heading, cx in columns:
+        draw.text((cx, 274), heading, font=label, fill=MUTED, anchor="mm")
+    older_tier = {}
+    for index, row in enumerate(rows):
+        older = rows[index + 1] if index + 1 < len(rows) else None
+        older_tier[id(row)] = older.get("tier") if older else None
+    value = match_font(20, True)
     y = header_end
     for date, items in groups:
-        draw.text((pad, y + 17), f"{date}  ·  {len(items)} MATCH{'ES' if len(items) != 1 else ''}",
-                  font=match_font(18, True), fill=coral, anchor="lm")
-        y += 46
+        draw.text((LEFT, y + 22), f"{date}  ·  {len(items)} MATCH{'ES' if len(items) != 1 else ''}",
+                  font=match_font(15, True), fill=CORAL, anchor="lm")
+        y += 44
         for row, clock in items:
             won = row.get("won")
-            accent = (76, 190, 116) if won is True else (225, 90, 98) if won is False else (154, 151, 160)
-            draw.rounded_rectangle((pad, y, width - pad, y + row_h), radius=9,
-                                   fill=(28, 27, 32), outline=(51, 49, 56))
-            draw_result_glow(image, (pad + 1, y + 1, width - pad - 1, y + row_h - 1), accent)
+            accent = GREEN if won is True else RED if won is False else MUTED
+            draw.rounded_rectangle((LEFT, y, RIGHT, y + row_h), radius=10, fill=PANEL, outline=PANEL_EDGE)
+            draw_result_glow(image, (LEFT + 1, y + 1, RIGHT - 1, y + row_h - 1), accent, opacity=40, fade_at=0.4)
             draw = ImageDraw.Draw(image)
-            draw.rounded_rectangle((pad, y + 14, pad + 5, y + row_h - 14), radius=2, fill=accent)
+            draw.rounded_rectangle((LEFT, y + 12, LEFT + 4, y + row_h - 12), radius=2, fill=accent)
             icon = icons.get((row.get("agent_id") or row.get("agent") or "").casefold())
-            if icon:
-                icon = ImageOps.contain(icon.convert("RGBA"), (68, 68), method=Image.Resampling.LANCZOS)
-                image.paste(icon, (pad + 16 + (68 - icon.width) // 2, y + 14 + (68 - icon.height) // 2), icon)
-            else:
-                draw.text((pad + 50, y + 48), "?", font=value, fill=muted, anchor="mm")
-            draw.text((pad + 100, y + 23), f"{clock}  ·  {mode.title()}", font=match_font(14), fill=muted, anchor="lm")
-            draw.text((pad + 100, y + 53), _fit(draw, row.get("map", "?"), value, 170), font=value, fill=white, anchor="lm")
-            draw.text((pad + 100, y + 76), _fit(draw, row.get("agent", "?"), match_font(14), 170),
-                      font=match_font(14), fill=muted, anchor="lm")
+            paste_contained(image, icon, (LEFT + 22, y + 10, LEFT + 70, y + 58))
+            draw = ImageDraw.Draw(image)
+            map_font = match_font(20, True)
+            map_name = fit_text(draw, row.get("map", "?"), map_font, 150)
+            draw.text((LEFT + 88, y + 25), map_name, font=map_font, fill=TEXT, anchor="lm")
+            draw.text((LEFT + 88, y + 48), fit_text(draw, f"{row.get('agent', '?')} · {clock}", match_font(14), 230),
+                      font=match_font(14), fill=MUTED, anchor="lm")
+            now_tier, before = row.get("tier"), older_tier[id(row)]
+            if isinstance(now_tier, int) and isinstance(before, int) and now_tier != before and tier_name(now_tier):
+                chip_x = LEFT + 88 + draw.textlength(map_name, font=map_font) + 12
+                _rank_chip(image, round(chip_x), y + 13, tier_name(now_tier).upper(), now_tier > before)
+                draw = ImageDraw.Draw(image)
+            draw_result_chip(image, (SCORE_CENTRE - 46, y + 18, SCORE_CENTRE + 46, y + 50), accent,
+                             row.get("score") or "—", match_font(18, True), gradient=False)
+            draw = ImageDraw.Draw(image)
             kd = row["k"] / max(row["d"], 1)
-            fields = [("SCORE", row.get("score") or "—", accent), ("K/D", f"{kd:.2f}", white),
-                      ("K/D/A", f"{row['k']}/{row['d']}/{row['a']}", blue),
-                      ("ADR", str(row["adr"]), white), ("HS%", f"{row['hs']}%", white),
-                      ("ACS", str(row["acs"]), white)]
-            # Rank at the time of the match, in its own column after the map and agent.
-            draw.text((345, y + 30), "RANK", font=label, fill=muted, anchor="mm")
-            tier_icon = icons.get(f"tier:{row.get('tier')}") if row.get("tier") else None
-            if tier_icon:
-                tier_icon = ImageOps.contain(tier_icon.convert("RGBA"), (38, 38), method=Image.Resampling.LANCZOS)
-                image.paste(tier_icon, (345 - tier_icon.width // 2, y + 62 - tier_icon.height // 2), tier_icon)
-            else:
-                draw.text((345, y + 62), "—", font=value, fill=muted, anchor="mm")
-            for (heading, text, colour), x in zip(fields, (460, 575, 710, 850, 970, 1090)):
-                draw.text((x, y + 30), heading, font=label, fill=muted, anchor="mm")
-                if heading == "SCORE":
-                    draw_result_chip(image, (x - 52, y + 45, x + 52, y + 79), colour, text, value)
-                    draw = ImageDraw.Draw(image)
-                else:
-                    draw.text((x, y + 62), text, font=value, fill=colour, anchor="mm")
-            y += row_h + 10
+            values = {"K/D/A": (f"{row['k']}/{row['d']}/{row['a']}", BLUE),
+                      "K/D": (f"{kd:.2f}", GREEN if kd >= 1.1 else RED if kd < 0.9 else TEXT),
+                      "ACS": (str(row["acs"]), TEXT), "ADR": (str(row["adr"]), TEXT), "HS%": (f"{row['hs']}%", TEXT)}
+            rr = row.get("rr")
+            values["RR"] = ((f"{rr:+d}", GREEN if rr > 0 else RED if rr < 0 else MUTED) if isinstance(rr, int)
+                            else ("—", DIM))
+            for heading, cx in columns:
+                text, colour = values[heading]
+                draw.text((cx, y + row_h / 2), text, font=value, fill=colour, anchor="mm")
+            y += row_h + 6
     return encode_png(image)

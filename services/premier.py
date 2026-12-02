@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from functools import partial
 
 import discord
 
@@ -10,6 +11,7 @@ from graphics.scoreboard import draw_scoreboard
 from services.errors import is_unexpected
 from services.json_store import JsonStoreError, read_json
 from services.valorant_api import mmr_path
+from utils.formatting import parse_time
 from utils.statistics import summarise_match
 
 logger = logging.getLogger(__name__)
@@ -50,7 +52,7 @@ class PremierService:
             async def build():
                 return self.summarise(await self.match_history.match_detail(match["id"]), members)
             try:
-                return match, await self.cache.get(f"summary4:{match['id']}", None, build)
+                return match, await self.cache.get(f"summary5:{match['id']}", None, build)
             except Exception as exc:
                 logger.warning("Match summary unavailable for %s: %s", match["id"], exc, exc_info=is_unexpected(exc))
                 return match, {"error": str(exc)}
@@ -86,15 +88,62 @@ class PremierService:
         keys, jobs = [], []
         for row in rows:
             keys.append(("a", row["agent_id"]))
-            jobs.append(self.assets.icon_img(maps["agents"].get(row["agent_id"]), 36))
+            jobs.append(self.assets.icon_img(maps["agents"].get(row["agent_id"]), 44))
             keys.append(("t", row["tier"]))
-            jobs.append(self.assets.icon_img(maps["tiers"].get(str(row["tier"])), 30))
+            jobs.append(self.assets.icon_img(maps["tiers"].get(str(row["tier"])), 32))
         icons = dict(zip(keys, await asyncio.gather(*jobs)))
+        try:
+            map_path = await self.assets.map_art(summary.get("map_id"), summary.get("map", ""))
+        except Exception as exc:
+            logger.warning("Scoreboard map art unavailable: %s", exc, exc_info=is_unexpected(exc))
+            map_path = None
         loop = asyncio.get_running_loop()
-        image = await loop.run_in_executor(None, draw_scoreboard, summary, icons)
+        image = await loop.run_in_executor(None, draw_scoreboard, summary, icons, map_path)
         return discord.File(image, filename=filename)
 
-    async def schedule_card_file(self, season, today):
+    async def season_results(self, season):
+        """{week start: {"wins", "losses", "points"}} for weeks with Premier matches in the team history."""
+        weeks = [week for week in (season or {}).get("weeks", []) if week.get("start") and week.get("end")]
+        if not weeks:
+            return {}
+        first, last = min(week["start"] for week in weeks), max(week["end"] for week in weeks)
+        entries = []
+        for match in await self.match_history.history():
+            started = parse_time(match.get("started_at"))
+            if started and first <= started.date().isoformat() <= last:
+                entries.append((started.date().isoformat(), match))
+        if not entries:
+            return {}
+        pairs = await self.load_summaries([match for _, match in entries])
+        results = {}
+        for (day, match), (_, summary) in zip(entries, pairs):
+            week = next((week for week in weeks if week["start"] <= day <= week["end"]), None)
+            if not week or not isinstance(summary, dict) or "error" in summary:
+                continue
+            row = results.setdefault(week["start"], {"wins": 0, "losses": 0, "points": None})
+            row["wins" if summary.get("won") else "losses"] += 1
+            if "points_after" in match:
+                row["points"] = (row["points"] or 0) + (match.get("points_after") or 0) - (match.get("points_before") or 0)
+        return results
+
+    async def schedule_card_file(self, season, today, *, picks=None, queue=None):
+        """The schedule card; ``picks`` are this week's agent names and ``queue`` is (chips, time zone label)."""
+        try:
+            week_results = await self.season_results(season)
+        except Exception as exc:
+            logger.warning("Season results unavailable for the schedule: %s", exc, exc_info=is_unexpected(exc))
+            week_results = {}
+        pick_icons = {}
+        if picks:
+            try:
+                catalog = await self.assets.icon_maps()
+                uuid_by_name = {name.casefold(): uuid for uuid, name in catalog.get("agent_names", {}).items()}
+                names = list(dict.fromkeys(str(agent).casefold() for agent in picks))
+                urls = [catalog.get("agents", {}).get(uuid_by_name.get(name, "")) for name in names]
+                loaded = await asyncio.gather(*(self.assets.icon_img(url, 72) for url in urls))
+                pick_icons = dict(zip(names, loaded))
+            except Exception as exc:
+                logger.warning("Schedule agent icons unavailable: %s", exc, exc_info=is_unexpected(exc))
         map_art = {}
         try:
             catalog = await self.assets.map_catalog()
@@ -110,5 +159,7 @@ class PremierService:
         except Exception as exc:
             logger.warning("Schedule map art unavailable: %s", exc, exc_info=is_unexpected(exc))
         loop = asyncio.get_running_loop()
-        buffer = await loop.run_in_executor(None, render_schedule_card, season, map_art, today)
+        buffer = await loop.run_in_executor(None, partial(render_schedule_card, season, map_art, today,
+                                                          week_results=week_results, picks=picks,
+                                                          pick_icons=pick_icons, queue=queue))
         return discord.File(buffer, filename="premier-schedule.png")

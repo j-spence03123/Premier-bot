@@ -70,4 +70,4 @@ def test_card_context_line_and_taller_card():
     assert rank_card_context(None, None, "Gold 2") is None
     plain = Image.open(draw_rank_change_card("P", "Gold 3", "Platinum 1", "up", None, None))
     with_line = Image.open(draw_rank_change_card("P", "Gold 3", "Platinum 1", "up", None, None, context=text))
-    assert (plain.height, with_line.height) == (500, 530)
+    assert plain.height == with_line.height == 322  # the context line has its own room

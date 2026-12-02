@@ -13,12 +13,24 @@ from utils.statistics import summarise_match
 def test_scoreboard_renders_both_teams_with_or_without_icons():
     summary = summarise_match(_match_detail(), {"red-3"})
     plain = Image.open(draw_scoreboard(summary, {}))
-    rows = len(summary["rows"]) + len(summary["enemy_rows"])
-    assert plain.width == 1000 and plain.height == 96 + 2 * 34 + rows * 44 + 2 * 12 + 8
+    tables = sum(46 + len(rows) * 58 + 22 for rows in (summary["rows"], summary["enemy_rows"]))
+    strip = 78 if summary["round_results"] else 0
+    assert plain.width == 1400 and plain.height == 214 + strip + 26 + tables + 8
+    assert all("fd" in row for row in summary["rows"] + summary["enemy_rows"])
 
-    icon = Image.new("RGBA", (36, 36), (255, 0, 0, 255))
-    with_icons = Image.open(draw_scoreboard(summary, {("a", "agent-sova"): icon, ("t", 10): icon.resize((30, 30))}))
+    icon = Image.new("RGBA", (44, 44), (255, 0, 0, 255))
+    with_icons = Image.open(draw_scoreboard(summary, {("a", "agent-sova"): icon, ("t", 10): icon.resize((32, 32))}))
     assert with_icons.size == plain.size and with_icons.tobytes() != plain.tobytes()
+    with_points = Image.open(draw_scoreboard({**summary, "points": 100}, {}))
+    assert with_points.size == plain.size and with_points.tobytes() != plain.tobytes()
+
+
+def test_scoreboard_adds_the_round_strip_when_rounds_are_known():
+    summary = summarise_match(_match_detail(), {"red-3"})
+    rounds = [True] * summary["rw"] + [False] * summary["rl"]
+    without = Image.open(draw_scoreboard({**summary, "round_results": None}, {}))
+    with_strip = Image.open(draw_scoreboard({**summary, "round_results": rounds}, {}))
+    assert with_strip.height == without.height + 78
 
 
 async def test_choosing_a_match_redraws_the_scoreboard_in_place():

@@ -6,7 +6,7 @@ from graphics.assets import PLAY_TAG_STYLES, draw_soft_box, match_font, readable
 
 PAD, SECTION_TITLE, SECTION_GAP = 40, 44, 26
 HERO_HEIGHT, HERO_ICON, HERO_STATS_LEFT = 182, 100, 680
-TILE_HEIGHT, TILE_GAP, TILE_ICON, COLUMNS = 150, 16, 62, 2
+TILE_HEIGHT, TILE_GAP, TILE_ICON, COLUMNS = 168, 14, 52, 3
 BACKGROUND, TILE, TILE_EDGE = (17, 17, 22), (28, 27, 31), (42, 40, 45)
 GOLD, GOLD_EDGE, GOLD_PANEL = (255, 205, 90), (107, 90, 42), (34, 31, 24)
 CORAL, WHITE, LABEL, RULE = (240, 99, 106), (247, 246, 248), (154, 151, 160), (64, 61, 70)
@@ -125,28 +125,27 @@ def draw_awards(image, y, awards, icons=None):
     y += HERO_HEIGHT + SECTION_GAP
     _section_title(draw, width, y, "INDIVIDUAL AWARDS")
     y += SECTION_TITLE
-    rows = (len(tiles) + COLUMNS - 1) // COLUMNS
-    tile_width = (width - PAD * 2 - TILE_GAP) // COLUMNS
-    value_font, label_font, line_font = match_font(28, True), match_font(15), match_font(18)
+    tile_width = (width - PAD * 2 - TILE_GAP * (COLUMNS - 1)) // COLUMNS
+    value_font, label_font, line_font = match_font(26, True), match_font(13, True), match_font(16)
     for index, award in enumerate(tiles):
         column, row = index % COLUMNS, index // COLUMNS
-        if len(tiles) % COLUMNS and row == rows - 1:
-            left = (width - tile_width) // 2
-        else:
-            left = PAD + column * (tile_width + TILE_GAP)
+        in_row = min(COLUMNS, len(tiles) - row * COLUMNS)
+        # Every tile is the same width; a short last row is centred.
+        row_left = (width - (in_row * tile_width + (in_row - 1) * TILE_GAP)) // 2
+        left = row_left + column * (tile_width + TILE_GAP)
         top = y + row * (TILE_HEIGHT + TILE_GAP)
         right = left + tile_width
-        draw.rounded_rectangle((left, top, right, top + TILE_HEIGHT), radius=14, fill=TILE, outline=TILE_EDGE)
+        draw.rounded_rectangle((left, top, right, top + TILE_HEIGHT), radius=12, fill=TILE, outline=TILE_EDGE)
         _paste_icon(image, draw, _icon(icons, award), left + 16, top + 16, TILE_ICON)
         value_width = max(draw.textlength(award["value"], font=value_font),
                           draw.textlength(award["label"], font=label_font))
-        name_font = readable_font(award["player"], 23, True)
-        name_left = left + 94
-        draw.text((name_left, top + 16), _fit(draw, award["player"], name_font, right - 40 - value_width - name_left),
+        name_font = readable_font(award["player"], 20, True)
+        name_left = left + 16 + TILE_ICON + 12
+        draw.text((name_left, top + 16), _fit(draw, award["player"], name_font, right - 28 - value_width - name_left),
                   font=name_font, fill=PLAYER_BLUE, anchor="lt")
-        draw = _tag(image, name_left, top + 50, award["award"], AWARD_STYLES.get(award["award"], DEFAULT_STYLE))
-        draw.text((right - 20, top + 26), award["label"], font=label_font, fill=LABEL, anchor="rm")
-        draw.text((right - 20, top + 60), award["value"], font=value_font, fill=WHITE, anchor="rm")
-        for line_index, line in enumerate(wrap_image_text(draw, award["line"], line_font, tile_width - 36, 2)):
-            draw.text((left + 18, top + 94 + line_index * 25), line, font=line_font, fill=BODY)
+        draw = _tag(image, name_left, top + 42, award["award"], AWARD_STYLES.get(award["award"], DEFAULT_STYLE))
+        draw.text((right - 16, top + 24), award["label"], font=label_font, fill=LABEL, anchor="rm")
+        draw.text((right - 16, top + 54), award["value"], font=value_font, fill=WHITE, anchor="rm")
+        for line_index, line in enumerate(wrap_image_text(draw, award["line"], line_font, tile_width - 32, 3)):
+            draw.text((left + 16, top + 86 + line_index * 23), line, font=line_font, fill=BODY)
     return draw
