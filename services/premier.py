@@ -7,6 +7,7 @@ import discord
 
 from graphics.schedule import render_schedule_card
 from graphics.scoreboard import draw_scoreboard
+from services.errors import is_unexpected
 from services.json_store import JsonStoreError, read_json
 from services.valorant_api import mmr_path
 from utils.statistics import summarise_match
@@ -51,7 +52,7 @@ class PremierService:
             try:
                 return match, await self.cache.get(f"summary4:{match['id']}", None, build)
             except Exception as exc:
-                logger.warning("Match summary unavailable for %s: %s", match["id"], exc)
+                logger.warning("Match summary unavailable for %s: %s", match["id"], exc, exc_info=is_unexpected(exc))
                 return match, {"error": str(exc)}
 
         return await asyncio.gather(*(one(m) for m in matches))
@@ -63,7 +64,7 @@ class PremierService:
         try:
             data = await self.cached_api(mmr_path(self.affinity, name, tag), 6 * 3600)
         except Exception as exc:
-            logger.warning("Current rank unavailable for %s#%s: %s", name, tag, exc)
+            logger.warning("Current rank unavailable for %s#%s: %s", name, tag, exc, exc_info=is_unexpected(exc))
             return None
         current = (data.get("current") or {}) if isinstance(data, dict) else {}
         tier = current.get("tier") or {}
@@ -80,7 +81,7 @@ class PremierService:
         try:
             maps = await self.assets.icon_maps()
         except Exception as exc:
-            logger.warning("Scoreboard icon catalog unavailable: %s", exc)
+            logger.warning("Scoreboard icon catalog unavailable: %s", exc, exc_info=is_unexpected(exc))
             maps = {"agents": {}, "tiers": {}}
         keys, jobs = [], []
         for row in rows:
@@ -107,7 +108,7 @@ class PremierService:
             paths = await asyncio.gather(*jobs.values()) if jobs else []
             map_art = dict(zip(jobs.keys(), paths))
         except Exception as exc:
-            logger.warning("Schedule map art unavailable: %s", exc)
+            logger.warning("Schedule map art unavailable: %s", exc, exc_info=is_unexpected(exc))
         loop = asyncio.get_running_loop()
         buffer = await loop.run_in_executor(None, render_schedule_card, season, map_art, today)
         return discord.File(buffer, filename="premier-schedule.png")

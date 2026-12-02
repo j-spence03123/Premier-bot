@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timezone
 
 from graphics.assets import load_icon_image
+from services.errors import is_unexpected
 from utils.formatting import parse_time
 
 logger = logging.getLogger(__name__)
@@ -63,7 +64,7 @@ class AssetService:
         try:
             return await self.cache.get("icons:maps5", 7 * 86400, fetch)
         except Exception as exc:
-            logger.warning("Agent and rank icon catalog unavailable (%s); trying the older saved copy", exc)
+            logger.warning("Agent and rank icon catalog unavailable (%s); trying the older saved copy", exc, exc_info=is_unexpected(exc))
             return await self.cache.get("icons:maps2", None, fetch)
 
     async def icon_img(self, url, size):
@@ -81,7 +82,7 @@ class AssetService:
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(None, self._load_image, path, size)
         except Exception as exc:
-            logger.warning("Icon unavailable from %s: %s", url, exc)
+            logger.warning("Icon unavailable from %s: %s", url, exc, exc_info=is_unexpected(exc))
             return None
 
     async def map_catalog(self):
@@ -105,7 +106,7 @@ class AssetService:
                     response.raise_for_status()
                     path.write_bytes(await response.read())
         except Exception as exc:
-            logger.warning("Map art unavailable for %s: %s", map_name, exc)
+            logger.warning("Map art unavailable for %s: %s", map_name, exc, exc_info=is_unexpected(exc))
             return None
         return path if path.exists() else None
 
@@ -115,7 +116,7 @@ class AssetService:
             try:
                 catalog = await self.icon_maps()
             except Exception as exc:
-                logger.warning("Agent catalog unavailable for %s's icon: %s", agent_name, exc)
+                logger.warning("Agent catalog unavailable for %s's icon: %s", agent_name, exc, exc_info=is_unexpected(exc))
                 catalog = {}
             by_name = {name.casefold(): uuid for uuid, name in catalog.get("agent_names", {}).items()}
             agent_id = by_name.get(str(agent_name).casefold())
@@ -128,7 +129,7 @@ class AssetService:
         try:
             catalog = await self.map_catalog()
         except Exception as exc:
-            logger.warning("Map catalog unavailable for %s's art: %s", map_name, exc)
+            logger.warning("Map catalog unavailable for %s's art: %s", map_name, exc, exc_info=is_unexpected(exc))
             catalog = []
         by_name = {str(item.get("displayName", "")).casefold(): item.get("uuid") for item in catalog or []}
         map_uuid = by_name.get(str(map_name).casefold()) or map_id

@@ -13,6 +13,7 @@ from commands.context import CommandContext
 from config import load_settings
 from services import discord_helpers
 from services.background_tasks import WORKERS
+from services.errors import is_unexpected
 from services.update_notes import announce_update_notes
 
 logger = logging.getLogger(__name__)
@@ -94,7 +95,7 @@ class BotClient(commands.Bot):
         try:
             await self.app.assets.icon_maps()
         except Exception as exc:
-            logger.warning("Could not warm icon cache: %s", exc)
+            logger.warning("Could not warm icon cache: %s", exc, exc_info=is_unexpected(exc))
         else:
             self._icons_warmed = True
 

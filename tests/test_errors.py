@@ -40,3 +40,16 @@ async def test_register_reports_an_unknown_riot_id_from_a_404():
     await register_account(ctx, interaction, interaction.user, "Nobody#EU", "eu")
     assert interaction.followup.send.await_args.args[0] == "Couldn't find Nobody#EU in eu. Check the spelling and region."
     save.assert_not_called()
+
+
+def test_api_and_state_failures_are_expected_and_anything_else_is_a_likely_bug():
+    import asyncio
+
+    from services.errors import is_unexpected
+    from services.json_store import JsonStoreError
+    from services.valorant_api import ValorantAPIError
+
+    assert not is_unexpected(ValorantAPIError(503, "down"))
+    assert not is_unexpected(asyncio.TimeoutError())
+    assert not is_unexpected(JsonStoreError("bad file"))
+    assert is_unexpected(KeyError("tier"))

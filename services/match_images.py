@@ -8,6 +8,7 @@ import discord
 from graphics.match_card import draw_play_result
 from graphics.rank_change import draw_rank_change_card
 from services.ai_recap import generate_recap, recap_with_deadline
+from services.errors import is_unexpected
 from services.local_recap import local_matchfeed_recap
 from services.squad_lore import squad_callback_used
 
@@ -53,7 +54,7 @@ class MatchImageService:
             try:
                 catalog = await self.assets.icon_maps()
             except Exception as exc:
-                logger.warning("Agent catalog unavailable; loading by player agent IDs: %s", exc)
+                logger.warning("Agent catalog unavailable; loading by player agent IDs: %s", exc, exc_info=is_unexpected(exc))
         ids_by_name = {name.casefold(): agent_id for agent_id, name in catalog.get("agent_names", {}).items()}
         icon_jobs = {}
         agent_names_by_puuid = {}
@@ -122,7 +123,7 @@ class MatchImageService:
         try:
             tier_icons = (await self.assets.icon_maps()).get("tiers", {})
         except Exception as exc:
-            logger.warning("Rank icon catalog unavailable: %s", exc)
+            logger.warning("Rank icon catalog unavailable: %s", exc, exc_info=is_unexpected(exc))
             tier_icons = {}
         old_icon, new_icon = await asyncio.gather(
             self.assets.icon_img(tier_icons.get(str(from_id)), 132),

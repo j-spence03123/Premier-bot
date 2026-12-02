@@ -13,6 +13,7 @@ import discord
 
 from commands.errors import log_command_error
 from commands.scoreboard_view import ScoreboardView
+from services.errors import is_unexpected
 from services.valorant_api import is_not_found
 from utils.formatting import discord_timestamp, parse_time
 from utils.premier_seasons import extract_premier_seasons
@@ -168,7 +169,7 @@ async def scout(ctx, interaction, team_name, team_tag, acts=1):
         try:
             team = await ctx.api.cached(team_v2_endpoint, 86400)
         except Exception as exc:
-            logger.info("Premier v2 team lookup failed for %s#%s (%s); trying v1", team_name, team_tag, exc)
+            logger.info("Premier v2 team lookup failed for %s#%s (%s); trying v1", team_name, team_tag, exc, exc_info=is_unexpected(exc))
             team = await ctx.api.cached(team_endpoint, 86400)
         premier_season_data = await ctx.api.cached(f'/valorant/v1/premier/seasons/{ctx.settings.affinity}', 86400)
         act_list = await ctx.assets.acts()
@@ -201,7 +202,8 @@ async def scout(ctx, interaction, team_name, team_tag, acts=1):
             except Exception as exc:
                 if is_not_found(exc):  # the team didn't play Premier that season
                     return []
-                logger.warning("Scout history lookup failed for season %s: %s", season['id'], exc)
+                logger.warning("Scout history lookup failed for season %s: %s", season['id'], exc,
+                               exc_info=is_unexpected(exc))
                 return []
         return await ctx.cache.get(cache_key, 86400, fetch_history)
     history_lists = await asyncio.gather(*(season_history(season) for season in premier_seasons))
@@ -251,7 +253,7 @@ async def scout(ctx, interaction, team_name, team_tag, acts=1):
                 return None
             return summary
         except Exception as exc:
-            logger.warning("Scout match %s failed: %s", match_id, exc)
+            logger.warning("Scout match %s failed: %s", match_id, exc, exc_info=is_unexpected(exc))
             return None
     summaries = await asyncio.gather(*(summarize_match(match) for match in matches))
     summaries = [item for item in summaries if item]

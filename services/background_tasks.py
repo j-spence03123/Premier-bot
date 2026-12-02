@@ -11,6 +11,7 @@ import discord
 from services import weekly_recap, weekly_stats
 from services.account_registry import iter_linked_accounts
 from services.discord_helpers import get_or_fetch_channel
+from services.errors import is_unexpected
 from services.json_store import JsonStoreError
 from services.match_history import cached_match_detail
 from services.matchfeed_cycle import MatchFeedCycle
@@ -136,7 +137,7 @@ class PlaySessionWorker(Worker):
                 for match_id, _, region in sorted(fresh, key=lambda item: item[1]):
                     await self.post_match(channel, match_id, region, tracked)
             except Exception as exc:
-                logger.warning("Play session poll failed for channel %s: %s", key, exc)
+                logger.warning("Play session poll failed for channel %s: %s", key, exc, exc_info=is_unexpected(exc))
         if dirty:
             try:
                 state.save_play_session_progress(sessions, identities)

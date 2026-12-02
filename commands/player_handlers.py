@@ -13,6 +13,7 @@ from config import REGIONS
 from graphics.player_history import render_player_history
 from graphics.rank_profile import draw_rank_profile
 from services.account_registry import MAX_SMURFS, iter_linked_accounts, matching_account, select_linked_account
+from services.errors import is_unexpected
 from services.valorant_api import is_not_found, mmr_path, stored_matches_path
 from utils.riot_id import riot_key, split_riot_id
 from utils.stored_matches import parse_stored
@@ -222,7 +223,7 @@ async def rank_cmd(ctx, interaction, name='', tag='', region='', member=None, *,
     try:
         icons = (await ctx.assets.icon_maps()).get('tiers', {})
     except Exception as exc:
-        logger.warning("Rank icon catalog unavailable: %s", exc)
+        logger.warning("Rank icon catalog unavailable: %s", exc, exc_info=is_unexpected(exc))
         icons = {}
     current_id = (cur.get('tier') or {}).get('id')
     peak_id = (peak.get('tier') or {}).get('id')
@@ -253,12 +254,12 @@ async def player_cmd(ctx, interaction, name='', tag='', mode=None, region='', me
     try:
         mmr = await ctx.api.cached(mmr_path(reg, name, tag), 300)
     except Exception as exc:
-        logger.warning("Player rank unavailable: %s", exc)
+        logger.warning("Player rank unavailable: %s", exc, exc_info=is_unexpected(exc))
         mmr = None
     try:
         catalog = await ctx.assets.icon_maps()
     except Exception as exc:
-        logger.warning("Player history agent catalog unavailable: %s", exc)
+        logger.warning("Player history agent catalog unavailable: %s", exc, exc_info=is_unexpected(exc))
         catalog = {}
     by_name = {agent_name.casefold(): agent_id for agent_id, agent_name in catalog.get('agent_names', {}).items()}
     icon_urls = {}

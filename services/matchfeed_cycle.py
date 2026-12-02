@@ -10,6 +10,7 @@ import discord
 
 from services.account_registry import iter_linked_accounts
 from services.discord_helpers import get_or_fetch_channel
+from services.errors import is_unexpected
 from services.match_history import cached_match_detail, match_detail_key
 from services.matchfeed import format_match_notification, group_registered_players, next_matchfeed_counts
 from services.matchfeed_context import matchfeed_recap_context
@@ -145,7 +146,7 @@ class MatchFeedCycle:
             try:
                 self.rank_histories[key] = await self.fetch_rank_history(key)
             except Exception as exc:
-                logger.warning("Match feed rank history failed for %s#%s: %s", player.get("name"), player.get("tag"), exc)
+                logger.warning("Match feed rank history failed for %s#%s: %s", player.get("name"), player.get("tag"), exc, exc_info=is_unexpected(exc))
                 self.rank_histories[key] = []
 
     # ---------- Finding matches ----------
@@ -157,7 +158,7 @@ class MatchFeedCycle:
             try:
                 history = await self.fetch(self._account_path(stored_matches_path, key), mode="competitive", size=10)
             except Exception as exc:
-                logger.warning("Match feed history failed for %s#%s: %s", account["name"], account["tag"], exc)
+                logger.warning("Match feed history failed for %s#%s: %s", account["name"], account["tag"], exc, exc_info=is_unexpected(exc))
                 history = []
             self.histories[key] = history or []
             for item in self.histories[key]:
@@ -182,12 +183,12 @@ class MatchFeedCycle:
             detail = await cached_match_detail(self.app.cache.get, self.app.history.match_detail, match_id,
                                                candidate["region"])
         except Exception as exc:
-            logger.warning("Match feed detail failed for %s: %s", match_id, exc)
+            logger.warning("Match feed detail failed for %s: %s", match_id, exc, exc_info=is_unexpected(exc))
             return
         try:
             self.app.record_clutches(match_id, candidate["started"], detail, set(self.linked))
         except Exception as exc:
-            logger.warning("Could not save clutch data for %s: %s", match_id, exc)
+            logger.warning("Could not save clutch data for %s: %s", match_id, exc, exc_info=is_unexpected(exc))
 
         team_groups = group_registered_players(detail.get("players", []), self.linked)
         posts = []
@@ -299,7 +300,8 @@ class MatchFeedCycle:
                 change, update = await self.check_rank(key, entry)
             except Exception as exc:
                 account = entry["account"]
-                logger.warning("Match feed rank check failed for %s#%s: %s", account["name"], account["tag"], exc)
+                logger.warning("Match feed rank check failed for %s#%s: %s", account["name"], account["tag"], exc,
+                               exc_info=is_unexpected(exc))
                 continue
             if change is not None:
                 changes.append(change)
@@ -329,7 +331,7 @@ class MatchFeedCycle:
             try:
                 change.context, act_record = await self.rank_change_context(key, change, act_record)
             except Exception as exc:
-                logger.warning("Rank change context unavailable for %s#%s: %s", account["name"], account["tag"], exc)
+                logger.warning("Rank change context unavailable for %s#%s: %s", account["name"], account["tag"], exc, exc_info=is_unexpected(exc))
 
         updated = {"tier_id": tier_id, "tier_name": tier_name, "rr": current.get("rr")}
         if act_record:
@@ -356,7 +358,7 @@ class MatchFeedCycle:
             )
             image = card.fp.getvalue()
         except Exception as exc:
-            logger.warning("Could not render rank change card for %s: %s", change.name, exc)
+            logger.warning("Could not render rank change card for %s: %s", change.name, exc, exc_info=is_unexpected(exc))
             return
         verb = "ranked up" if change.direction == "up" else "deranked"
         for guild_key, feed in self.feeds.items():

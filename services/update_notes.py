@@ -5,6 +5,8 @@ import re
 
 import discord
 
+from services.errors import is_unexpected
+
 logger = logging.getLogger(__name__)
 
 DISCORD_LIMIT = 2000
@@ -60,7 +62,7 @@ async def announce_update_notes(*, client, notes_path, load_matchfeeds, load_ann
         to_post, state = pending_update_notes(notes, load_announced())
         feeds = load_matchfeeds()
     except Exception as exc:
-        logger.warning("Update notes state is unavailable: %s", exc)
+        logger.warning("Update notes state is unavailable: %s", exc, exc_info=is_unexpected(exc))
         return
     if to_post:
         message = format_update_message(to_post)
@@ -80,4 +82,4 @@ async def announce_update_notes(*, client, notes_path, load_matchfeeds, load_ann
     try:
         save_announced(state)
     except Exception as exc:
-        logger.warning("Could not save announced update notes: %s", exc)
+        logger.warning("Could not save announced update notes: %s", exc, exc_info=is_unexpected(exc))

@@ -4,6 +4,7 @@ import asyncio
 import logging
 from urllib.parse import quote
 
+from services.errors import is_unexpected
 from services.valorant_api import stored_matches_path
 
 logger = logging.getLogger(__name__)
@@ -53,14 +54,14 @@ class MatchHistoryService:
         try:
             return await self.cached_api(v2, 3600)
         except Exception as exc:
-            logger.info("Premier v2 team lookup failed (%s); trying the v1 team index", exc)
+            logger.info("Premier v2 team lookup failed (%s); trying the v1 team index", exc, exc_info=is_unexpected(exc))
             return await self.cached_api(self.team_path(), 3600)
 
     async def team_members(self):
         try:
             team = await self.team_data()
         except Exception as exc:
-            logger.warning("Premier team lookup failed (%s); using the ROSTER setting", exc)
+            logger.warning("Premier team lookup failed (%s); using the ROSTER setting", exc, exc_info=is_unexpected(exc))
             if self.roster:
                 return {entry.lower() for entry in self.roster}
             raise
@@ -145,7 +146,7 @@ class MatchHistoryService:
                 return sorted(matches, key=lambda match: match.get("started_at") or "", reverse=True)
         except Exception as exc:
             # Team-index misses fall back to the individual player histories.
-            logger.info("Premier team history unavailable (%s); using player histories", exc)
+            logger.info("Premier team history unavailable (%s); using player histories", exc, exc_info=is_unexpected(exc))
         return await self.history_from_players()
 
     async def match_detail(self, match_id, region=None):

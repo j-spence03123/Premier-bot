@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import discord
 
 from graphics.lineup import render_lineup_card
+from services.errors import is_unexpected
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,7 @@ class AgentService:
             if names:
                 return names
         except Exception as exc:
-            logger.warning("Agent list unavailable; using the built-in list: %s", exc)
+            logger.warning("Agent list unavailable; using the built-in list: %s", exc, exc_info=is_unexpected(exc))
         return list(FALLBACK_AGENTS)
 
     def current_week(self):
@@ -114,7 +115,7 @@ class AgentService:
             loaded_icons = await asyncio.gather(*icon_jobs.values()) if icon_jobs else []
             agent_icons = dict(zip(icon_jobs.keys(), loaded_icons))
         except Exception as exc:
-            logger.warning("Lineup agent icons unavailable: %s", exc)
+            logger.warning("Lineup agent icons unavailable: %s", exc, exc_info=is_unexpected(exc))
         loop = asyncio.get_running_loop()
         buffer = await loop.run_in_executor(None, render_lineup_card, map_name, week_label, slots, agent_icons)
         return discord.File(buffer, filename="lineup.png")

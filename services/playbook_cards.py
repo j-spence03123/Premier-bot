@@ -8,6 +8,7 @@ from pathlib import Path
 import discord
 
 from graphics.playbook_card import render_playbook_card, render_strategy_card
+from services.errors import is_unexpected
 from services.playbook_store import PlaybookDataError
 
 logger = logging.getLogger(__name__)
@@ -64,7 +65,7 @@ class PlaybookCards:
                               if str(item.get("displayName", "")).casefold() == map_name.casefold()), {})
                 background = await self.assets.icon_img(entry.get("displayIcon"), 928)
             except Exception as exc:
-                logger.warning("Playbook map image unavailable: %s", exc)
+                logger.warning("Playbook map image unavailable: %s", exc, exc_info=is_unexpected(exc))
         if background is None:
             return None
         loop = asyncio.get_running_loop()

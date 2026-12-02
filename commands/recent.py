@@ -8,6 +8,7 @@ import discord
 from commands.errors import log_command_error
 from graphics.recent_scoreboard import render_recent_scoreboard
 from services.account_registry import select_linked_account
+from services.errors import is_unexpected
 from services.match_history import cached_match_detail
 from services.valorant_api import account_region, stored_matches_path
 from utils.recent_scoreboard import has_half_data
@@ -58,7 +59,7 @@ async def recent_scoreboard_view(detail, target, *, assets):
     try:
         catalog = await assets.icon_maps()
     except Exception as exc:
-        logger.warning("Recent scoreboard icon catalog unavailable: %s", exc)
+        logger.warning("Recent scoreboard icon catalog unavailable: %s", exc, exc_info=is_unexpected(exc))
         catalog = {}
     by_name = {name.casefold(): agent_id for agent_id, name in catalog.get("agent_names", {}).items()}
     agent_urls = {}

@@ -14,6 +14,7 @@ import discord
 
 from services.account_registry import iter_linked_accounts
 from services.clutch_store import player_clutches
+from services.errors import is_unexpected
 from services.json_store import JsonStoreError
 from services.valorant_api import RequestPacer, account_region, mmr_history_path, mmr_path, stored_matches_path
 from services.weekly_stats import (
@@ -165,7 +166,8 @@ async def collect_player_data(accounts, *, cached_api, affinity, start, end, bas
                                    "rr": rr, "elo": elo}
             except Exception as exc:
                 complete = False
-                logger.warning("Weekly recap %s lookup failed for %s#%s: %s", kind, account['name'], account['tag'], exc)
+                logger.warning("Weekly recap %s lookup failed for %s#%s: %s", kind, account["name"], account["tag"], exc,
+                               exc_info=is_unexpected(exc))
         baseline = baselines.get(key)
         rr = window_rr(history, start, end, baseline, current) if complete else {"rr": None, "partial": False}
         games = window_games(stored, start, end)
@@ -186,7 +188,7 @@ async def collect_premier(*, history, load_summaries, start, end):
     try:
         entries = await history()
     except Exception as exc:
-        logger.warning("Weekly recap Premier history unavailable: %s", exc)
+        logger.warning("Weekly recap Premier history unavailable: %s", exc, exc_info=is_unexpected(exc))
         return None
     recent = []
     for entry in entries or []:
@@ -198,7 +200,7 @@ async def collect_premier(*, history, load_summaries, start, end):
     try:
         pairs = await load_summaries(recent[:10])
     except Exception as exc:
-        logger.warning("Weekly recap Premier summaries unavailable: %s", exc)
+        logger.warning("Weekly recap Premier summaries unavailable: %s", exc, exc_info=is_unexpected(exc))
         return None
     return premier_results(pairs, start, end)
 
