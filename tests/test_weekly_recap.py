@@ -8,7 +8,7 @@ from PIL import Image
 
 import services.weekly_recap as weekly_recap
 from graphics.weekly_recap import draw_weekly_recap
-from services.weekly_recap import collect_player_data, run_weekly_recap, top_game_map_art
+from services.weekly_recap import WeeklyRecapService, collect_player_data, top_game_map_art
 from services.weekly_stats import (
     PREFETCH_MAX_LEAD,
     RECAP_ZONE,
@@ -175,54 +175,90 @@ def fake_api(path, ttl, **params):
     return AsyncMock(return_value={"current": {"tier": {"id": 12, "name": "Gold 1"}, "rr": 22, "elo": 922}})()
 
 
+def recap_service(state=None, *, matchfeeds=None, accounts=None, history=None, load_summaries=None):
+    """A WeeklyRecapService over in-memory state and the fake API."""
+    state = {} if state is None else state
+    return WeeklyRecapService(
+        state=SimpleNamespace(load_matchfeeds=lambda: {"1": {"channel_id": 5}} if matchfeeds is None else matchfeeds,
+                              load_accounts=lambda: accounts or {"10": {"name": "Player", "tag": "EU"}},
+                              load_weekly_recaps=lambda: state, save_weekly_recaps=state.update,
+                              load_clutches=lambda: {}),
+        api=SimpleNamespace(cached=fake_api, is_cached=lambda path, **params: False),
+        match_history=SimpleNamespace(history=history or AsyncMock(return_value=[])),
+        premier=SimpleNamespace(load_summaries=load_summaries or AsyncMock()),
+        assets=SimpleNamespace(map_art=None, agent_art=None), cache=SimpleNamespace(peek=lambda key: None),
+        affinity="eu", groq_api_key=None, groq_model="m", pace=0,
+    )
+
+
 @pytest.mark.asyncio
-async def test_run_posts_once_per_week_and_saves_baselines():
+async def test_post_due_posts_once_per_week_and_saves_baselines():
     state = {}
+    service = recap_service(state)
     channel = SimpleNamespace(send=AsyncMock())
     guild = SimpleNamespace(id=1, get_member=Mock(return_value=object()))
     client = SimpleNamespace(get_guild=Mock(return_value=guild), get_channel=Mock(return_value=channel),
                              http_session=None)
-    kwargs = dict(
-        client=client, load_matchfeeds=lambda: {"1": {"channel_id": 5}},
-        load_accounts=lambda: {"10": {"name": "Player", "tag": "EU"}},
-        load_weekly_recaps=lambda: state, save_weekly_recaps=lambda value: state.update(value),
-        cached_api=fake_api, history=AsyncMock(return_value=[]), load_summaries=AsyncMock(),
-        affinity="eu", groq_api_key=None, groq_model="m", pace=0,
-    )
     now = END.astimezone(timezone.utc) + timedelta(minutes=1)
-    await run_weekly_recap(now=now, **kwargs)
-    await run_weekly_recap(now=now + timedelta(minutes=1), **kwargs)
+    await service.post_due(client, now)
+    await service.post_due(client, now + timedelta(minutes=1))
     assert channel.send.await_count == 1
     sent = channel.send.await_args.kwargs
     assert sent["content"].startswith("**Weekly recap**")
     assert sent["file"].filename == "weekly-recap-2026-11-15.png"
     assert state["guilds"]["1"]["last_week_end"] == END.isoformat()
     assert state["baselines"]["player#eu"]["elo"] == 922
-    kwargs["load_summaries"].assert_not_called()  # no Premier games this week
+    service.premier.load_summaries.assert_not_called()  # no Premier games this week
 
 
 @pytest.mark.asyncio
-async def test_run_skips_weeks_that_ended_long_ago():
-    client = SimpleNamespace(get_guild=Mock())
-    load = Mock()
-    await run_weekly_recap(client=client, now=END.astimezone(timezone.utc) + timedelta(days=2),
-                           load_matchfeeds=load, load_accounts=load, load_weekly_recaps=load,
-                           save_weekly_recaps=load, cached_api=None, history=None, load_summaries=None,
-                           affinity="eu", groq_api_key=None, groq_model="m", pace=0)
-    load.assert_not_called()
+async def test_a_server_that_cannot_be_reached_is_retried_but_baselines_are_still_saved():
+    state = {}
+    service = recap_service(state)
+    client = SimpleNamespace(get_guild=Mock(return_value=None), http_session=None)
+    await service.post_due(client, END.astimezone(timezone.utc) + timedelta(minutes=1))
+    assert "1" not in state.get("guilds", {})
+    assert state["baseline_week_end"] == END.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_post_due_skips_weeks_that_ended_long_ago():
+    service = recap_service()
+    service.state = Mock()
+    await service.post_due(SimpleNamespace(get_guild=Mock()), END.astimezone(timezone.utc) + timedelta(days=2))
+    service.state.load_weekly_recaps.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_previous_week_preview_uses_last_completed_week_without_saving():
     state = {}
     guild = SimpleNamespace(id=1, get_member=Mock(return_value=object()))
-    file = await weekly_recap.preview_weekly_recap(
-        guild, now=END.astimezone(timezone.utc) + timedelta(days=3), previous=True,
-        load_accounts=lambda: {"10": {"name": "Player", "tag": "EU"}}, load_weekly_recaps=lambda: state,
-        load_matchfeeds=lambda: {}, cached_api=fake_api, history=AsyncMock(return_value=[]),
-        load_summaries=AsyncMock(), affinity="eu", http_session=None, groq_api_key=None, groq_model="m", pace=0)
+    file = await recap_service(state, matchfeeds={}).preview(guild, END.astimezone(timezone.utc) + timedelta(days=3),
+                                                             previous=True)
     assert file.filename == "weekly-recap-2026-11-15.png"
     assert state == {}
+
+
+@pytest.mark.asyncio
+async def test_prefetch_runs_once_inside_the_lead_and_only_with_a_match_feed(monkeypatch):
+    from services import weekly_recap as module
+
+    week_end = datetime(2026, 12, 6, 20, tzinfo=timezone.utc)
+    monkeypatch.setattr(module, "next_week_end", lambda now: week_end)
+    monkeypatch.setattr(module, "prefetch_lead", lambda count: timedelta(minutes=5))
+    service = recap_service(matchfeeds={})
+    service.collect_players = AsyncMock()
+    service.collect_premier = AsyncMock()
+
+    await service.prefetch_if_due(week_end - timedelta(minutes=10))  # too early
+    await service.prefetch_if_due(week_end - timedelta(minutes=1))   # no match feed
+    service.collect_players.assert_not_awaited()
+
+    service.state.load_matchfeeds = lambda: {"1": {}}
+    await service.prefetch_if_due(week_end - timedelta(minutes=1))
+    await service.prefetch_if_due(week_end - timedelta(seconds=30))
+    service.collect_players.assert_awaited_once()
+    assert service.collect_players.await_args.args[2] == week_end
 
 
 def test_card_bytes_are_png():

@@ -14,8 +14,10 @@ import discord
 
 from services.account_registry import iter_linked_accounts
 from services.clutch_store import player_clutches
+from services.discord_helpers import get_or_fetch_channel
 from services.errors import is_unexpected
 from services.json_store import JsonStoreError
+from services.match_history import peek_match_detail
 from services.valorant_api import RequestPacer, account_region, mmr_history_path, mmr_path, stored_matches_path
 from services.weekly_stats import (
     RECAP_ZONE,
@@ -24,9 +26,13 @@ from services.weekly_stats import (
     completed_week,
     elo_from_rank,
     local_summary,
+    next_week_end,
+    prefetch_lead,
     premier_results,
     recap_caption,
+    unique_account_count,
     week_end_at_or_before,
+    week_start_for,
     window_games,
     window_rank_changes,
     window_rank_swing,
@@ -279,89 +285,124 @@ def _load_clutches(load_clutches):
     return store if isinstance(store, dict) else {}
 
 
-# ---------- Scheduled posting ----------
+# ---------- The service ----------
 
-async def prefetch_weekly_recap(accounts, *, cached_api, is_cached, history, load_summaries, affinity, start, end,
-                                pace=REQUEST_PACING_SECONDS):
-    """Warm the API cache just before the week closes so the 20:00 post only needs cache hits."""
-    await collect_player_data(accounts, cached_api=cached_api, affinity=affinity, start=start, end=end,
-                              baselines={}, pace=pace, is_cached=is_cached)
-    await collect_premier(history=history, load_summaries=load_summaries, start=start, end=end)
+class WeeklyRecapService:
+    """Collects a week's data, builds each server's card and posts it.
 
+    ``state`` is BotState, ``api`` CachedApi, ``match_history`` MatchHistoryService, ``premier`` PremierService,
+    ``assets`` AssetService and ``cache`` the API cache (for match details the match feed already fetched).
+    """
 
-async def run_weekly_recap(*, client, now, load_matchfeeds, load_accounts, load_weekly_recaps, save_weekly_recaps,
-                           cached_api, history, load_summaries, affinity, groq_api_key, groq_model,
-                           pace=REQUEST_PACING_SECONDS, is_cached=None, map_art=None, agent_art=None,
-                           load_clutches=None, peek_detail=None):
-    """Post last week's recap to every match feed that has not had it yet."""
-    start, end = completed_week(now)
-    if now - end > POST_GRACE:
-        return
-    try:
-        recaps = load_weekly_recaps()
-        feeds = load_matchfeeds()
-    except JsonStoreError as exc:
-        logger.warning("Weekly recap state is unavailable: %s", exc)
-        return
-    end_key = end.isoformat()
-    guild_state = recaps.setdefault("guilds", {})
-    due = {guild_key: feed for guild_key, feed in feeds.items()
-           if (guild_state.get(guild_key) or {}).get("last_week_end") != end_key}
-    snapshot_due = recaps.get("baseline_week_end") != end_key
-    if not due and not snapshot_due:
-        return
+    def __init__(self, *, state, api, match_history, premier, assets, cache, affinity, groq_api_key, groq_model,
+                 pace=REQUEST_PACING_SECONDS):
+        self.state = state
+        self.api = api
+        self.match_history = match_history
+        self.premier = premier
+        self.assets = assets
+        self.cache = cache
+        self.affinity = affinity
+        self.groq_api_key = groq_api_key
+        self.groq_model = groq_model
+        self.pace = pace
+        self.prefetched_for = None  # week end whose data is already cached
 
-    accounts = load_accounts()
-    players = await collect_player_data(accounts, cached_api=cached_api, affinity=affinity, start=start, end=end,
-                                        baselines=recaps.get("baselines", {}), pace=pace, is_cached=is_cached,
-                                        clutches=_load_clutches(load_clutches), peek_detail=peek_detail)
-    premier = await collect_premier(history=history, load_summaries=load_summaries, start=start, end=end) if due else None
+    # ---------- Data ----------
+    async def collect_players(self, accounts, start, end, baselines, *, with_clutches=True):
+        clutches = _load_clutches(self.state.load_clutches) if with_clutches else None
+        return await collect_player_data(
+            accounts, cached_api=self.api.cached, is_cached=self.api.is_cached, affinity=self.affinity, start=start,
+            end=end, baselines=baselines, pace=self.pace, clutches=clutches,
+            peek_detail=(lambda match_id: peek_match_detail(self.cache, match_id)) if with_clutches else None,
+        )
 
-    for guild_key, feed in due.items():
+    async def collect_premier(self, start, end):
+        return await collect_premier(history=self.match_history.history, load_summaries=self.premier.load_summaries,
+                                     start=start, end=end)
+
+    async def build_card(self, guild, players, premier, start, end, *, tone, http_session):
+        file, _ = await build_guild_recap(guild, players, premier, start, end, tone=tone, http_session=http_session,
+                                          api_key=self.groq_api_key, model=self.groq_model,
+                                          map_art=self.assets.map_art, agent_art=self.assets.agent_art)
+        return file
+
+    # ---------- Scheduled posting ----------
+    async def prefetch_if_due(self, now):
+        """Warm the API cache shortly before the week closes, once per week, so the post only needs cache hits."""
+        upcoming = next_week_end(now)
+        if self.prefetched_for == upcoming:
+            return
+        accounts = self.state.load_accounts()
+        if now < upcoming - prefetch_lead(unique_account_count(accounts)) or not self.state.load_matchfeeds():
+            return
+        self.prefetched_for = upcoming
+        start = week_start_for(upcoming)
+        await self.collect_players(accounts, start, upcoming, {}, with_clutches=False)
+        await self.collect_premier(start, upcoming)
+
+    async def post_due(self, client, now):
+        """Post last week's recap to every match feed that hasn't had it, then save next week's baselines."""
+        start, end = completed_week(now)
+        if now - end > POST_GRACE:
+            return
+        try:
+            recaps = self.state.load_weekly_recaps()
+            feeds = self.state.load_matchfeeds()
+        except JsonStoreError as exc:
+            logger.warning("Weekly recap state is unavailable: %s", exc)
+            return
+        end_key = end.isoformat()
+        guild_state = recaps.setdefault("guilds", {})
+        due = {guild_key: feed for guild_key, feed in feeds.items()
+               if (guild_state.get(guild_key) or {}).get("last_week_end") != end_key}
+        if not due and recaps.get("baseline_week_end") == end_key:
+            return
+
+        players = await self.collect_players(self.state.load_accounts(), start, end, recaps.get("baselines", {}))
+        premier = await self.collect_premier(start, end) if due else None
+        for guild_key, feed in due.items():
+            if await self.post_to_guild(client, guild_key, feed, players, premier, start, end):
+                guild_state[guild_key] = {"last_week_end": end_key}
+                self.state.save_weekly_recaps(recaps)
+        save_baselines(recaps, players, now, end_key)
+        self.state.save_weekly_recaps(recaps)
+
+    async def post_to_guild(self, client, guild_key, feed, players, premier, start, end):
+        """Post one server's recap; False when it couldn't be posted, so it is tried again next minute."""
         guild = client.get_guild(int(guild_key))
         if guild is None:
-            continue
+            return False
         try:
-            channel = client.get_channel(int(feed["channel_id"])) or await client.fetch_channel(int(feed["channel_id"]))
-            file, _ = await build_guild_recap(
-                guild, players, premier, start, end, tone=feed.get("tone"),
-                http_session=getattr(client, "http_session", None), api_key=groq_api_key, model=groq_model,
-                map_art=map_art, agent_art=agent_art,
-            )
+            channel = await get_or_fetch_channel(client, int(feed["channel_id"]))
+            file = await self.build_card(guild, players, premier, start, end, tone=feed.get("tone"),
+                                         http_session=getattr(client, "http_session", None))
             await channel.send(content=recap_caption(start, end), file=file,
                                allowed_mentions=discord.AllowedMentions.none())
         except (KeyError, ValueError, discord.DiscordException) as exc:
             logger.warning("Could not post weekly recap in guild %s: %s", guild_key, exc)
-            continue
-        guild_state[guild_key] = {"last_week_end": end_key}
-        save_weekly_recaps(recaps)
+            return False
+        return True
 
-    # Ratings now become the starting point for next week's fallback calculation.
+    # ---------- Admin preview ----------
+    async def preview(self, guild, now, *, previous=False, http_session=None):
+        """Recap of the current week so far (or the last completed week with ``previous``), for admins to check.
+
+        Never posts anything or touches saved recap state.
+        """
+        start, end = completed_week(now) if previous else (week_end_at_or_before(now), now)
+        recaps = self.state.load_weekly_recaps()
+        feed = self.state.load_matchfeeds().get(str(guild.id)) or {}
+        players = await self.collect_players(self.state.load_accounts(), start, end, recaps.get("baselines", {}))
+        premier = await self.collect_premier(start, end)
+        return await self.build_card(guild, players, premier, start, end, tone=feed.get("tone"),
+                                     http_session=http_session)
+
+
+def save_baselines(recaps, players, now, end_key):
+    """This week's closing ratings become the fallback starting point for next week's RR."""
     baselines = recaps.setdefault("baselines", {})
     for player in players:
         if player["current"] and type(player["current"].get("elo")) is int:
             baselines[player["riot_key"]] = {**player["current"], "at": now.isoformat()}
     recaps["baseline_week_end"] = end_key
-    save_weekly_recaps(recaps)
-
-
-async def preview_weekly_recap(guild, *, now, load_accounts, load_weekly_recaps, load_matchfeeds, cached_api,
-                               history, load_summaries, affinity, http_session, groq_api_key, groq_model,
-                               pace=REQUEST_PACING_SECONDS, is_cached=None, map_art=None, previous=False,
-                               agent_art=None, load_clutches=None, peek_detail=None):
-    """Recap of the current week so far (or the last completed week with ``previous``), for admins to check the card.
-
-    Never posts anything or touches saved recap state.
-    """
-    start, end = completed_week(now) if previous else (week_end_at_or_before(now), now)
-    recaps = load_weekly_recaps()
-    feed = load_matchfeeds().get(str(guild.id)) or {}
-    players = await collect_player_data(load_accounts(), cached_api=cached_api, affinity=affinity, start=start,
-                                        end=end, baselines=recaps.get("baselines", {}), pace=pace,
-                                        is_cached=is_cached, clutches=_load_clutches(load_clutches),
-                                        peek_detail=peek_detail)
-    premier = await collect_premier(history=history, load_summaries=load_summaries, start=start, end=end)
-    file, _ = await build_guild_recap(guild, players, premier, start, end, tone=feed.get("tone"),
-                                      http_session=http_session, api_key=groq_api_key, model=groq_model,
-                                      map_art=map_art, agent_art=agent_art)
-    return file

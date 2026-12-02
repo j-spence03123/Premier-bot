@@ -10,7 +10,7 @@ import aiohttp
 import anthropic
 
 from config import Settings
-from services import clutch_store, weekly_recap
+from services import clutch_store
 from services.accounts import AccountService
 from services.agents import AgentService
 from services.ai_recap import CLAUDE_RECAP_DEADLINE_SECONDS, RECAP_DEADLINE_SECONDS, generate_recap
@@ -18,12 +18,13 @@ from services.assets import AssetService
 from services.bot_state import BotState
 from services.cache import SqliteCache
 from services.google_sheet_import import read_google_sheet
-from services.match_history import MatchHistoryService, peek_match_detail
+from services.match_history import MatchHistoryService
 from services.match_images import MatchImageService
 from services.playbook_cards import PlaybookCards
 from services.playbook_service import PlaybookService
 from services.premier import PremierService
 from services.valorant_api import CachedApi, HenrikDevClient
+from services.weekly_recap import WeeklyRecapService
 
 
 @dataclass(eq=False)
@@ -42,6 +43,7 @@ class App:
     accounts: AccountService
     playbooks: PlaybookService
     playbook_cards: PlaybookCards
+    weekly_recap: WeeklyRecapService
     http_session: aiohttp.ClientSession | None = None
 
     def bind_session(self, session):
@@ -59,31 +61,15 @@ class App:
     async def read_google_sheet(self, link):
         return await read_google_sheet(self.http_session, link)
 
-    def peek_match_detail(self, match_id):
-        return peek_match_detail(self.cache, match_id)
-
     def record_clutches(self, match_id, started, detail, riot_keys):
         """Save linked players' clutch rounds from a match feed scan for the weekly recap awards."""
         store = clutch_store.record_match(self.state.load_clutches(), match_id, started,
                                           clutch_store.match_clutches(detail, riot_keys), datetime.now(timezone.utc))
         self.state.save_clutches(store)
 
-    def weekly_recap_sources(self):
-        """Where the weekly recap reads its data, shared by the posting loop and the admin preview."""
-        return dict(
-            load_matchfeeds=self.state.load_matchfeeds, load_accounts=self.state.load_accounts,
-            load_weekly_recaps=self.state.load_weekly_recaps, cached_api=self.api.cached,
-            is_cached=self.api.is_cached, history=self.history.history, load_summaries=self.premier.load_summaries,
-            affinity=self.settings.affinity, groq_api_key=self.settings.groq_api_key,
-            groq_model=self.settings.groq_model, map_art=self.assets.map_art, agent_art=self.assets.agent_art,
-            load_clutches=self.state.load_clutches, peek_detail=self.peek_match_detail,
-        )
-
     async def preview_weekly_recap(self, guild, previous=False):
-        return await weekly_recap.preview_weekly_recap(
-            guild, now=datetime.now(timezone.utc), previous=previous, http_session=self.http_session,
-            **self.weekly_recap_sources(),
-        )
+        return await self.weekly_recap.preview(guild, datetime.now(timezone.utc), previous=previous,
+                                               http_session=self.http_session)
 
 
 def build_app(settings: Settings) -> App:
@@ -114,4 +100,7 @@ def build_app(settings: Settings) -> App:
         playbooks=playbooks,
         playbook_cards=PlaybookCards(playbook_service=playbooks, assets=assets,
                                      competitive_maps=settings.competitive_maps),
+        weekly_recap=WeeklyRecapService(state=state, api=api, match_history=history, premier=premier, assets=assets,
+                                        cache=cache, affinity=settings.affinity, groq_api_key=settings.groq_api_key,
+                                        groq_model=settings.groq_model),
     )

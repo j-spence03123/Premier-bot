@@ -142,29 +142,11 @@ async def test_rank_up_card_gets_match_and_act_context(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_weekly_recap_worker_prefetches_once_per_week_then_runs_the_recap(monkeypatch):
-    from datetime import datetime, timedelta, timezone
-
-    from services import weekly_recap, weekly_stats
-
-    week_end = datetime(2026, 12, 6, 20, tzinfo=timezone.utc)
-    monkeypatch.setattr(weekly_stats, "next_week_end", lambda now: week_end)
-    monkeypatch.setattr(weekly_stats, "prefetch_lead", lambda count: timedelta(days=30))  # always inside the lead
-    prefetch, run = AsyncMock(), AsyncMock()
-    monkeypatch.setattr(weekly_recap, "prefetch_weekly_recap", prefetch)
-    monkeypatch.setattr(weekly_recap, "run_weekly_recap", run)
-    app = fake_app(state=dict(load_accounts=lambda: {"1": {"name": "A", "tag": "B"}}, load_matchfeeds=lambda: {"1": {}},
-                              save_weekly_recaps=Mock()))
-    app.api.is_cached = Mock()
-    app.history.history = AsyncMock()
-    app.premier = SimpleNamespace(load_summaries=AsyncMock())
-    app.weekly_recap_sources = lambda: {"affinity": "eu"}
-    worker = background_tasks.WeeklyRecapWorker(Mock(), app)
-
-    await worker.run_once()
-    await worker.run_once()
-
-    prefetch.assert_awaited_once()
-    assert prefetch.await_args.kwargs["end"] == week_end
-    assert run.await_count == 2
-    assert run.await_args.kwargs["affinity"] == "eu" and run.await_args.kwargs["save_weekly_recaps"] is app.state.save_weekly_recaps
+async def test_weekly_recap_worker_prefetches_then_posts():
+    recap = SimpleNamespace(prefetch_if_due=AsyncMock(), post_due=AsyncMock())
+    client = Mock()
+    app = fake_app()
+    app.weekly_recap = recap
+    await background_tasks.WeeklyRecapWorker(client, app).run_once()
+    recap.prefetch_if_due.assert_awaited_once()
+    assert recap.post_due.await_args.args[0] is client
