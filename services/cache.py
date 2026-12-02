@@ -13,6 +13,9 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 SAVE_DELAY_SECONDS = 0.3  # batch changes made close together into one write
+# Large entries that never change once saved (finished matches). They stay on disk, not in memory, and are
+# removed as soon as they expire: there is no point serving a stale copy of something that cannot change.
+DISK_ONLY_PREFIXES = ("matchdetail:",)
 
 Entry = dict[str, Any]  # {"t": saved at, "ttl": seconds or None, "data": the cached value}
 
@@ -24,35 +27,47 @@ class _KeyLock:
 
 
 class SqliteCache:
-    """An in-memory ``{key: {t, ttl, data}}`` cache backed by a SQLite file.
+    """A ``{key: {t, ttl, data}}`` cache backed by a SQLite file.
 
-    Reads are served from memory. Changes are written in the background, and only the entries that changed are
-    written, so a large cache costs no more to update than a small one. ``ttl`` None keeps an entry forever.
-    On first start, entries from the old ``cache.json`` (``legacy_path``) are imported.
+    Most entries are served from memory. Entries whose key starts with one of ``disk_only_prefixes`` keep only
+    their timestamps in memory and are read from disk when asked for. Changes are written in the background,
+    one entry at a time, so a large cache costs no more to update than a small one. ``ttl`` None keeps an entry
+    forever. On first start, entries from the old ``cache.json`` (``legacy_path``) are imported.
     """
 
     def __init__(self, path: str | Path, legacy_path: str | Path | None = None, stale_retention: float = 30 * 86400,
-                 cleanup_interval: float = 6 * 3600):
+                 cleanup_interval: float = 6 * 3600, disk_only_prefixes: tuple[str, ...] = DISK_ONLY_PREFIXES):
         self.path = Path(path)
         self.legacy_path = Path(legacy_path) if legacy_path else None
         self.stale_retention = stale_retention
         self.cleanup_interval = cleanup_interval
+        self.disk_only_prefixes = disk_only_prefixes
+        # A disk-only entry that has been saved is {"t", "ttl", "data": None, "on_disk": True}.
         self.entries: dict[str, Entry] = {}
         self._locks: dict[str, _KeyLock] = {}
         self._dirty: set[str] = set()    # keys to write
         self._deleted: set[str] = set()  # keys to remove
         self._save_task: asyncio.Task | None = None
         self._last_cleanup = 0.0
+        self._reader: sqlite3.Connection | None = None  # reads on the event loop; writes use self._db in a thread
         self._db = self._open()
         if self._db is not None:
+            self._reader = sqlite3.connect(self.path, check_same_thread=False)
             self._load()
             self._import_legacy()
         inventory = self.stats()
         logger.info(
-            "Cache inventory: %d total (%d permanent, %d expiring, %d malformed); disk writes %s",
-            inventory["entries"], inventory["permanent"], inventory["expiring"], inventory["malformed"],
-            "enabled" if inventory["disk_writes_enabled"] else "disabled",
+            "Cache inventory: %d total (%d permanent, %d expiring, %d on disk only, %d malformed); disk writes %s",
+            inventory["entries"], inventory["permanent"], inventory["expiring"], inventory["on_disk"],
+            inventory["malformed"], "enabled" if inventory["disk_writes_enabled"] else "disabled",
         )
+
+    def _disk_only(self, key: str) -> bool:
+        return self._db is not None and key.startswith(self.disk_only_prefixes)
+
+    @staticmethod
+    def _stub(entry: Entry) -> Entry:
+        return {"t": entry["t"], "ttl": entry["ttl"], "data": None, "on_disk": True}
 
     # ---------- Disk ----------
     def _connect(self) -> sqlite3.Connection:
@@ -85,6 +100,9 @@ class SqliteCache:
         assert self._db is not None
         skipped = 0
         for key, t, ttl, data in self._db.execute("SELECT key, t, ttl, data FROM entries"):
+            if self._disk_only(key):
+                self.entries[key] = self._stub({"t": t, "ttl": ttl})
+                continue
             try:
                 self.entries[key] = {"t": t, "ttl": ttl, "data": json.loads(data)}
             except json.JSONDecodeError:
@@ -92,6 +110,17 @@ class SqliteCache:
         if skipped:
             logger.warning("Skipped %d unreadable cache entries", skipped)
         logger.info("Loaded %d cache entries from %s", len(self.entries), self.path)
+
+    def _read_data(self, key: str) -> tuple[bool, Any]:
+        """(found, value) for a disk-only entry."""
+        if self._reader is None:
+            return False, None
+        try:
+            row = self._reader.execute("SELECT data FROM entries WHERE key = ?", (key,)).fetchone()
+            return (True, json.loads(row[0])) if row else (False, None)
+        except (sqlite3.Error, json.JSONDecodeError) as exc:
+            logger.warning("Could not read cache entry %s from disk: %s", key, exc)
+            return False, None
 
     def _import_legacy(self) -> None:
         """Copy entries from the old JSON cache once, then rename it so it is kept but not read again."""
@@ -112,7 +141,7 @@ class SqliteCache:
         except (OSError, sqlite3.Error, TypeError, ValueError) as exc:
             logger.error("Could not import old cache %s: %s", self.legacy_path, exc)
             return
-        self.entries.update(valid)
+        self.entries.update({key: self._stub(entry) if self._disk_only(key) else entry for key, entry in valid.items()})
         logger.info("Imported %d entries from %s", len(valid), self.legacy_path)
 
     @staticmethod
@@ -138,16 +167,20 @@ class SqliteCache:
         while self._dirty or self._deleted:
             dirty, deleted = self._dirty, self._deleted
             self._dirty, self._deleted = set(), set()
+            written = {key: self.entries[key] for key in dirty if key in self.entries}
             try:
                 # Serialise here, where nothing else changes the entries; the disk write happens in a thread.
-                rows = self._serialise({key: self.entries[key] for key in dirty if key in self.entries})
-                await loop.run_in_executor(None, self._write, rows, deleted)
+                await loop.run_in_executor(None, self._write, self._serialise(written), deleted)
             except Exception:
                 # Keep serving from memory and retry these keys with the next change.
                 logger.exception("Could not save %d cache changes to %s", len(dirty) + len(deleted), self.path)
                 self._dirty |= dirty - self._deleted
                 self._deleted |= deleted - self._dirty
                 return
+            for key, entry in written.items():
+                # Saved disk-only entries leave memory, unless they changed again while being written.
+                if self._disk_only(key) and key not in self._dirty and self.entries.get(key) is entry:
+                    self.entries[key] = self._stub(entry)
 
     def _set(self, key: str, entry: Entry) -> None:
         self.entries[key] = entry
@@ -177,6 +210,9 @@ class SqliteCache:
                 await self._flush()  # changes made while the last write was finishing
             self._db.close()
             self._db = None
+        if self._reader is not None:
+            self._reader.close()
+            self._reader = None
 
     # ---------- Entries ----------
     @staticmethod
@@ -193,6 +229,12 @@ class SqliteCache:
         except (TypeError, ValueError):
             return False
 
+    def _value(self, key: str, entry: Entry) -> tuple[bool, Any]:
+        """(found, data) for an entry, reading a disk-only one from the database."""
+        if entry.get("on_disk"):
+            return self._read_data(key)
+        return True, entry["data"]
+
     def _prune_expired(self, now: float) -> int:
         if now - self._last_cleanup < self.cleanup_interval:
             return 0
@@ -201,8 +243,9 @@ class SqliteCache:
         for key, entry in self.entries.items():
             if not self._entry_is_valid(entry) or entry["ttl"] is None:
                 continue
+            retention = 0 if key.startswith(self.disk_only_prefixes) else self.stale_retention
             try:
-                is_too_old = now - float(entry["t"]) > float(entry["ttl"]) + self.stale_retention
+                is_too_old = now - float(entry["t"]) > float(entry["ttl"]) + retention
             except (TypeError, ValueError):
                 continue
             if is_too_old:
@@ -229,13 +272,17 @@ class SqliteCache:
             async with keyed_lock.lock:
                 hit = self.entries.get(key)
                 if hit is not None and self._is_fresh(hit, time.time()):
-                    return hit["data"]
+                    found, data = self._value(key, hit)
+                    if found:
+                        return data
                 try:
                     data = await fetch()
                 except Exception as exc:
                     if hit is not None and self._entry_is_valid(hit):
-                        logger.warning("Serving stale cache data after refresh failed (%s)", type(exc).__name__)
-                        return hit["data"]
+                        found, stale = self._value(key, hit)
+                        if found:
+                            logger.warning("Serving stale cache data after refresh failed (%s)", type(exc).__name__)
+                            return stale
                     raise
                 self._set(key, {"t": time.time(), "ttl": ttl, "data": data})
                 return data
@@ -249,8 +296,12 @@ class SqliteCache:
         return self._is_fresh(self.entries.get(key), time.time())
 
     def peek(self, key: str) -> Entry | None:
-        """Return a cache entry without fetching; used for freshness diagnostics."""
-        return self.entries.get(key)
+        """Return a cache entry without fetching (reading it from disk if it is kept there)."""
+        entry = self.entries.get(key)
+        if entry is None or not entry.get("on_disk"):
+            return entry
+        found, data = self._read_data(key)
+        return {"t": entry["t"], "ttl": entry["ttl"], "data": data} if found else None
 
     def clear_expiring(self) -> int:
         """For /clearcache: remove everything except permanent entries."""
@@ -259,11 +310,14 @@ class SqliteCache:
         return len(keys)
 
     def stats(self) -> dict[str, Any]:
-        permanent = expiring = malformed = 0
+        permanent = expiring = malformed = on_disk = 0
         for entry in self.entries.values():
             if not self._entry_is_valid(entry):
                 malformed += 1
-            elif entry["ttl"] is None:
+                continue
+            if entry.get("on_disk"):
+                on_disk += 1
+            if entry["ttl"] is None:
                 permanent += 1
             else:
                 expiring += 1
@@ -271,6 +325,7 @@ class SqliteCache:
             "entries": len(self.entries),
             "permanent": permanent,
             "expiring": expiring,
+            "on_disk": on_disk,
             "malformed": malformed,
             "active_key_locks": len(self._locks),
             "disk_writes_enabled": self._db is not None,

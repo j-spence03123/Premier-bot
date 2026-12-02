@@ -158,3 +158,46 @@ def test_a_corrupt_database_is_moved_aside_and_replaced(tmp_path):
     cache = SqliteCache(path)
     assert cache.stats()["disk_writes_enabled"] is True
     assert len(list(tmp_path.glob("cache.sqlite3.corrupt-*"))) == 1
+
+
+@pytest.mark.asyncio
+async def test_match_details_leave_memory_once_saved_and_are_read_back_from_disk(tmp_path):
+    path = tmp_path / "cache.sqlite3"
+    cache = SqliteCache(path)
+    detail = {"players": [{"name": "A"}] * 10}
+    await cache.get("matchdetail:m1", 60, lambda: asyncio.sleep(0, result=detail))
+    await cache.get("summary", 60, lambda: asyncio.sleep(0, result={"small": True}))
+    await cache.flush_pending()
+
+    assert cache.entries["matchdetail:m1"]["data"] is None and cache.entries["summary"]["data"] == {"small": True}
+    assert cache.stats()["on_disk"] == 1
+    assert await cache.get("matchdetail:m1", 60, lambda: pytest.fail("should not refetch")) == detail
+    assert cache.peek("matchdetail:m1")["data"] == detail and cache.is_fresh("matchdetail:m1")
+    await cache.close()
+
+    reopened = SqliteCache(path)
+    assert reopened.entries["matchdetail:m1"]["data"] is None
+    assert reopened.peek("matchdetail:m1")["data"] == detail
+    await reopened.close()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_disk_row_is_fetched_again(tmp_path):
+    cache = SqliteCache(tmp_path / "cache.sqlite3")
+    cache.entries["matchdetail:gone"] = {"t": time.time(), "ttl": 60, "data": None, "on_disk": True}
+    assert await cache.get("matchdetail:gone", 60, lambda: asyncio.sleep(0, result="fresh")) == "fresh"
+    assert cache.peek("matchdetail:nothing") is None
+    await cache.close()
+
+
+@pytest.mark.asyncio
+async def test_expired_match_details_are_pruned_without_a_stale_grace_period(tmp_path):
+    cache = SqliteCache(tmp_path / "cache.sqlite3", stale_retention=100, cleanup_interval=0)
+    cache.entries = {
+        "matchdetail:old": {"t": 100, "ttl": 50, "data": None, "on_disk": True},
+        "matchdetail:new": {"t": 180, "ttl": 50, "data": None, "on_disk": True},
+        "stale": {"t": 100, "ttl": 50, "data": 1},
+    }
+    assert cache._prune_expired(now=200) == 1
+    assert set(cache.entries) == {"matchdetail:new", "stale"}
+    await cache.close()
