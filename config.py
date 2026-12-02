@@ -22,6 +22,7 @@ class Settings:
     guild_id: str | None
     api_base: str
     cache_file: Path
+    legacy_cache_file: Path
     queue_schedule_file: Path
     season_file: Path
     playbook_file: Path
@@ -79,7 +80,8 @@ def load_settings(environ=None) -> Settings:
         affinity=(environ.get("AFFINITY") or "eu").strip().lower() or "eu",
         guild_id=(environ.get("GUILD_ID") or "").strip() or None,
         api_base="https://api.henrikdev.xyz",
-        cache_file=Path("cache.json"),
+        cache_file=Path("cache.sqlite3"),
+        legacy_cache_file=Path("cache.json"),  # imported into cache_file once, then renamed
         queue_schedule_file=Path("queue_schedule.json"),
         season_file=Path("season.json"),
         playbook_file=Path("playbooks.json"),

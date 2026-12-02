@@ -14,6 +14,10 @@ htmlcov/
 accounts.json
 agents.json
 cache.json
+cache.json.migrated
+cache.sqlite3
+cache.sqlite3-*
+cache.sqlite3.corrupt-*
 .*.json.*.tmp
 playbooks.json
 playbooks.json.legacy-*.bak

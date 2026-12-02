@@ -16,7 +16,7 @@ from services.agents import AgentService
 from services.ai_recap import CLAUDE_RECAP_DEADLINE_SECONDS, RECAP_DEADLINE_SECONDS, generate_recap
 from services.assets import AssetService
 from services.bot_state import BotState
-from services.cache import JsonCache
+from services.cache import SqliteCache
 from services.google_sheet_import import read_google_sheet
 from services.match_history import MatchHistoryService, peek_match_detail
 from services.match_images import MatchImageService
@@ -30,7 +30,7 @@ from services.valorant_api import CachedApi, HenrikDevClient
 class App:
     settings: Settings
     state: BotState
-    cache: JsonCache
+    cache: SqliteCache
     henrik: HenrikDevClient
     api: CachedApi
     claude: anthropic.AsyncAnthropic | None
@@ -51,10 +51,10 @@ class App:
             service.bind_session(session)
 
     async def close(self):
-        """Release clients and write pending cache changes; the bot closes the HTTP session itself."""
+        """Release clients and save pending cache changes; the bot closes the HTTP session itself."""
         if self.claude is not None:
             await self.claude.close()
-        await self.cache.flush_pending()
+        await self.cache.close()
 
     async def read_google_sheet(self, link):
         return await read_google_sheet(self.http_session, link)
@@ -88,7 +88,7 @@ class App:
 
 def build_app(settings: Settings) -> App:
     state = BotState(settings)
-    cache = JsonCache(settings.cache_file)
+    cache = SqliteCache(settings.cache_file, settings.legacy_cache_file)
     henrik = HenrikDevClient(settings.api_base, settings.henrik_api_key, max_concurrency=3)
     api = CachedApi(henrik, cache)
     claude = (anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key, timeout=25.0, max_retries=1)

@@ -13,7 +13,7 @@ from services.accounts import AccountService
 from services.agents import AgentService
 from services.assets import AssetService
 from services.bot_state import BotState
-from services.cache import JsonCache
+from services.cache import SqliteCache
 from services.match_history import MatchHistoryService
 from services.match_images import MatchImageService
 from services.playbook_cards import PlaybookCards
@@ -30,7 +30,7 @@ class CommandContext:
     """Dependencies used by command handlers and their autocomplete callbacks."""
     settings: Settings
     state: BotState
-    cache: JsonCache
+    cache: SqliteCache
     api: CachedApi
     history: MatchHistoryService
     assets: AssetService

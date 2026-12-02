@@ -4,14 +4,13 @@ import time
 
 import pytest
 
-from services.cache import JsonCache
+from services.cache import SqliteCache
 
 
 @pytest.mark.asyncio
 async def test_fresh_cache_hit_skips_fetch(tmp_path):
-    cache_path = tmp_path / "cache.json"
-    cache_path.write_text(json.dumps({"key": {"t": time.time(), "ttl": 60, "data": [1, 2]}}))
-    cache = JsonCache(cache_path)
+    cache = SqliteCache(tmp_path / "cache.sqlite3")
+    cache.entries["key"] = {"t": time.time(), "ttl": 60, "data": [1, 2]}
     called = False
 
     async def fetch():
@@ -26,7 +25,7 @@ async def test_fresh_cache_hit_skips_fetch(tmp_path):
 
 @pytest.mark.asyncio
 async def test_expired_cache_value_is_returned_when_refresh_fails(tmp_path):
-    cache = JsonCache(tmp_path / "cache.json")
+    cache = SqliteCache(tmp_path / "cache.sqlite3")
     cache.entries["key"] = {"t": time.time() - 10, "ttl": 1, "data": "stale"}
 
     async def fetch():
@@ -37,7 +36,7 @@ async def test_expired_cache_value_is_returned_when_refresh_fails(tmp_path):
 
 @pytest.mark.asyncio
 async def test_concurrent_requests_share_one_refresh(tmp_path):
-    cache = JsonCache(tmp_path / "cache.json")
+    cache = SqliteCache(tmp_path / "cache.sqlite3")
     calls = 0
 
     async def fetch():
@@ -58,7 +57,7 @@ async def test_concurrent_requests_share_one_refresh(tmp_path):
 
 @pytest.mark.asyncio
 async def test_clear_expiring_preserves_permanent_summaries(tmp_path):
-    cache = JsonCache(tmp_path / "cache.json")
+    cache = SqliteCache(tmp_path / "cache.sqlite3")
     cache.entries = {
         "summary": {"t": 1, "ttl": None, "data": {"score": "13-8"}},
         "temporary": {"t": 1, "ttl": 60, "data": []},
@@ -71,7 +70,7 @@ async def test_clear_expiring_preserves_permanent_summaries(tmp_path):
 
 @pytest.mark.asyncio
 async def test_pruning_keeps_permanent_values_and_recent_stale_entries(tmp_path):
-    cache = JsonCache(tmp_path / "cache.json", stale_retention=100, cleanup_interval=0)
+    cache = SqliteCache(tmp_path / "cache.sqlite3", stale_retention=100, cleanup_interval=0)
     cache.entries = {
         "old": {"t": 1, "ttl": 10, "data": 0},
         "stale": {"t": 100, "ttl": 10, "data": 1},
@@ -91,7 +90,7 @@ async def test_cached_api_reuses_fresh_responses_per_path_and_params(tmp_path):
     from services.valorant_api import CachedApi
 
     henrik = SimpleNamespace(get=AsyncMock(return_value={"rank": 1}))
-    api = CachedApi(henrik, JsonCache(tmp_path / "cache.json"))
+    api = CachedApi(henrik, SqliteCache(tmp_path / "cache.sqlite3"))
 
     assert not api.is_cached("/mmr", size=1)
     assert await api.cached("/mmr", 60, size=1) == {"rank": 1}
@@ -99,3 +98,63 @@ async def test_cached_api_reuses_fresh_responses_per_path_and_params(tmp_path):
     assert henrik.get.await_count == 1 and api.is_cached("/mmr", size=1)
     await api.cached("/mmr", 60, size=2)
     assert henrik.get.await_args.kwargs == {"size": 2}
+
+
+@pytest.mark.asyncio
+async def test_entries_survive_a_restart_and_deletes_are_saved(tmp_path):
+    path = tmp_path / "cache.sqlite3"
+    cache = SqliteCache(path)
+    await cache.get("keep", None, lambda: asyncio.sleep(0, result={"a": 1}))
+    await cache.get("drop", 60, lambda: asyncio.sleep(0, result=[1]))
+    await cache.close()
+
+    reopened = SqliteCache(path)
+    assert reopened.entries["keep"]["data"] == {"a": 1} and reopened.entries["keep"]["ttl"] is None
+    assert reopened.clear_expiring() == 1
+    await reopened.close()
+
+    assert set(SqliteCache(path).entries) == {"keep"}
+
+
+@pytest.mark.asyncio
+async def test_only_changed_entries_are_written(tmp_path, monkeypatch):
+    cache = SqliteCache(tmp_path / "cache.sqlite3")
+    for key in ("one", "two"):
+        await cache.get(key, 60, lambda key=key: asyncio.sleep(0, result=key))
+    await cache.flush_pending()
+    writes = []
+    original = cache._write
+    monkeypatch.setattr(cache, "_write", lambda rows, deleted: (writes.append([row[0] for row in rows]),
+                                                                 original(rows, deleted)))
+
+    await cache.get("three", 60, lambda: asyncio.sleep(0, result=3))
+    await cache.close()
+
+    assert writes == [["three"]]
+
+
+def test_the_old_json_cache_is_imported_once_and_kept_as_a_backup(tmp_path):
+    legacy = tmp_path / "cache.json"
+    legacy.write_text(json.dumps({"good": {"t": 1, "ttl": None, "data": [1]}, "bad": {"data": 2}}))
+
+    cache = SqliteCache(tmp_path / "cache.sqlite3", legacy_path=legacy)
+
+    assert set(cache.entries) == {"good"}
+    assert not legacy.exists() and (tmp_path / "cache.json.migrated").exists()
+    assert set(SqliteCache(tmp_path / "cache.sqlite3", legacy_path=legacy).entries) == {"good"}
+
+
+def test_an_unreadable_old_json_cache_is_left_alone(tmp_path):
+    legacy = tmp_path / "cache.json"
+    legacy.write_text("{not json")
+    cache = SqliteCache(tmp_path / "cache.sqlite3", legacy_path=legacy)
+    assert cache.entries == {} and legacy.read_text() == "{not json"
+    assert cache.stats()["disk_writes_enabled"] is True
+
+
+def test_a_corrupt_database_is_moved_aside_and_replaced(tmp_path):
+    path = tmp_path / "cache.sqlite3"
+    path.write_bytes(b"this is not a sqlite database" * 100)
+    cache = SqliteCache(path)
+    assert cache.stats()["disk_writes_enabled"] is True
+    assert len(list(tmp_path.glob("cache.sqlite3.corrupt-*"))) == 1

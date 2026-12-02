@@ -1,14 +1,16 @@
-"""Persistent async cache with stale fallback and atomic JSON snapshots."""
+"""Persistent async cache with stale fallback, saved to SQLite one entry at a time."""
 
 import asyncio
 import json
 import logging
-import os
-import tempfile
+import sqlite3
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+SAVE_DELAY_SECONDS = 0.3  # batch changes made close together into one write
 
 
 class _KeyLock:
@@ -17,60 +19,161 @@ class _KeyLock:
         self.users = 0
 
 
-class JsonCache:
-    """A disk-backed cache that keeps the legacy ``{key: {t, ttl, data}}`` format."""
+class SqliteCache:
+    """An in-memory ``{key: {t, ttl, data}}`` cache backed by a SQLite file.
 
-    def __init__(self, path, stale_retention=30 * 86400, cleanup_interval=6 * 3600):
+    Reads are served from memory. Changes are written in the background, and only the entries that changed are
+    written, so a large cache costs no more to update than a small one. ``ttl`` None keeps an entry forever.
+    On first start, entries from the old ``cache.json`` (``legacy_path``) are imported.
+    """
+
+    def __init__(self, path, legacy_path=None, stale_retention=30 * 86400, cleanup_interval=6 * 3600):
         self.path = Path(path)
+        self.legacy_path = Path(legacy_path) if legacy_path else None
         self.stale_retention = stale_retention
         self.cleanup_interval = cleanup_interval
         self.entries = {}
         self._locks = {}
+        self._dirty = set()    # keys to write
+        self._deleted = set()  # keys to remove
         self._save_task = None
-        self._generation = 0
         self._last_cleanup = 0
-        self._writable = True
-        self._load()
+        self._db = self._open()
+        if self._db is not None:
+            self._load()
+            self._import_legacy()
         inventory = self.stats()
         logger.info(
             "Cache inventory: %d total (%d permanent, %d expiring, %d malformed); disk writes %s",
-            inventory["entries"],
-            inventory["permanent"],
-            inventory["expiring"],
-            inventory["malformed"],
+            inventory["entries"], inventory["permanent"], inventory["expiring"], inventory["malformed"],
             "enabled" if inventory["disk_writes_enabled"] else "disabled",
         )
 
-    def _load(self):
+    # ---------- Disk ----------
+    def _connect(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(self.path, check_same_thread=False)  # writes run in a worker thread, one at a time
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=NORMAL")
+        db.execute("CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, t REAL, ttl REAL, data TEXT NOT NULL)")
+        db.execute("SELECT count(*) FROM entries").fetchone()  # fails here if the file is corrupt
+        return db
+
+    def _open(self):
         try:
-            raw = self.path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return
-        except UnicodeDecodeError as exc:
-            self._writable = False
-            logger.error("Cache file %s is not valid UTF-8; preserving it and disabling disk writes: %s", self.path, exc)
-            return
+            return self._connect()
+        except sqlite3.DatabaseError as exc:
+            # It's only a cache: keep the damaged file for inspection and start again.
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            backup = self.path.with_name(f"{self.path.name}.corrupt-{stamp}")
+            logger.error("Cache database %s is unreadable (%s); moving it to %s", self.path, exc, backup.name)
+            try:
+                self.path.replace(backup)
+                return self._connect()
+            except (OSError, sqlite3.Error) as retry_exc:
+                logger.error("Could not recreate cache database; disk writes disabled: %s", retry_exc)
         except OSError as exc:
-            self._writable = False
-            logger.error("Cache file %s could not be read; disk writes disabled: %s", self.path, exc)
-            return
+            logger.error("Could not open cache database %s; disk writes disabled: %s", self.path, exc)
+        return None
 
-        try:
-            data = json.loads(raw)
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            # Keep the original file intact and avoid replacing it with an empty cache.
-            self._writable = False
-            logger.error("Cache file %s is invalid; preserving it and disabling disk writes: %s", self.path, exc)
-            return
-
-        if not isinstance(data, dict):
-            self._writable = False
-            logger.error("Cache file %s has an unexpected top-level format; disk writes disabled", self.path)
-            return
-        self.entries = data
+    def _load(self):
+        skipped = 0
+        for key, t, ttl, data in self._db.execute("SELECT key, t, ttl, data FROM entries"):
+            try:
+                self.entries[key] = {"t": t, "ttl": ttl, "data": json.loads(data)}
+            except json.JSONDecodeError:
+                skipped += 1
+        if skipped:
+            logger.warning("Skipped %d unreadable cache entries", skipped)
         logger.info("Loaded %d cache entries from %s", len(self.entries), self.path)
 
-    def _entry_is_valid(self, entry):
+    def _import_legacy(self):
+        """Copy entries from the old JSON cache once, then rename it so it is kept but not read again."""
+        if self.entries or self.legacy_path is None or not self.legacy_path.exists():
+            return
+        try:
+            data = json.loads(self.legacy_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            logger.error("Could not import old cache %s; starting with an empty cache: %s", self.legacy_path, exc)
+            return
+        if not isinstance(data, dict):
+            logger.error("Old cache %s has an unexpected format; starting with an empty cache", self.legacy_path)
+            return
+        valid = {key: entry for key, entry in data.items() if self._entry_is_valid(entry)}
+        try:
+            self._write(self._serialise(valid), [])
+            self.legacy_path.replace(self.legacy_path.with_name(self.legacy_path.name + ".migrated"))
+        except (OSError, sqlite3.Error, TypeError, ValueError) as exc:
+            logger.error("Could not import old cache %s: %s", self.legacy_path, exc)
+            return
+        self.entries.update(valid)
+        logger.info("Imported %d entries from %s", len(valid), self.legacy_path)
+
+    @staticmethod
+    def _serialise(entries):
+        return [(key, entry["t"], entry["ttl"], json.dumps(entry["data"], separators=(",", ":")))
+                for key, entry in entries.items()]
+
+    def _write(self, rows, deleted):
+        with self._db:  # one transaction
+            if rows:
+                self._db.executemany("INSERT OR REPLACE INTO entries (key, t, ttl, data) VALUES (?, ?, ?, ?)", rows)
+            if deleted:
+                self._db.executemany("DELETE FROM entries WHERE key = ?", [(key,) for key in deleted])
+
+    def _schedule_save(self):
+        if self._db is not None and (self._save_task is None or self._save_task.done()):
+            self._save_task = asyncio.create_task(self._flush())
+
+    async def _flush(self):
+        await asyncio.sleep(SAVE_DELAY_SECONDS)
+        loop = asyncio.get_running_loop()
+        while self._dirty or self._deleted:
+            dirty, deleted = self._dirty, self._deleted
+            self._dirty, self._deleted = set(), set()
+            try:
+                # Serialise here, where nothing else changes the entries; the disk write happens in a thread.
+                rows = self._serialise({key: self.entries[key] for key in dirty if key in self.entries})
+                await loop.run_in_executor(None, self._write, rows, deleted)
+            except Exception:
+                # Keep serving from memory and retry these keys with the next change.
+                logger.exception("Could not save %d cache changes to %s", len(dirty) + len(deleted), self.path)
+                self._dirty |= dirty - self._deleted
+                self._deleted |= deleted - self._dirty
+                return
+
+    def _set(self, key, entry):
+        self.entries[key] = entry
+        self._dirty.add(key)
+        self._deleted.discard(key)
+        self._schedule_save()
+
+    def _delete(self, keys):
+        for key in keys:
+            del self.entries[key]
+            self._deleted.add(key)
+            self._dirty.discard(key)
+        if keys:
+            self._schedule_save()
+
+    async def flush_pending(self):
+        task = self._save_task
+        if task is not None and not task.done():
+            await task
+
+    async def close(self):
+        """Write pending changes and close the database."""
+        await self.flush_pending()
+        if self._db is not None:
+            if self._dirty or self._deleted:
+                self._save_task = None
+                await self._flush()  # changes made while the last write was finishing
+            self._db.close()
+            self._db = None
+
+    # ---------- Entries ----------
+    @staticmethod
+    def _entry_is_valid(entry):
         return isinstance(entry, dict) and "t" in entry and "ttl" in entry and "data" in entry
 
     def _is_fresh(self, entry, now):
@@ -97,16 +200,18 @@ class JsonCache:
                 continue
             if is_too_old:
                 expired_keys.append(key)
-        for key in expired_keys:
-            del self.entries[key]
+        self._delete(expired_keys)
         if expired_keys:
             logger.info("Pruned %d expired cache entries", len(expired_keys))
-            self._schedule_save()
         return len(expired_keys)
 
     async def get(self, key, ttl, fetch):
-        now = time.time()
-        self._prune_expired(now)
+        """The cached value for ``key`` if younger than ``ttl`` seconds; otherwise ``await fetch()`` and save it.
+
+        Concurrent callers for one key share a single fetch. If the fetch fails, an expired value is returned
+        instead when there is one.
+        """
+        self._prune_expired(time.time())
 
         keyed_lock = self._locks.get(key)
         if keyed_lock is None:
@@ -116,19 +221,16 @@ class JsonCache:
         try:
             async with keyed_lock.lock:
                 hit = self.entries.get(key)
-                valid_hit = self._entry_is_valid(hit)
-                now = time.time()
-                if self._is_fresh(hit, now):
+                if self._is_fresh(hit, time.time()):
                     return hit["data"]
                 try:
                     data = await fetch()
                 except Exception as exc:
-                    if valid_hit:
+                    if self._entry_is_valid(hit):
                         logger.warning("Serving stale cache data after refresh failed (%s)", type(exc).__name__)
                         return hit["data"]
                     raise
-                self.entries[key] = {"t": time.time(), "ttl": ttl, "data": data}
-                self._schedule_save()
+                self._set(key, {"t": time.time(), "ttl": ttl, "data": data})
                 return data
         finally:
             keyed_lock.users -= 1
@@ -144,15 +246,9 @@ class JsonCache:
         return self.entries.get(key)
 
     def clear_expiring(self):
-        """Match the existing /clearcache behavior: retain permanent entries."""
-        keys = [
-            key for key, entry in self.entries.items()
-            if self._entry_is_valid(entry) and entry["ttl"] is not None
-        ]
-        for key in keys:
-            del self.entries[key]
-        if keys:
-            self._schedule_save()
+        """For /clearcache: remove everything except permanent entries."""
+        keys = [key for key, entry in self.entries.items() if self._entry_is_valid(entry) and entry["ttl"] is not None]
+        self._delete(keys)
         return len(keys)
 
     def stats(self):
@@ -170,52 +266,5 @@ class JsonCache:
             "expiring": expiring,
             "malformed": malformed,
             "active_key_locks": len(self._locks),
-            "disk_writes_enabled": self._writable,
+            "disk_writes_enabled": self._db is not None,
         }
-
-    def _schedule_save(self):
-        if not self._writable:
-            return
-        self._generation += 1
-        if self._save_task is None or self._save_task.done():
-            self._save_task = asyncio.create_task(self._flush())
-
-    async def _flush(self):
-        await asyncio.sleep(0.3)
-        loop = asyncio.get_running_loop()
-        while True:
-            generation = self._generation
-            snapshot = dict(self.entries)
-            try:
-                await loop.run_in_executor(None, self._atomic_write, snapshot)
-            except Exception:
-                # Serialization and filesystem failures both leave the previous
-                # snapshot intact; keep the cache usable in memory.
-                logger.exception("Could not persist cache file %s", self.path)
-                return
-            if generation == self._generation:
-                return
-            await asyncio.sleep(0.05)
-
-    def _atomic_write(self, snapshot):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temp_name = tempfile.mkstemp(
-            prefix=f".{self.path.name}.", suffix=".tmp", dir=str(self.path.parent)
-        )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as output:
-                json.dump(snapshot, output, separators=(",", ":"))
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temp_name, self.path)
-        except Exception:
-            try:
-                os.unlink(temp_name)
-            except OSError:
-                pass
-            raise
-
-    async def flush_pending(self):
-        task = self._save_task
-        if task is not None and not task.done():
-            await task
