@@ -10,6 +10,14 @@ from .json_store import JsonStoreError, read_json, write_json
 
 
 class BotState:
+    """Loads and saves the bot's JSON state files.
+
+    Saves replace the whole file, so a change can be lost if something else saves the same file between your
+    load and your save. Within one event loop that can only happen across an ``await``. So either load, change
+    and save with no ``await`` in between, or load again after the last ``await`` (as /register does), or merge
+    your changes into the latest copy (as save_matchfeed_progress and the other ``save_*_progress`` methods do).
+    """
+
     def __init__(self, settings):
         self.settings = settings
 
