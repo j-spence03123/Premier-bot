@@ -58,7 +58,7 @@ async def recent_scoreboard_view(detail, target, *, assets):
     try:
         catalog = await assets.icon_maps()
     except Exception as exc:
-        logger.warning(f"Recent scoreboard icon catalog unavailable: {exc}")
+        logger.warning("Recent scoreboard icon catalog unavailable: %s", exc)
         catalog = {}
     by_name = {name.casefold(): agent_id for agent_id, name in catalog.get("agent_names", {}).items()}
     agent_urls = {}

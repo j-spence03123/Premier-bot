@@ -114,7 +114,7 @@ class AgentService:
             loaded_icons = await asyncio.gather(*icon_jobs.values()) if icon_jobs else []
             agent_icons = dict(zip(icon_jobs.keys(), loaded_icons))
         except Exception as exc:
-            logger.warning(f"Lineup agent icons unavailable: {exc}")
+            logger.warning("Lineup agent icons unavailable: %s", exc)
         loop = asyncio.get_running_loop()
         buffer = await loop.run_in_executor(None, render_lineup_card, map_name, week_label, slots, agent_icons)
         return discord.File(buffer, filename="lineup.png")

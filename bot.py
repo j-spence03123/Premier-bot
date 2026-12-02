@@ -38,7 +38,7 @@ class BotClient(commands.Bot):
         await super().setup_hook()
         removed = self.app.state.remove_duplicate_accounts()
         if removed:
-            logger.info(f"Removed {len(removed)} duplicate account registration(s); a backup was saved.")
+            logger.info("Removed %s duplicate account registration(s); a backup was saved.", len(removed))
         if not self._command_cogs_loaded:
             await install_command_cogs(self, CommandContext.for_bot(self.app, self))
             self._command_cogs_loaded = True
@@ -83,7 +83,7 @@ class BotClient(commands.Bot):
                 load_announced=self.app.state.load_announced_updates,
                 save_announced=self.app.state.save_announced_updates,
             ), name="update-notes")
-        logger.info(f"Logged in as {self.user}")
+        logger.info("Logged in as %s", self.user)
         logger.info("Match recaps: %s", f"Claude ({settings.claude_recap_model}, {settings.claude_recap_effort} effort)"
                     + (", Groq as backup" if settings.groq_api_key else "") if self.app.claude
                     else ("Groq" if settings.groq_api_key else "local only (no AI key set)"))
@@ -94,7 +94,7 @@ class BotClient(commands.Bot):
         try:
             await self.app.assets.icon_maps()
         except Exception as exc:
-            logger.warning(f"Could not warm icon cache: {exc}")
+            logger.warning("Could not warm icon cache: %s", exc)
         else:
             self._icons_warmed = True
 

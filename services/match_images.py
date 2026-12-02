@@ -53,7 +53,7 @@ class MatchImageService:
             try:
                 catalog = await self.assets.icon_maps()
             except Exception as exc:
-                logger.warning(f"Agent catalog unavailable; loading by player agent IDs: {exc}")
+                logger.warning("Agent catalog unavailable; loading by player agent IDs: %s", exc)
         ids_by_name = {name.casefold(): agent_id for agent_id, name in catalog.get("agent_names", {}).items()}
         icon_jobs = {}
         agent_names_by_puuid = {}
@@ -89,7 +89,7 @@ class MatchImageService:
         icons_by_puuid = dict(zip(icon_jobs, loaded))
         missing = [agent_names_by_puuid[puuid] for puuid, icon in icons_by_puuid.items() if icon is None]
         if missing:
-            logger.warning("Agent art unavailable for match card: " + ", ".join(missing))
+            logger.warning("Agent art unavailable for match card: %s", ", ".join(missing))
         # Keep rendering input local; API response objects remain unchanged.
         return [dict(p, _play_icon=icons_by_puuid.get(p.get("puuid"))) for p in queued_players]
 
@@ -122,7 +122,7 @@ class MatchImageService:
         try:
             tier_icons = (await self.assets.icon_maps()).get("tiers", {})
         except Exception as exc:
-            logger.warning(f"Rank icon catalog unavailable: {exc}")
+            logger.warning("Rank icon catalog unavailable: %s", exc)
             tier_icons = {}
         old_icon, new_icon = await asyncio.gather(
             self.assets.icon_img(tier_icons.get(str(from_id)), 132),

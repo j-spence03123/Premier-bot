@@ -64,7 +64,7 @@ class PlaybookCards:
                               if str(item.get("displayName", "")).casefold() == map_name.casefold()), {})
                 background = await self.assets.icon_img(entry.get("displayIcon"), 928)
             except Exception as exc:
-                logger.warning(f"Playbook map image unavailable: {exc}")
+                logger.warning("Playbook map image unavailable: %s", exc)
         if background is None:
             return None
         loop = asyncio.get_running_loop()

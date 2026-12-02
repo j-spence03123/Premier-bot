@@ -105,7 +105,7 @@ class AssetService:
                     response.raise_for_status()
                     path.write_bytes(await response.read())
         except Exception as exc:
-            logger.warning(f"Map art unavailable for {map_name}: {exc}")
+            logger.warning("Map art unavailable for %s: %s", map_name, exc)
             return None
         return path if path.exists() else None
 

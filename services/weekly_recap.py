@@ -165,7 +165,7 @@ async def collect_player_data(accounts, *, cached_api, affinity, start, end, bas
                                    "rr": rr, "elo": elo}
             except Exception as exc:
                 complete = False
-                logger.warning(f"Weekly recap {kind} lookup failed for {account['name']}#{account['tag']}: {exc}")
+                logger.warning("Weekly recap %s lookup failed for %s#%s: %s", kind, account['name'], account['tag'], exc)
         baseline = baselines.get(key)
         rr = window_rr(history, start, end, baseline, current) if complete else {"rr": None, "partial": False}
         games = window_games(stored, start, end)
@@ -186,7 +186,7 @@ async def collect_premier(*, history, load_summaries, start, end):
     try:
         entries = await history()
     except Exception as exc:
-        logger.warning(f"Weekly recap Premier history unavailable: {exc}")
+        logger.warning("Weekly recap Premier history unavailable: %s", exc)
         return None
     recent = []
     for entry in entries or []:
@@ -198,7 +198,7 @@ async def collect_premier(*, history, load_summaries, start, end):
     try:
         pairs = await load_summaries(recent[:10])
     except Exception as exc:
-        logger.warning(f"Weekly recap Premier summaries unavailable: {exc}")
+        logger.warning("Weekly recap Premier summaries unavailable: %s", exc)
         return None
     return premier_results(pairs, start, end)
 
@@ -216,7 +216,7 @@ async def guild_players(guild, players):
                 except discord.NotFound:
                     member = None
                 except discord.HTTPException as exc:
-                    logger.warning(f"Could not resolve weekly recap member {user_id} in {guild.id}: {exc}")
+                    logger.warning("Could not resolve weekly recap member %s in %s: %s", user_id, guild.id, exc)
                     member = None
             members[user_id] = member
         if members[user_id] is not None:
@@ -272,7 +272,7 @@ def _load_clutches(load_clutches):
     try:
         store = load_clutches()
     except JsonStoreError as exc:
-        logger.warning(f"Weekly recap clutch data unavailable: {exc}")
+        logger.warning("Weekly recap clutch data unavailable: %s", exc)
         return {}
     return store if isinstance(store, dict) else {}
 
@@ -299,7 +299,7 @@ async def run_weekly_recap(*, client, now, load_matchfeeds, load_accounts, load_
         recaps = load_weekly_recaps()
         feeds = load_matchfeeds()
     except JsonStoreError as exc:
-        logger.warning(f"Weekly recap state is unavailable: {exc}")
+        logger.warning("Weekly recap state is unavailable: %s", exc)
         return
     end_key = end.isoformat()
     guild_state = recaps.setdefault("guilds", {})
@@ -329,7 +329,7 @@ async def run_weekly_recap(*, client, now, load_matchfeeds, load_accounts, load_
             await channel.send(content=recap_caption(start, end), file=file,
                                allowed_mentions=discord.AllowedMentions.none())
         except (KeyError, ValueError, discord.DiscordException) as exc:
-            logger.warning(f"Could not post weekly recap in guild {guild_key}: {exc}")
+            logger.warning("Could not post weekly recap in guild %s: %s", guild_key, exc)
             continue
         guild_state[guild_key] = {"last_week_end": end_key}
         save_weekly_recaps(recaps)

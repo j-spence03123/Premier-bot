@@ -5,7 +5,6 @@ import asyncio
 import logging
 from collections import Counter
 from datetime import datetime, timezone
-from urllib.parse import quote
 
 import discord
 
@@ -14,7 +13,7 @@ from config import REGIONS
 from graphics.player_history import render_player_history
 from graphics.rank_profile import draw_rank_profile
 from services.account_registry import MAX_SMURFS, iter_linked_accounts, matching_account, select_linked_account
-from services.valorant_api import is_not_found
+from services.valorant_api import is_not_found, mmr_path, stored_matches_path
 from utils.riot_id import riot_key, split_riot_id
 from utils.stored_matches import parse_stored
 
@@ -66,7 +65,7 @@ async def register_account(ctx, interaction, target, riot_id, region, *, smurf=F
         return await interaction.followup.send(error)
     data = None
     try:
-        data = await ctx.api.cached(f'/valorant/v3/mmr/{reg}/pc/{quote(name)}/{quote(tag)}', 300)
+        data = await ctx.api.cached(mmr_path(reg, name, tag), 300)
     except Exception as e:
         if is_not_found(e):
             return await interaction.followup.send(f"Couldn't find {name}#{tag} in {reg}. Check the spelling and region.")
@@ -215,7 +214,7 @@ async def rank_cmd(ctx, interaction, name='', tag='', region='', member=None, *,
     name, tag, region = who
     reg = region.lower() if region.lower() in REGIONS else ctx.settings.affinity
     try:
-        d = await ctx.api.cached(f'/valorant/v3/mmr/{reg}/pc/{quote(name)}/{quote(tag)}', 300)
+        d = await ctx.api.cached(mmr_path(reg, name, tag), 300)
     except Exception as e:
         log_command_error("/rank", e)
         return await interaction.followup.send(f"Couldn't fetch rank: {str(e)[:300]}")
@@ -223,7 +222,7 @@ async def rank_cmd(ctx, interaction, name='', tag='', region='', member=None, *,
     try:
         icons = (await ctx.assets.icon_maps()).get('tiers', {})
     except Exception as exc:
-        logger.warning(f'Rank icon catalog unavailable: {exc}')
+        logger.warning("Rank icon catalog unavailable: %s", exc)
         icons = {}
     current_id = (cur.get('tier') or {}).get('id')
     peak_id = (peak.get('tier') or {}).get('id')
@@ -244,7 +243,7 @@ async def player_cmd(ctx, interaction, name='', tag='', mode=None, region='', me
     reg = region.lower() if region.lower() in REGIONS else ctx.settings.affinity
     mode_value = mode.value if mode else 'competitive'
     try:
-        data = await ctx.api.cached(f'/valorant/v1/stored-matches/{reg}/{quote(name)}/{quote(tag)}', 300, mode=mode_value, size=10)
+        data = await ctx.api.cached(stored_matches_path(reg, name, tag), 300, mode=mode_value, size=10)
     except Exception as e:
         log_command_error("/player", e)
         return await interaction.followup.send(f"Couldn't fetch matches: {str(e)[:300]}")
@@ -252,14 +251,14 @@ async def player_cmd(ctx, interaction, name='', tag='', mode=None, region='', me
     if not rows:
         return await interaction.followup.send(f'No {mode_value} matches found for {name}#{tag}.')
     try:
-        mmr = await ctx.api.cached(f'/valorant/v3/mmr/{reg}/pc/{quote(name)}/{quote(tag)}', 300)
+        mmr = await ctx.api.cached(mmr_path(reg, name, tag), 300)
     except Exception as exc:
-        logger.warning(f'Player rank unavailable: {exc}')
+        logger.warning("Player rank unavailable: %s", exc)
         mmr = None
     try:
         catalog = await ctx.assets.icon_maps()
     except Exception as exc:
-        logger.warning(f'Player history agent catalog unavailable: {exc}')
+        logger.warning("Player history agent catalog unavailable: %s", exc)
         catalog = {}
     by_name = {agent_name.casefold(): agent_id for agent_id, agent_name in catalog.get('agent_names', {}).items()}
     icon_urls = {}

@@ -1,0 +1,20 @@
+# Tool settings. Dependencies stay in requirements.txt and requirements-dev.txt, which the server installs from.
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+extend-exclude = ["assets", "icons"]
+
+[tool.ruff.lint]
+# Correctness (E9, F), likely bugs (B), syntax for the target Python version (UP), import order (I)
+# and logging calls that format their message eagerly (G).
+select = ["E9", "F", "B", "UP", "I", "G"]
+# zip() without strict=: most calls pair lists built together, and strict=True could change behaviour.
+ignore = ["B905"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "bot", "commands", "config", "graphics", "models", "services", "utils"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

@@ -31,7 +31,7 @@ class PremierService:
         try:
             return read_json(self.season_file, None)
         except JsonStoreError as exc:
-            logger.warning(f"Could not load season configuration: {exc}")
+            logger.warning("Could not load season configuration: %s", exc)
             return None
 
     def season_maps(self):
@@ -107,7 +107,7 @@ class PremierService:
             paths = await asyncio.gather(*jobs.values()) if jobs else []
             map_art = dict(zip(jobs.keys(), paths))
         except Exception as exc:
-            logger.warning(f"Schedule map art unavailable: {exc}")
+            logger.warning("Schedule map art unavailable: %s", exc)
         loop = asyncio.get_running_loop()
         buffer = await loop.run_in_executor(None, render_schedule_card, season, map_art, today)
         return discord.File(buffer, filename="premier-schedule.png")

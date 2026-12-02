@@ -54,13 +54,13 @@ async def announce_update_notes(*, client, notes_path, load_matchfeeds, load_ann
     except FileNotFoundError:
         return
     except (OSError, UnicodeDecodeError) as exc:
-        logger.warning(f"Could not read update notes from {notes_path}: {exc}")
+        logger.warning("Could not read update notes from %s: %s", notes_path, exc)
         return
     try:
         to_post, state = pending_update_notes(notes, load_announced())
         feeds = load_matchfeeds()
     except Exception as exc:
-        logger.warning(f"Update notes state is unavailable: {exc}")
+        logger.warning("Update notes state is unavailable: %s", exc)
         return
     if to_post:
         message = format_update_message(to_post)
@@ -72,12 +72,12 @@ async def announce_update_notes(*, client, notes_path, load_matchfeeds, load_ann
                 await channel.send(message, allowed_mentions=discord.AllowedMentions.none())
                 posted += 1
             except (KeyError, TypeError, ValueError, discord.HTTPException) as exc:
-                logger.warning(f"Could not post update notes in guild {guild_key}: {exc}")
+                logger.warning("Could not post update notes in guild %s: %s", guild_key, exc)
                 failed += 1
         if failed and not posted:
             return  # try again on the next start
-        logger.info(f"Posted {len(to_post)} update note(s) to {posted} match feed channel(s)")
+        logger.info("Posted %s update note(s) to %s match feed channel(s)", len(to_post), posted)
     try:
         save_announced(state)
     except Exception as exc:
-        logger.warning(f"Could not save announced update notes: {exc}")
+        logger.warning("Could not save announced update notes: %s", exc)

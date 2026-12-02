@@ -201,7 +201,7 @@ async def scout(ctx, interaction, team_name, team_tag, acts=1):
             except Exception as exc:
                 if is_not_found(exc):  # the team didn't play Premier that season
                     return []
-                logger.warning(f"Scout history lookup failed for season {season['id']}: {exc}")
+                logger.warning("Scout history lookup failed for season %s: %s", season['id'], exc)
                 return []
         return await ctx.cache.get(cache_key, 86400, fetch_history)
     history_lists = await asyncio.gather(*(season_history(season) for season in premier_seasons))
@@ -251,7 +251,7 @@ async def scout(ctx, interaction, team_name, team_tag, acts=1):
                 return None
             return summary
         except Exception as exc:
-            logger.warning(f'Scout match {match_id} failed: {exc}')
+            logger.warning("Scout match %s failed: %s", match_id, exc)
             return None
     summaries = await asyncio.gather(*(summarize_match(match) for match in matches))
     summaries = [item for item in summaries if item]
