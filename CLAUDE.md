@@ -13,4 +13,4 @@
   `.venv/bin/pip install -r requirements.txt` before restarting, or the bot crash-loops.
 
 ## Checks
-- Run `python -m ruff check .` and `python -m pytest -q` before every push.
+- Run `python -m ruff check .`, `python -m pytest -q --cov` and `python -m mypy` before every push.
