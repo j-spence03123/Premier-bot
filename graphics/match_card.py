@@ -455,14 +455,22 @@ def _draw_match_card(map_name, started, duration, won, drawn, our_score, their_s
     recap_lines = wrap_image_text(measure, recap, recap_font, width - 2 * side_pad, 20,
                                   keep_nonbreaking_spaces=mention_pattern is not None)
     tag_font = match_font(14, True)
-    ordered = sorted(tracked, key=lambda item: item["st"].get("score", 0), reverse=True)
+    # A full five-stack gets one row per player; smaller groups keep the two-column tiles.
+    use_tiles = len(tracked) < FULL_SQUAD
+    ordered = tracked if use_tiles else sorted(tracked, key=lambda item: item["st"].get("score", 0), reverse=True)
     row_heights = [_row_height(_tag_rows(measure, item["tags"], tag_font)) for item in ordered]
     hero_h = 262 if results else 210
     headline_y = hero_h + 14
     recap_top = headline_y + 52
     header_y = recap_top + len(recap_lines) * 36 + 22
-    rows_top = header_y + 30
-    rows_bottom = rows_top + sum(row_heights) + 8 * max(len(ordered) - 1, 0)
+    if use_tiles:
+        tile_h = _tile_height(measure, ordered, tag_font)
+        tile_rows = max(1, (len(ordered) + 1) // 2)
+        rows_top = header_y
+        rows_bottom = rows_top + tile_rows * (tile_h + TILE_GAP) - TILE_GAP
+    else:
+        rows_top = header_y + 30
+        rows_bottom = rows_top + sum(row_heights) + 8 * max(len(ordered) - 1, 0)
     height = rows_bottom + (78 if footer else 28)
     image = Image.new("RGB", (width, height), BACKGROUND)
     try:
@@ -509,6 +517,19 @@ def _draw_match_card(map_name, started, duration, won, drawn, our_score, their_s
             draw.text((x, y), part, font=recap_font, fill=(149, 190, 255) if index % 2 else (226, 226, 232), anchor="lm")
             prefix += part
 
+    if use_tiles:
+        tile_w = (width - 2 * ROW_LEFT - TILE_GAP) // 2
+        for index, item in enumerate(ordered):
+            column, row = index % 2, index // 2
+            if len(ordered) % 2 and row == tile_rows - 1:
+                x = (width - tile_w) // 2  # an odd player out sits in the middle
+            else:
+                x = ROW_LEFT + column * (tile_w + TILE_GAP)
+            draw = _draw_player_tile(image, item, x, rows_top + row * (tile_h + TILE_GAP), tile_w, tile_h, round_count,
+                                     tag_font)
+        _draw_footer(draw, footer, side_pad, rows_bottom)
+        return encode_png(image)
+
     # Column headings, printed once.
     heading_font = match_font(12, True)
     draw.text((ROW_LEFT + 116, header_y + 10), "PLAYER", font=heading_font, fill=MUTED, anchor="lm")
@@ -524,14 +545,78 @@ def _draw_match_card(map_name, started, duration, won, drawn, our_score, their_s
         draw = _draw_player_row(image, item, y, row_h, round_count, lobby_scores, top_lobby, tag_font)
         y += row_h + 8
 
-    if footer:
-        footer_font = match_font(14, True)
-        text = footer.upper()
-        box_w = int(footer_font.getlength(text)) + 28
-        draw.rounded_rectangle((side_pad, rows_bottom + 24, side_pad + box_w, rows_bottom + 54), radius=6,
-                               fill=(42, 41, 48), outline=(61, 58, 68))
-        draw.text((side_pad + box_w / 2, rows_bottom + 39), text, font=footer_font, fill=BODY_TEXT, anchor="mm")
+    _draw_footer(draw, footer, side_pad, rows_bottom)
     return encode_png(image)
+
+
+def _draw_footer(draw, footer, side_pad, rows_bottom):
+    if not footer:
+        return
+    footer_font = match_font(14, True)
+    text = footer.upper()
+    box_w = int(footer_font.getlength(text)) + 28
+    draw.rounded_rectangle((side_pad, rows_bottom + 24, side_pad + box_w, rows_bottom + 54), radius=6,
+                           fill=(42, 41, 48), outline=(61, 58, 68))
+    draw.text((side_pad + box_w / 2, rows_bottom + 39), text, font=footer_font, fill=BODY_TEXT, anchor="mm")
+
+
+FULL_SQUAD = 5
+TILE_GAP = 18
+
+
+def _tile_height(draw, tracked, tag_font):
+    """Every tile is as tall as the one with the most rows of tags."""
+    tile_w = (1200 - 2 * ROW_LEFT - TILE_GAP) // 2
+    limit = tile_w - 132
+    most = 1
+    for item in tracked:
+        used, rows = 0, 1
+        for tag in item["tags"]:
+            width = tag_width(tag, tag_font)
+            if used and used + width > limit:
+                rows += 1
+                used = 0
+            used += width + 6
+        most = max(most, rows)
+    return 208 + (most - 1) * 32
+
+
+def _draw_player_tile(image, item, x, y, tile_w, tile_h, round_count, tag_font):
+    """The two-column player tile: icon, name, tags, then KDA / ACS / KD with HS, FB and FD underneath."""
+    p, st = item["p"], item["st"]
+    right = x + tile_w
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((x, y, right, y + tile_h), radius=14, fill=(28, 27, 31), outline=(42, 40, 45), width=1)
+    paste_contained(image, p.get("_play_icon"), (x + 18, y + 18, x + 94, y + 94))
+    draw = ImageDraw.Draw(image)
+    name = str(p.get("name", "?"))
+    name_x = x + 112
+    size = 25
+    name_font = readable_font(name, size, True)
+    while size > 18 and draw.textlength(name, font=name_font) > right - name_x - 20:
+        size -= 1
+        name_font = readable_font(name, size, True)
+    draw.text((name_x, y + 18), fit_text(draw, name, name_font, right - name_x - 20), font=name_font, fill=BLUE,
+              anchor="lt")
+    tx, tag_row = name_x, 0
+    for tag in item["tags"]:
+        if tx > name_x and tx + tag_width(tag, tag_font) > right - 20:
+            tag_row += 1
+            tx = name_x
+        tx = draw_tag(image, tx, y + 54 + tag_row * 32, tag, tag_font, height=30)
+    draw = ImageDraw.Draw(image)
+    label_y = y + 118 + tag_row * 32
+    kills, deaths, assists = st.get("kills", 0), st.get("deaths", 0), st.get("assists", 0)
+    cells = [("KDA", f"{kills}/{deaths}/{assists}"), ("ACS", str(round(st.get("score", 0) / round_count))),
+             ("KD", f"{kills / max(deaths, 1):.2f}")]
+    cell_w = (tile_w - 44) // 3
+    for index, (label, value) in enumerate(cells):
+        cx = x + 22 + index * cell_w + cell_w // 2
+        draw.text((cx, label_y), label, font=match_font(16), fill=(154, 151, 160), anchor="mm")
+        draw.text((cx, label_y + 31), value, font=match_font(24, True), fill=TEXT, anchor="mm")
+    draw.text(((x + right) // 2, label_y + 64), f"HS {item['hs']}% | FB {item['fb']} | FD {item['fd']}",
+              font=match_font(15), fill=(155, 152, 161), anchor="mm")
+    return draw
 
 
 def _draw_player_row(image, item, y, row_h, round_count, lobby_scores, top_lobby, tag_font):

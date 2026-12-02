@@ -216,3 +216,19 @@ def test_match_card_draws_the_round_bar_map_art_and_footer(tmp_path):
     drawn = {**detail, "teams": [{"team_id": "Red", "won": False, "rounds": {"won": 12, "lost": 12}}]}
     assert _png_size(draw_play_result(drawn, red, red, red[0], None, recap))[0] == 1200
 
+
+
+def test_match_card_uses_tiles_until_the_whole_squad_is_registered():
+    players = [{"puuid": f"p{i}", "name": f"Player {i}", "tag": "EU", "team_id": "Red" if i < 5 else "Blue",
+                "stats": {"kills": 10, "deaths": 8, "assists": 4, "score": 2100 + i, "headshots": 10,
+                          "bodyshots": 20, "legshots": 10, "damage": {"dealt": 1800}}} for i in range(10)]
+    detail = {"metadata": {"map": {"name": "Ascent"}}, "players": players, "kills": [], "rounds": [],
+              "teams": [{"team_id": "Red", "won": True, "rounds": {"won": 13, "lost": 8}}]}
+    red = players[:5]
+    recap = {"headline": "A win", "recap": "Short."}
+    heights = {count: _png_size(draw_play_result(detail, red[:count], red, red[0], None, recap, red[:count]))[1]
+               for count in (1, 2, 3, 4, 5)}
+    # Tiles come two to a row, so one and two players are the same height, as are three and four.
+    assert heights[1] == heights[2] and heights[3] == heights[4] > heights[2]
+    # Five players switch to one compact row each, with a heading row above them: taller than two rows of tiles.
+    assert heights[5] > heights[4]
