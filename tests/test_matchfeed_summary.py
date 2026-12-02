@@ -55,7 +55,7 @@ async def test_matchfeed_tone_is_saved_per_server(monkeypatch, command_context):
                                           ({"1": {"tone": "constructive"}}, "constructive"),
                                           ({"1": {"tone": "harsh"}}, "harsh"),
                                           ({}, DEFAULT_TONE)])
-async def test_play_card_preview_uses_server_tone(monkeypatch, command_context, feeds, expected):
+async def test_match_card_preview_uses_server_tone(monkeypatch, command_context, feeds, expected):
     from commands.administration import AdministrationCog
 
     monkeypatch.setattr(command_context.state, "load_matchfeeds", lambda: feeds)
@@ -65,7 +65,7 @@ async def test_play_card_preview_uses_server_tone(monkeypatch, command_context, 
                                   response=SimpleNamespace(defer=AsyncMock()),
                                   followup=SimpleNamespace(send=AsyncMock()))
     cog = AdministrationCog(command_context)
-    await cog.test_play_card.callback(cog, interaction)
+    await cog.test_match_card.callback(cog, interaction)
     assert render.await_args.kwargs["tone"] == expected
     interaction.followup.send.assert_awaited_once()
 

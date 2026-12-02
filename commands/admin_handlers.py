@@ -14,8 +14,8 @@ from utils.recap_tones import normalize_tone
 
 HELP_SECTIONS = [
     ("Premier", ["schedule", "results", "mapresults", "scout", "agent", "lineup", "clearagent", "playbook"]),
-    ("Players", ["register", "registersmurf", "unregister", "registeredusers", "accounts", "rank", "player", "recent", "play"]),
-    ("Server managers", ["registeruser", "assignagent", "createplaybook", "importlineup", "importplaybook", "setschedule", "matchfeed", "matchfeed_tone", "squadlore", "testreminder", "testplaycard", "testrankcard", "weeklyrecap", "testweeklyrecap", "clearcache"]),
+    ("Players", ["register", "registersmurf", "unregister", "registeredusers", "accounts", "rank", "player", "recent"]),
+    ("Server managers", ["registeruser", "assignagent", "createplaybook", "importlineup", "importplaybook", "setschedule", "matchfeed", "matchfeed_tone", "squadlore", "testreminder", "testmatchcard", "testrankcard", "weeklyrecap", "testweeklyrecap", "clearcache"]),
     ("Troubleshooting", ["findteam", "debug"]),
 ]
 
@@ -24,7 +24,7 @@ async def clearcache(ctx, interaction):
     ctx.cache.clear_expiring()
     await interaction.response.send_message('Cleared. Match summaries stay cached.', ephemeral=True)
 
-async def test_play_card(ctx, interaction):
+async def test_match_card(ctx, interaction):
     if not interaction.guild or not interaction.permissions.administrator:
         return await interaction.response.send_message('Only server administrators can use this command.', ephemeral=True)
     await interaction.response.defer(ephemeral=True)

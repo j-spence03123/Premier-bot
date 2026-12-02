@@ -31,7 +31,6 @@ class Settings:
     playbook_file: Path
     accounts_file: Path
     agents_file: Path
-    play_sessions_file: Path
     matchfeeds_file: Path
     rankstates_file: Path
     weekly_recaps_file: Path
@@ -105,7 +104,6 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         playbook_file=data_dir / "playbooks.json",
         accounts_file=data_dir / "accounts.json",
         agents_file=data_dir / "agents.json",
-        play_sessions_file=data_dir / "play_sessions.json",
         matchfeeds_file=data_dir / "matchfeeds.json",
         rankstates_file=data_dir / "rankstates.json",
         weekly_recaps_file=data_dir / "weekly_recaps.json",

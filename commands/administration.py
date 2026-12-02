@@ -34,10 +34,10 @@ class AdministrationCog(commands.Cog):
     async def testreminder(self, interaction: discord.Interaction, channel: discord.TextChannel=None):
         return await premier_handlers.testreminder(self.runtime, interaction, channel)
 
-    @app_commands.command(name='testplaycard', description='Preview a sample play-session match card (administrators only)')
+    @app_commands.command(name='testmatchcard', description='Preview a sample match feed card (administrators only)')
     @app_commands.default_permissions(administrator=True)
-    async def test_play_card(self, interaction: discord.Interaction):
-        return await admin_handlers.test_play_card(self.runtime, interaction)
+    async def test_match_card(self, interaction: discord.Interaction):
+        return await admin_handlers.test_match_card(self.runtime, interaction)
 
     @app_commands.command(name='testrankcard', description='Preview a rank change image (administrators only)')
     @app_commands.default_permissions(administrator=True)

@@ -1,41 +1,11 @@
-"""Play-session and automatic matchfeed command implementations."""
+"""Automatic matchfeed command implementations."""
 
-import re
 from datetime import datetime, timezone
 
 import discord
 from discord import app_commands
 
 from utils.recap_tones import TONE_LABELS, normalize_tone
-
-
-async def play_cmd(ctx, interaction: discord.Interaction, action: app_commands.Choice[str], players: str = ""):
-    key = str(interaction.channel_id)
-    sessions = ctx.state.load_play_sessions()
-    if action.value == "stop":
-        existing = sessions.get(key)
-        if not existing:
-            return await interaction.response.send_message("There is no active play session in this channel.", ephemeral=True)
-        sessions.pop(key, None)
-        ctx.state.save_play_sessions(sessions)
-        return await interaction.response.send_message("Play session stopped.")
-
-    accounts = ctx.state.load_accounts()
-    ids = [str(interaction.user.id)]
-    ids.extend(re.findall(r"<@!?(\d+)>|\b(\d{15,20})\b", players))
-    ids = list(dict.fromkeys(uid for item in ids for uid in (item if isinstance(item, tuple) else (item,)) if uid))
-    missing = [uid for uid in ids if uid not in accounts]
-    if missing:
-        mentions = ", ".join(f"<@{uid}>" for uid in missing)
-        return await interaction.response.send_message(f"Link an account with /register first for: {mentions}", ephemeral=True,
-                                                       allowed_mentions=discord.AllowedMentions.none())
-    sessions[key] = {"channel_id": interaction.channel_id, "guild_id": interaction.guild_id,
-                     "owner_id": interaction.user.id, "players": ids, "seen": [],
-                     "started_at": datetime.now(timezone.utc).isoformat()}
-    ctx.state.save_play_sessions(sessions)
-    tags = " ".join(f"<@{uid}>" for uid in ids)
-    await interaction.response.send_message(f"Play session started for {tags}. I’ll check for completed competitive matches every 5 minutes.",
-                                            allowed_mentions=discord.AllowedMentions.none())
 
 
 async def matchfeed_cmd(ctx, interaction: discord.Interaction, channel: discord.TextChannel = None):

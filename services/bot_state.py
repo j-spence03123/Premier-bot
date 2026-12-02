@@ -18,7 +18,7 @@ class BotState:
     Saves replace the whole file, so a change can be lost if something else saves the same file between your
     load and your save. Within one event loop that can only happen across an ``await``. So either load, change
     and save with no ``await`` in between, or load again after the last ``await`` (as /register does), or merge
-    your changes into the latest copy (as save_matchfeed_progress and the other ``save_*_progress`` methods do).
+    your changes into the latest copy (as save_matchfeed_progress and save_queue_reminder_dates do).
     """
 
     def __init__(self, settings: Any):  # config.Settings, or a stand-in with the *_file paths
@@ -56,12 +56,6 @@ class BotState:
         self.save_accounts(cleaned)
         return removed
 
-    def load_play_sessions(self) -> State:
-        return self._read(self.settings.play_sessions_file)
-
-    def save_play_sessions(self, value: State) -> None:
-        self._write(self.settings.play_sessions_file, value)
-
     def load_matchfeeds(self) -> State:
         return self._read(self.settings.matchfeeds_file)
 
@@ -82,21 +76,6 @@ class BotState:
             current["match_counts"] = updated["match_counts"]
         self.save_matchfeeds(latest)
         return True
-
-    @staticmethod
-    def play_session_identity(session: dict[str, Any]) -> tuple:
-        """What makes a /play session the same session, so progress isn't saved onto a restarted one."""
-        return session.get("owner_id"), session.get("started_at"), tuple(session.get("players", []))
-
-    def save_play_session_progress(self, sessions: State, identities: dict[str, tuple]) -> None:
-        """Save seen matches for sessions whose identity still matches ``identities``, keeping other changes."""
-        latest = self.load_play_sessions()
-        for key, updated in sessions.items():
-            current = latest.get(key)
-            if current and self.play_session_identity(current) == identities.get(key):
-                current["seen"] = list(updated.get("seen", []))
-                current["started_at"] = updated.get("started_at")
-        self.save_play_sessions(latest)
 
     def load_rank_states(self) -> State:
         return self._read(self.settings.rankstates_file)

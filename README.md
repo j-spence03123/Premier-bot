@@ -11,7 +11,7 @@ A Discord bot that tracks a VALORANT squad: auto-posted match cards, rank change
 - **Player stats**: `/rank`, `/player` history, and `/recent` scoreboards with a round-by-round strip.
 - **Premier tools**: `/schedule`, `/results`, `/mapresults`, `/scout` an opposing team, and `/lineup`.
 - **Playbooks**: browse strategies by map and side; import playbooks and lineups from Google Sheets.
-- **Sessions and recaps**: `/play` queue sessions, weekly recaps, scheduled queue reminders.
+- **Recaps and reminders**: weekly recaps and scheduled queue reminders.
 - **Account linking**: link a main account plus up to two smurfs per member.
 - **Update notes**: new entries in `UPDATES.md` are posted to each match feed channel the next time the bot starts.
 

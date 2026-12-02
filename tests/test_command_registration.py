@@ -25,7 +25,7 @@ async def test_command_cogs_preserve_all_slash_command_metadata(monkeypatch, com
 
     await install_command_cogs(temporary, command_context)
     commands_by_name = metadata(temporary.tree)
-    assert len(commands_by_name) == 34
+    assert len(commands_by_name) == 33
     assert {"recent", "matchfeed", "matchfeed_tone", "player", "playbook", "importlineup", "importplaybook",
             "registersmurf", "registeredusers"}.issubset(commands_by_name)
     agent_params = commands_by_name["agent"][1]

@@ -28,17 +28,16 @@ async def test_background_pollers_run_one_empty_cycle(monkeypatch):
         return Mock(wait_until_ready=AsyncMock(), is_closed=Mock(side_effect=[False, True]))
 
     empty = Mock(return_value={})
-    app = fake_app(state={name: empty for name in ("load_queue_schedules", "load_play_sessions", "load_matchfeeds",
+    app = fake_app(state={name: empty for name in ("load_queue_schedules", "load_matchfeeds",
                                                    "load_accounts", "load_rank_states")})
     bots = []
-    for worker in (background_tasks.QueueReminderWorker, background_tasks.PlaySessionWorker,
-                   background_tasks.MatchFeedWorker):
+    for worker in (background_tasks.QueueReminderWorker, background_tasks.MatchFeedWorker):
         bots.append(client())
         await worker(bots[-1], app).run()
     for bot in bots:
         bot.wait_until_ready.assert_awaited_once()
     # The match feed starts cycles 120 seconds apart, so it subtracts the time the cycle took.
-    assert [call.args[0] for call in sleep.await_args_list] == [60, 300, pytest.approx(120, abs=1)]
+    assert [call.args[0] for call in sleep.await_args_list] == [60, pytest.approx(120, abs=1)]
     app.api.cached.assert_not_awaited()
     app.images.play_match_image.assert_not_awaited()
 
@@ -169,41 +168,3 @@ async def test_weekly_recap_worker_prefetches_once_per_week_then_runs_the_recap(
     assert prefetch.await_args.kwargs["end"] == week_end
     assert run.await_count == 2
     assert run.await_args.kwargs["affinity"] == "eu" and run.await_args.kwargs["save_weekly_recaps"] is app.state.save_weekly_recaps
-
-
-@pytest.mark.asyncio
-async def test_play_session_marks_older_matches_seen_but_only_returns_new_ones():
-    async def api(path, ttl, **params):
-        return [{"meta": {"id": "old", "started_at": "2026-11-20T17:00:00Z"}},
-                {"meta": {"id": "new", "started_at": "2026-11-20T19:00:00Z"}},
-                {"meta": {"id": "posted", "started_at": "2026-11-20T19:30:00Z"}}]
-
-    worker = background_tasks.PlaySessionWorker(Mock(), fake_app(api=api))
-    session = {"players": [1], "started_at": "2026-11-20T18:00:00Z", "seen": ["posted"]}
-    tracked = worker.tracked_accounts(session, {"1": {"name": "Friend", "tag": "EUW"}, "2": {"name": "Other", "tag": "X"}})
-    assert list(tracked) == ["friend#euw"]
-
-    fresh = await worker.new_matches(session, tracked)
-
-    assert [match_id for match_id, _, region in fresh] == ["new"]
-    assert set(session["seen"]) == {"old", "new", "posted"}
-
-
-@pytest.mark.asyncio
-async def test_play_session_posts_only_matches_with_a_tracked_account():
-    detail = {"players": [{"name": "Friend", "tag": "EUW", "team_id": "Red"}, {"name": "Mate", "tag": "X", "team_id": "Red"},
-                          {"name": "Enemy", "tag": "Y", "team_id": "Blue"}]}
-    app = fake_app(cache=AsyncMock(return_value=detail))
-    channel = SimpleNamespace(send=AsyncMock())
-    worker = background_tasks.PlaySessionWorker(Mock(), app)
-
-    await worker.post_match(channel, "m1", "eu", {"friend#euw": ({"name": "Friend", "tag": "EUW"}, True)})
-
-    args, kwargs = app.images.play_match_image.await_args
-    assert [p["name"] for p in args[1]] == ["Friend", "Mate"]
-    assert [p["name"] for p in kwargs["summary_players"]] == ["Friend"]  # a smurf's recap focuses on the session
-    channel.send.assert_awaited_once()
-
-    app.images.play_match_image.reset_mock()
-    await worker.post_match(channel, "m1", "eu", {"nobody#x": ({"name": "Nobody", "tag": "X"}, False)})
-    app.images.play_match_image.assert_not_awaited()

@@ -29,12 +29,6 @@ class MatchesCog(commands.Cog):
     async def mapresults(self, interaction: discord.Interaction, map_name: str, limit: int=3):
         return await premier_handlers.mapresults(self.runtime, interaction, map_name, limit)
 
-    @app_commands.command(name='play', description='Start or stop tracking a Valorant queue session')
-    @app_commands.describe(action='Start tracking or stop your active session', players='Optional queued players, as @mentions')
-    @app_commands.choices(action=[app_commands.Choice(name='Start', value='start'), app_commands.Choice(name='Stop', value='stop')])
-    async def play_cmd(self, interaction: discord.Interaction, action: app_commands.Choice[str], players: str=''):
-        return await matchfeed_commands.play_cmd(self.runtime, interaction, action, players)
-
     @app_commands.command(name='matchfeed', description="Set this server's automatic Valorant match and rank report channel")
     @app_commands.default_permissions(administrator=True)
     @app_commands.describe(channel='Channel for match reports; leave blank to disable')

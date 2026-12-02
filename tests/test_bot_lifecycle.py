@@ -8,7 +8,7 @@ async def test_setup_starts_cogs_and_tasks_on_a_shared_session_and_close_stops_t
     try:
         assert len(client.cogs) == 6
         assert [task.get_name() for task in client._background_tasks] == [
-            "queue-reminders", "play-sessions", "match-feed", "weekly-recap"]
+            "queue-reminders", "match-feed", "weekly-recap"]
         assert client.app.http_session is client.http_session
         assert client.app.assets.session is client.http_session
     finally:
