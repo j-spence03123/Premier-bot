@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable, Iterable
+from typing import Any
 from urllib.parse import quote
 
 from services.errors import is_unexpected
@@ -10,17 +12,18 @@ from services.valorant_api import stored_matches_path
 logger = logging.getLogger(__name__)
 
 
-def match_detail_key(match_id):
+def match_detail_key(match_id: str) -> str:
     """Cache key for a match detail saved by cached_match_detail."""
     return f"matchdetail:{match_id}"
 
 
-async def cached_match_detail(cached, match_detail, match_id, region):
+async def cached_match_detail(cached: Callable[..., Awaitable[Any]], match_detail: Callable[..., Awaitable[Any]],
+                              match_id: str, region: str | None) -> Any:
     """Share completed match details across the feed and interactive commands."""
     return await cached(match_detail_key(match_id), 30 * 86400, lambda: match_detail(match_id, region))
 
 
-def peek_match_detail(cache, match_id):
+def peek_match_detail(cache: Any, match_id: str) -> Any:
     """Match details saved by cached_match_detail, without calling the API."""
     entry = cache.peek(match_detail_key(match_id))
     return entry.get("data") if isinstance(entry, dict) else None
@@ -29,8 +32,8 @@ def peek_match_detail(cache, match_id):
 class MatchHistoryService:
     """Retrieves match histories and details through injected API helpers."""
 
-    def __init__(self, cached_api, api, region, roster=(), team_id=None,
-                 team_name="", team_tag=""):
+    def __init__(self, cached_api: Callable[..., Awaitable[Any]], api: Callable[..., Awaitable[Any]], region: str,
+                 roster: Iterable[str] = (), team_id: str | None = None, team_name: str = "", team_tag: str = ""):
         self.cached_api = cached_api
         self.api = api
         self.region = region
@@ -39,12 +42,12 @@ class MatchHistoryService:
         self.team_name = team_name
         self.team_tag = team_tag
 
-    def team_path(self):
+    def team_path(self) -> str:
         if self.team_id:
             return f"/valorant/v1/premier/{self.team_id}"
         return f"/valorant/v1/premier/{quote(self.team_name)}/{quote(self.team_tag)}"
 
-    async def team_data(self):
+    async def team_data(self) -> Any:
         """Live roster lookup (v2), falling back to the v1 team index."""
         v2 = (
             f"/valorant/v2/premier/teams/{self.region}/{self.team_id}"
@@ -57,7 +60,7 @@ class MatchHistoryService:
             logger.info("Premier v2 team lookup failed (%s); trying the v1 team index", exc, exc_info=is_unexpected(exc))
             return await self.cached_api(self.team_path(), 3600)
 
-    async def team_members(self):
+    async def team_members(self) -> Any:
         try:
             team = await self.team_data()
         except Exception as exc:
@@ -73,12 +76,12 @@ class MatchHistoryService:
                 keys.add(f"{member['name']}#{member.get('tag', '')}".lower())
         return keys
 
-    async def history_from_players(self):
+    async def history_from_players(self) -> Any:
         """Collect and deduplicate match IDs from configured player histories."""
         if self.roster:
             found, error = {}, None
 
-            async def fetch_player(entry):
+            async def fetch_player(entry: str) -> Any:
                 name, _, tag = entry.rpartition("#")
                 return await self.cached_api(stored_matches_path(self.region, name.strip(), tag.strip()),
                                              600, mode="premier", size=20)
@@ -87,7 +90,7 @@ class MatchHistoryService:
                 *(fetch_player(entry) for entry in self.roster), return_exceptions=True
             )
             for items in results:
-                if isinstance(items, Exception):
+                if isinstance(items, BaseException):  # includes a cancelled fetch
                     error = items
                     continue
                 for item in items or []:
@@ -107,7 +110,7 @@ class MatchHistoryService:
             if member.get("puuid")
         ][:5]
 
-        async def fetch_player_matches(puuid):
+        async def fetch_player_matches(puuid: str) -> Any:
             return await self.cached_api(
                 f"/valorant/v4/by-puuid/matches/{self.region}/pc/{puuid}",
                 600, mode="premier", size=10,
@@ -118,7 +121,7 @@ class MatchHistoryService:
         )
         seen, last_error = {}, None
         for items in results:
-            if isinstance(items, Exception):
+            if isinstance(items, BaseException):  # includes a cancelled fetch
                 last_error = items
                 continue
             for item in items or []:
@@ -138,7 +141,7 @@ class MatchHistoryService:
             raise last_error
         return sorted(seen.values(), key=lambda match: match["started_at"] or "", reverse=True)
 
-    async def history(self):
+    async def history(self) -> list[dict[str, Any]]:
         try:
             data = await self.cached_api(self.team_path() + "/history", 600)
             matches = data.get("league_matches", []) if isinstance(data, dict) else data
@@ -149,5 +152,5 @@ class MatchHistoryService:
             logger.info("Premier team history unavailable (%s); using player histories", exc, exc_info=is_unexpected(exc))
         return await self.history_from_players()
 
-    async def match_detail(self, match_id, region=None):
+    async def match_detail(self, match_id: str, region: str | None = None) -> Any:
         return await self.api(f"/valorant/v4/match/{region or self.region}/{match_id}")

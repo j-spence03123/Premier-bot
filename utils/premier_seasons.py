@@ -1,7 +1,9 @@
 """Normalize Premier season API responses."""
 
+from typing import Any
 
-def extract_premier_seasons(data):
+
+def extract_premier_seasons(data: Any) -> list[dict[str, str]]:
     """Normalize the Premier seasons endpoint into newest-first {id, name} records."""
     source = data
     if isinstance(source, dict):
@@ -19,7 +21,7 @@ def extract_premier_seasons(data):
     for item in source:
         if not isinstance(item, dict):
             continue
-        nested = item.get("season") if isinstance(item.get("season"), dict) else {}
+        nested: dict[str, Any] = item["season"] if isinstance(item.get("season"), dict) else {}
         season_id = item.get("season_id") or item.get("id") or nested.get("id")
         if not season_id or str(season_id) in seen:
             continue

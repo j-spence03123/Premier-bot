@@ -1,9 +1,12 @@
 """Background workers: queue reminders, the match feed and the weekly recap."""
 
+from __future__ import annotations
+
 import asyncio
 import logging
 from copy import deepcopy
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfoNotFoundError
 
 import discord
@@ -13,6 +16,10 @@ from services.json_store import JsonStoreError
 from services.matchfeed_cycle import MatchFeedCycle
 from services.valorant_api import background_requests
 from utils.queue_schedule import next_queue_start
+
+if TYPE_CHECKING:
+    from app import App
+    from bot import BotClient
 
 logger = logging.getLogger(__name__)
 
@@ -29,18 +36,18 @@ class Worker:
     interval = 60
     subtract_runtime = False  # True: start cycles `interval` apart rather than sleeping `interval` after each
 
-    def __init__(self, client, app):
+    def __init__(self, client: BotClient, app: App):
         self.client = client
         self.app = app
 
-    def start(self):
+    def start(self) -> asyncio.Task:
         return asyncio.create_task(self.run(), name=self.name)
 
-    async def run(self):
+    async def run(self) -> None:
         with background_requests():  # commands go ahead of this worker's API requests
             await self._run()
 
-    async def _run(self):
+    async def _run(self) -> None:
         await self.client.wait_until_ready()
         loop = asyncio.get_running_loop()
         while not self.client.is_closed():
@@ -52,7 +59,7 @@ class Worker:
             elapsed = loop.time() - started if self.subtract_runtime else 0
             await asyncio.sleep(max(1, self.interval - elapsed))
 
-    async def run_once(self):
+    async def run_once(self) -> None:
         raise NotImplementedError
 
 
@@ -61,7 +68,7 @@ class QueueReminderWorker(Worker):
     name = "queue-reminders"
     interval = 60
 
-    async def run_once(self):
+    async def run_once(self) -> None:
         state = self.app.state
         now = datetime.now(timezone.utc)
         try:
@@ -90,7 +97,7 @@ class QueueReminderWorker(Worker):
             except JsonStoreError as exc:
                 logger.warning("Could not save queue reminder state: %s", exc)
 
-    async def send_reminder(self, guild_id, config, queue_start):
+    async def send_reminder(self, guild_id: str, config: dict[str, Any], queue_start: datetime) -> None:
         channel = await get_or_fetch_channel(self.client, int(config["channel_id"]))
         label = queue_start.strftime("%A %H:%M %Z")
         embed, picked_user_ids, lineup_file = await self.client.build_lineup_reminder(
@@ -113,7 +120,7 @@ class MatchFeedWorker(Worker):
     interval = MATCHFEED_POLL_SECONDS
     subtract_runtime = True
 
-    async def run_once(self):
+    async def run_once(self) -> None:
         state = self.app.state
         try:
             feeds = state.load_matchfeeds()
@@ -131,7 +138,7 @@ class WeeklyRecapWorker(Worker):
     name = "weekly-recap"
     interval = 60
 
-    async def run_once(self):
+    async def run_once(self) -> None:
         recap = self.app.weekly_recap
         await recap.prefetch_if_due(datetime.now(timezone.utc))
         await recap.post_due(self.client, datetime.now(timezone.utc))

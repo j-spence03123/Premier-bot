@@ -1,17 +1,20 @@
 """Discord member names, channel lookups and the queue reminder embed."""
+from collections.abc import Awaitable, Callable
+from typing import Any
+
 import discord
 
 from services.agents import pick_storage_key
 from utils.formatting import fmt_range
 
 
-async def get_or_fetch_channel(client: discord.Client, channel_id: int):
+async def get_or_fetch_channel(client: discord.Client, channel_id: int) -> Any:
     """A channel from the client's cache, or fetched from Discord (which raises discord.HTTPException on failure)."""
     return client.get_channel(channel_id) or await client.fetch_channel(channel_id)
 
 
-async def discord_display_name(guild, user_id, *, client):
-    member = guild.get_member(user_id) if guild else None
+async def discord_display_name(guild: discord.Guild | None, user_id: int, *, client: discord.Client) -> str:
+    member: discord.Member | discord.User | None = guild.get_member(user_id) if guild else None
     member = member or client.get_user(user_id)
     if member:
         return member.display_name
@@ -22,7 +25,8 @@ async def discord_display_name(guild, user_id, *, client):
             pass
     return 'Former server member'
 
-async def build_lineup_reminder(title, intro, guild=None, *, agents, display_name):
+async def build_lineup_reminder(title: str, intro: str, guild: discord.Guild | None = None, *, agents: Any,
+                                display_name: Callable[..., Awaitable[str]]) -> tuple[Any, list[int], Any]:
     """(embed, picked user IDs, lineup card file) for this week's map, or no card when there is no season."""
     embed = discord.Embed(title=title, description=intro, colour=16729685)
     week = agents.current_week()

@@ -31,8 +31,10 @@ sort = "cover"
 [tool.mypy]
 # Typed so far: the API client, cache, state files and their helpers. Add modules here as they gain hints.
 files = [
-    "config.py", "app.py", "utils/riot_id.py", "services/valorant_api.py", "services/cache.py",
-    "services/json_store.py", "services/bot_state.py", "services/errors.py", "services/matchfeed_cycle.py",
+    "config.py", "app.py", "utils/riot_id.py", "utils/formatting.py", "utils/queue_schedule.py",
+    "utils/premier_seasons.py", "services/valorant_api.py", "services/cache.py", "services/json_store.py",
+    "services/bot_state.py", "services/errors.py", "services/discord_helpers.py", "services/match_history.py",
+    "services/matchfeed.py", "services/clutch_store.py", "services/matchfeed_cycle.py", "services/background_tasks.py",
 ]
 follow_imports = "silent"
 ignore_missing_imports = true
@@ -40,6 +42,8 @@ check_untyped_defs = true
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["config", "utils.riot_id", "services.valorant_api", "services.cache", "services.json_store",
-          "services.bot_state", "services.errors"]
+module = ["config", "utils.riot_id", "utils.formatting", "utils.queue_schedule", "utils.premier_seasons",
+          "services.valorant_api", "services.cache", "services.json_store", "services.bot_state", "services.errors",
+          "services.discord_helpers", "services.match_history", "services.matchfeed", "services.clutch_store",
+          "services.matchfeed_cycle", "services.background_tasks"]
 disallow_untyped_defs = true

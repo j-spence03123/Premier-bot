@@ -1,11 +1,14 @@
 """One match feed poll: find new squad matches, post a card for each, then post rank changes."""
 
+from __future__ import annotations
+
 import io
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import discord
 
@@ -24,6 +27,9 @@ from utils.recap_tones import normalize_tone
 from utils.riot_id import riot_key
 from utils.stored_matches import parse_stored
 
+if TYPE_CHECKING:
+    from app import App
+
 logger = logging.getLogger(__name__)
 
 MATCHFEED_CACHE_SECONDS = 100
@@ -36,7 +42,7 @@ class FeedPost:
     """A match card to post in one server's feed channel."""
     guild_key: str
     feed: dict
-    channel: object
+    channel: Any          # the Discord text channel
     mentions: list        # Discord user IDs to ping
     team_id: str
     players: list         # linked players on the posted team that are in this server, with is_smurf set
@@ -62,7 +68,7 @@ class RankChange:
     context: str | None = None
 
     @property
-    def direction(self):
+    def direction(self) -> str:
         return "up" if self.to_id > self.from_id else "down"
 
 
@@ -75,7 +81,7 @@ def linked_accounts(accounts: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return linked
 
 
-def eligible_feeds(feeds, match_id, started):
+def eligible_feeds(feeds: dict[str, Any], match_id: str, started: datetime) -> list[tuple[str, dict[str, Any]]]:
     """(guild key, feed) pairs for feeds that were set up before the match started and haven't posted it."""
     eligible = []
     for guild_key, feed in feeds.items():
@@ -86,13 +92,13 @@ def eligible_feeds(feeds, match_id, started):
     return eligible
 
 
-def match_result(team_record):
+def match_result(team_record: dict[str, Any]) -> tuple[str, str]:
     """("won" or "lost", "13-7") for a team in a match detail's ``teams`` list."""
     rounds = team_record.get("rounds") or {}
     return ("won" if team_record.get("won") else "lost"), f"{rounds.get('won', 0)}-{rounds.get('lost', 0)}"
 
 
-def match_map_name(detail):
+def match_map_name(detail: dict[str, Any]) -> str:
     map_data = (detail.get("metadata") or {}).get("map") or {}
     return map_data.get("name", "Unknown") if isinstance(map_data, dict) else str(map_data)
 
@@ -100,18 +106,19 @@ def match_map_name(detail):
 class MatchFeedCycle:
     """State for a single poll, so each account's history is fetched once however many servers post."""
 
-    def __init__(self, client, app, feeds, accounts, rank_states, pacer=None):
+    def __init__(self, client: discord.Client, app: App, feeds: dict[str, Any], accounts: dict[str, Any],
+                 rank_states: dict[str, Any], pacer: RequestPacer | None = None):
         self.client = client
         self.app = app
         self.feeds = feeds
         self.rank_states = rank_states
         self.linked = linked_accounts(accounts)
         self.pacer = pacer or RequestPacer()
-        self.histories = {}       # riot key -> stored matches
-        self.rank_histories = {}  # riot key -> MMR history
-        self._members = {}        # (guild ID, user ID) -> member, or None when they aren't in the server
+        self.histories: dict[str, list] = {}       # riot key -> stored matches
+        self.rank_histories: dict[str, list] = {}  # riot key -> MMR history
+        self._members: dict[tuple[int, str], Any] = {}  # (guild ID, user ID) -> member, or None if not in the server
 
-    async def run(self):
+    async def run(self) -> None:
         candidates = await self.collect_candidates()
         for match_id, candidate in sorted(candidates.items(), key=lambda item: item[1]["started"]):
             await self.process_match(match_id, candidate)
@@ -124,21 +131,21 @@ class MatchFeedCycle:
             self.app.state.save_rank_states(self.rank_states)
 
     # ---------- API ----------
-    async def fetch(self, path, **params):
+    async def fetch(self, path: str, **params: Any) -> Any:
         """A cached HenrikDev response, pacing only the requests the cache can't answer."""
         if not self.app.api.is_cached(path, **params):
             await self.pacer.wait()
         return await self.app.api.cached(path, MATCHFEED_CACHE_SECONDS, **params)
 
-    def _account_path(self, build_path, key):
+    def _account_path(self, build_path: Callable[[str, str, str], str], key: str) -> str:
         account = self.linked[key]["account"]
         return build_path(account_region(account, self.app.settings.affinity), account["name"], account["tag"])
 
-    async def fetch_rank_history(self, key):
+    async def fetch_rank_history(self, key: str) -> list:
         history = await self.fetch(self._account_path(mmr_history_path, key))
         return history if isinstance(history, list) else []
 
-    async def load_rank_histories(self, players):
+    async def load_rank_histories(self, players: list[dict[str, Any]]) -> None:
         """Fetch MMR history for players not already looked up this poll; a failure leaves an empty history."""
         for player in players:
             key = riot_key(player)
@@ -151,7 +158,7 @@ class MatchFeedCycle:
                 self.rank_histories[key] = []
 
     # ---------- Finding matches ----------
-    async def collect_candidates(self):
+    async def collect_candidates(self) -> dict[str, dict[str, Any]]:
         """Recent matches of every linked account: ``{match_id: {"started", "region", "account_keys"}}``."""
         candidates: dict[str, dict[str, Any]] = {}
         for key, entry in self.linked.items():
@@ -174,7 +181,7 @@ class MatchFeedCycle:
                 candidate["account_keys"].add(key)
         return candidates
 
-    async def process_match(self, match_id, candidate):
+    async def process_match(self, match_id: str, candidate: dict[str, Any]) -> None:
         feeds = eligible_feeds(self.feeds, match_id, candidate["started"])
         if not feeds:
             return
@@ -201,7 +208,8 @@ class MatchFeedCycle:
             await self.post_match(match_id, candidate["started"], detail, posts)
 
     # ---------- Posting a match ----------
-    async def build_post(self, guild_key, feed, match_id, detail, team_groups):
+    async def build_post(self, guild_key: str, feed: dict[str, Any], match_id: str, detail: dict[str, Any],
+                         team_groups: dict[str, dict[str, Any]]) -> FeedPost | None:
         """What to post in one server, or None. Marks the match seen when the server has nobody in it.
 
         Returns None without marking it seen when the server or channel can't be reached, so it is retried.
@@ -255,7 +263,7 @@ class MatchFeedCycle:
             result_word=result_word, score=score, discord_names=discord_names, squad_members=squad_members,
         )
 
-    async def post_match(self, match_id, started, detail, posts):
+    async def post_match(self, match_id: str, started: datetime, detail: dict[str, Any], posts: list[FeedPost]) -> None:
         finished = started + timedelta(milliseconds=(detail.get("metadata") or {}).get("game_length_in_ms") or 0)
         map_name = match_map_name(detail)
         cards = {}  # servers that would get an identical card share one render (and one AI recap)
@@ -295,7 +303,7 @@ class MatchFeedCycle:
             self.mark_seen(post.guild_key, post.feed, match_id)
 
     # ---------- Rank changes ----------
-    async def check_ranks(self):
+    async def check_ranks(self) -> tuple[list[RankChange], dict[str, dict[str, Any]]]:
         """(rank changes to post, rank state updates to save) from every linked account's current rank."""
         changes, updates = [], {}
         for key, entry in self.linked.items():
@@ -312,7 +320,7 @@ class MatchFeedCycle:
                 updates[key] = update
         return changes, updates
 
-    async def check_rank(self, key, entry):
+    async def check_rank(self, key: str, entry: dict[str, Any]) -> tuple[RankChange | None, dict[str, Any] | None]:
         account = entry["account"]
         rank_data = await self.fetch(self._account_path(mmr_path, key))
         current = (rank_data.get("current") or {}) if isinstance(rank_data, dict) else {}
@@ -341,7 +349,7 @@ class MatchFeedCycle:
             updated["act"] = act_record
         return change, (updated if updated != previous else None)
 
-    async def rank_change_context(self, key, change, act_record):
+    async def rank_change_context(self, key: str, change: RankChange, act_record: Any) -> tuple[str | None, Any]:
         """The card's context line, e.g. "After a 13–8 win on Bind · Second time in Platinum this act",
         and the act record updated with this rank-up."""
         match_text = match_context(self.histories.get(key), change.direction, datetime.now(timezone.utc),
@@ -353,7 +361,7 @@ class MatchFeedCycle:
             count, act_record = count_rank_entry(act_record, history, change.to_id)
         return rank_card_context(match_text, count, change.to_name), act_record
 
-    async def post_rank_change(self, change):
+    async def post_rank_change(self, change: RankChange) -> None:
         try:
             card = await self.app.images.rank_change_image(
                 change.name, change.from_id, change.from_name, change.to_id, change.to_name, change.direction,
@@ -384,14 +392,14 @@ class MatchFeedCycle:
                 logger.warning("Could not post rank change for %s in guild %s: %s", change.name, guild_key, exc)
 
     # ---------- Discord and feed state ----------
-    async def feed_channel(self, guild_key, feed):
+    async def feed_channel(self, guild_key: str, feed: dict[str, Any]) -> Any:
         try:
             return await get_or_fetch_channel(self.client, int(feed["channel_id"]))
         except discord.HTTPException as exc:
             logger.warning("Could not resolve match feed channel for guild %s: %s", guild_key, exc)
             return None
 
-    async def guild_member(self, guild, user_id):
+    async def guild_member(self, guild: Any, user_id: str) -> Any:
         """The server member for a linked user, or None if they aren't in that server."""
         cache_key = (guild.id, user_id)
         if cache_key not in self._members:
@@ -407,6 +415,6 @@ class MatchFeedCycle:
             self._members[cache_key] = member
         return self._members[cache_key]
 
-    def mark_seen(self, guild_key, feed, match_id):
+    def mark_seen(self, guild_key: str, feed: dict[str, Any], match_id: str) -> None:
         feed["seen"] = (list(feed.get("seen", [])) + [str(match_id)])[-SEEN_LIMIT:]
         self.app.state.save_matchfeed_progress(self.feeds, guild_key)
