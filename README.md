@@ -54,10 +54,11 @@ Set these in `.env` or the process environment. See `.env.example`.
 | `ANTHROPIC_API_KEY` | | | Claude writes match recaps (paid) |
 | `RECAP_PROVIDER` | | `claude` | `claude` or `groq` for match recaps |
 | `CLAUDE_RECAP_MODEL` | | `claude-sonnet-5-5` | Claude model for match recaps |
-| `CLAUDE_RECAP_EFFORT` | | `medium` | `low`, `medium` or `high`; higher costs more |
+| `CLAUDE_RECAP_EFFORT` | | `medium` | `low`, `medium`, `high`, `xhigh` or `max`; higher costs more |
 | `GROQ_API_KEY` | | | Weekly summaries, and match recaps when Claude is off or unavailable |
 | `GROQ_MODEL` | | `qwen/qwen3.8-27b` | Model for weekly summaries |
 | `GROQ_RECAP_MODEL` | | `openai/gpt-oss-120b` | Model for match feed recaps when Groq writes them |
+| `DATA_DIR` | | working directory | Folder for state files, the cache and downloaded icons |
 
 ## Folder structure
 
@@ -75,4 +76,6 @@ docs/images/    README screenshots
 tests/          pytest suite
 ```
 
-Runtime state (`accounts.json`, `cache.json`, `matchfeeds.json`, …) is written to the working directory and is git-ignored.
+Runtime state (`accounts.json`, `matchfeeds.json`, …) and the API cache (`cache.sqlite3`) are written to `DATA_DIR`
+(the working directory by default) and are git-ignored. The bot checks the settings at startup and stops with a
+message naming any invalid value.
