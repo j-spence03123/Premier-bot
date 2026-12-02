@@ -9,6 +9,9 @@ The bot posts new entries here to every match feed channel the next time it star
 - On its very first run the bot posts only the newest entry, so older history is never spammed.
 -->
 
+## 2026-12-02 b
+Split second half and OT on `/recent`.
+
 ## 2026-12-02
 Updated all UI elements.
 
