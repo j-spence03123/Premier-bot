@@ -1,11 +1,15 @@
-"""HenrikDev VALORANT API client with bounded concurrency and retries."""
+"""HenrikDev VALORANT API client with a shared rate limit, bounded concurrency and retries."""
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import heapq
+import itertools
 import json
 import logging
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -18,6 +22,82 @@ logger = logging.getLogger(__name__)
 
 # Seconds between real HenrikDev requests in background scans, to stay under the basic key's rate limit.
 REQUEST_PACING_SECONDS = 2.3
+# Requests allowed at once before the rate limit spaces them out. With one request per REQUEST_PACING_SECONDS,
+# no 60-second window can see more than RATE_LIMIT_BURST + 60 / 2.3 = 30 requests, the basic key's limit.
+RATE_LIMIT_BURST = 4
+
+_background_requests: contextvars.ContextVar[bool] = contextvars.ContextVar("background_requests", default=False)
+
+
+@contextmanager
+def background_requests() -> Iterator[None]:
+    """Mark HenrikDev requests made inside this block (and tasks it starts) as background work.
+
+    While requests are waiting for the rate limit, commands people are waiting on go first.
+    """
+    token = _background_requests.set(True)
+    try:
+        yield
+    finally:
+        _background_requests.reset(token)
+
+
+class RateLimiter:
+    """A token bucket: ``burst`` requests at once, then one more every ``interval`` seconds.
+
+    Waiting requests are released in priority order (interactive before background), oldest first.
+    """
+
+    def __init__(self, interval: float = REQUEST_PACING_SECONDS, burst: int = RATE_LIMIT_BURST):
+        self.interval = interval
+        self.burst = burst
+        self._tokens = float(burst)
+        self._updated: float | None = None
+        self._paused_until = 0.0
+        self._waiters: list[tuple[int, int, asyncio.Future]] = []
+        self._order = itertools.count()
+        self._dispatcher: asyncio.Task | None = None
+
+    def _refill(self, now: float) -> None:
+        if self._updated is not None:
+            self._tokens = min(float(self.burst), self._tokens + (now - self._updated) / self.interval)
+        self._updated = now
+
+    def _delay(self, now: float) -> float:
+        self._refill(now)
+        token_delay = 0.0 if self._tokens >= 1 else (1 - self._tokens) * self.interval
+        return max(self._paused_until - now, token_delay, 0.0)
+
+    async def acquire(self, background: bool = False) -> None:
+        loop = asyncio.get_running_loop()
+        if not self._waiters and self._delay(loop.time()) == 0:
+            self._tokens -= 1
+            return
+        future = loop.create_future()
+        heapq.heappush(self._waiters, (1 if background else 0, next(self._order), future))
+        if self._dispatcher is None or self._dispatcher.done():
+            self._dispatcher = loop.create_task(self._dispatch(), name="henrik-rate-limit")
+        await future
+
+    async def _dispatch(self) -> None:
+        loop = asyncio.get_running_loop()
+        while self._waiters:
+            delay = self._delay(loop.time())
+            if delay > 0:
+                await asyncio.sleep(delay)
+                continue
+            _, _, future = heapq.heappop(self._waiters)
+            if future.done():  # its request was cancelled while waiting
+                continue
+            self._tokens -= 1
+            future.set_result(None)
+
+    def pause(self, seconds: float) -> None:
+        """Stop releasing requests for ``seconds``, e.g. after the API answers 429 Too Many Requests."""
+        now = asyncio.get_running_loop().time()
+        self._refill(now)
+        self._tokens = min(self._tokens, 0.0)
+        self._paused_until = max(self._paused_until, now + seconds)
 
 
 class ValorantAPIError(RuntimeError):
@@ -73,10 +153,12 @@ class RequestPacer:
 
 
 class HenrikDevClient:
-    def __init__(self, base_url: str, api_key: str, max_concurrency: int = 3, max_attempts: int = 3):
+    def __init__(self, base_url: str, api_key: str, max_concurrency: int = 3, max_attempts: int = 3,
+                 rate_limiter: RateLimiter | None = None):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.max_attempts = max_attempts
+        self.rate_limiter = rate_limiter or RateLimiter()
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._session: aiohttp.ClientSession | None = None
 
@@ -90,6 +172,7 @@ class HenrikDevClient:
 
         for attempt in range(self.max_attempts):
             retry_delay = None
+            await self.rate_limiter.acquire(background=_background_requests.get())
             try:
                 async with self._semaphore:
                     async with self._session.get(
@@ -102,11 +185,14 @@ class HenrikDevClient:
                         except (aiohttp.ContentTypeError, ValueError):
                             body = await response.text()
 
-                        if response.status == 429 and attempt + 1 < self.max_attempts:
+                        if response.status == 429:
                             try:
-                                retry_delay = max(0.0, min(float(response.headers.get("Retry-After", "1")), 30.0))
+                                wait = max(0.0, min(float(response.headers.get("Retry-After", "1")), 30.0))
                             except ValueError:
-                                retry_delay = 1.0
+                                wait = 1.0
+                            self.rate_limiter.pause(wait)  # hold every request, not just this one
+                        if response.status == 429 and attempt + 1 < self.max_attempts:
+                            retry_delay = 0.0  # the rate limiter waits out Retry-After
                         elif response.status in (500, 502, 503, 504) and attempt + 1 < self.max_attempts:
                             retry_delay = min(0.5 * (2 ** attempt), 4.0)
                         elif response.status != 200:
@@ -127,7 +213,8 @@ class HenrikDevClient:
             if retry_delay is not None:
                 logger.warning("Retrying VALORANT API request after %.1fs (attempt %d/%d)",
                                retry_delay, attempt + 2, self.max_attempts)
-                await asyncio.sleep(retry_delay)
+                if retry_delay:
+                    await asyncio.sleep(retry_delay)
 
         raise RuntimeError("VALORANT API request exhausted retries")
 

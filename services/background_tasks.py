@@ -12,6 +12,7 @@ from services import weekly_recap, weekly_stats
 from services.discord_helpers import get_or_fetch_channel
 from services.json_store import JsonStoreError
 from services.matchfeed_cycle import MatchFeedCycle
+from services.valorant_api import background_requests
 from utils.queue_schedule import next_queue_start
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,10 @@ class Worker:
         return asyncio.create_task(self.run(), name=self.name)
 
     async def run(self):
+        with background_requests():  # commands go ahead of this worker's API requests
+            await self._run()
+
+    async def _run(self):
         await self.client.wait_until_ready()
         loop = asyncio.get_running_loop()
         while not self.client.is_closed():
