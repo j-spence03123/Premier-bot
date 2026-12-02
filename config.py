@@ -1,6 +1,7 @@
 """Application settings loaded from the process environment or a local .env file."""
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -49,14 +50,15 @@ class Settings:
     competitive_maps: tuple[str, ...]
 
 
-def load_settings(environ=None) -> Settings:
-    """Read settings, reporting all missing required variables at once."""
+def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
+    """Read settings, reporting all missing or invalid variables at once."""
     if environ is None:
         load_dotenv()
         environ = os.environ
+    source = environ
 
-    def value(name, default=""):
-        return (environ.get(name) or "").strip() or default
+    def value(name: str, default: str = "") -> str:
+        return (source.get(name) or "").strip() or default
 
     discord_token = value("DISCORD_TOKEN")
     henrik_api_key = value("HENRIK_API_KEY")

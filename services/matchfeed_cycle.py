@@ -5,6 +5,7 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import discord
 
@@ -65,9 +66,9 @@ class RankChange:
         return "up" if self.to_id > self.from_id else "down"
 
 
-def linked_accounts(accounts):
+def linked_accounts(accounts: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Linked accounts by riot key: ``{"account", "user_ids", "is_smurf"}``, merging an account linked twice."""
-    linked = {}
+    linked: dict[str, dict[str, Any]] = {}
     for user_id, account, smurf in iter_linked_accounts(accounts):
         entry = linked.setdefault(riot_key(account), {"account": account, "user_ids": set(), "is_smurf": smurf})
         entry["user_ids"].add(user_id)
@@ -152,7 +153,7 @@ class MatchFeedCycle:
     # ---------- Finding matches ----------
     async def collect_candidates(self):
         """Recent matches of every linked account: ``{match_id: {"started", "region", "account_keys"}}``."""
-        candidates = {}
+        candidates: dict[str, dict[str, Any]] = {}
         for key, entry in self.linked.items():
             account = entry["account"]
             try:
@@ -217,7 +218,9 @@ class MatchFeedCycle:
 
         teams = []
         for team_id, group in team_groups.items():
-            mentions, member_ids, discord_names = [], {}, {}
+            mentions: list[str] = []
+            member_ids: dict[str, str] = {}
+            discord_names: dict[str, str] = {}
             for key in group["account_keys"]:
                 for user_id in sorted(self.linked[key]["user_ids"]):
                     member = await self.guild_member(guild, user_id)

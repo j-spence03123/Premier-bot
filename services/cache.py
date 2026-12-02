@@ -5,16 +5,20 @@ import json
 import logging
 import sqlite3
 import time
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 SAVE_DELAY_SECONDS = 0.3  # batch changes made close together into one write
 
+Entry = dict[str, Any]  # {"t": saved at, "ttl": seconds or None, "data": the cached value}
+
 
 class _KeyLock:
-    def __init__(self):
+    def __init__(self) -> None:
         self.lock = asyncio.Lock()
         self.users = 0
 
@@ -27,17 +31,18 @@ class SqliteCache:
     On first start, entries from the old ``cache.json`` (``legacy_path``) are imported.
     """
 
-    def __init__(self, path, legacy_path=None, stale_retention=30 * 86400, cleanup_interval=6 * 3600):
+    def __init__(self, path: str | Path, legacy_path: str | Path | None = None, stale_retention: float = 30 * 86400,
+                 cleanup_interval: float = 6 * 3600):
         self.path = Path(path)
         self.legacy_path = Path(legacy_path) if legacy_path else None
         self.stale_retention = stale_retention
         self.cleanup_interval = cleanup_interval
-        self.entries = {}
-        self._locks = {}
-        self._dirty = set()    # keys to write
-        self._deleted = set()  # keys to remove
-        self._save_task = None
-        self._last_cleanup = 0
+        self.entries: dict[str, Entry] = {}
+        self._locks: dict[str, _KeyLock] = {}
+        self._dirty: set[str] = set()    # keys to write
+        self._deleted: set[str] = set()  # keys to remove
+        self._save_task: asyncio.Task | None = None
+        self._last_cleanup = 0.0
         self._db = self._open()
         if self._db is not None:
             self._load()
@@ -50,7 +55,7 @@ class SqliteCache:
         )
 
     # ---------- Disk ----------
-    def _connect(self):
+    def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.path, check_same_thread=False)  # writes run in a worker thread, one at a time
         db.execute("PRAGMA journal_mode=WAL")
@@ -59,7 +64,7 @@ class SqliteCache:
         db.execute("SELECT count(*) FROM entries").fetchone()  # fails here if the file is corrupt
         return db
 
-    def _open(self):
+    def _open(self) -> sqlite3.Connection | None:
         try:
             return self._connect()
         except sqlite3.DatabaseError as exc:
@@ -76,7 +81,8 @@ class SqliteCache:
             logger.error("Could not open cache database %s; disk writes disabled: %s", self.path, exc)
         return None
 
-    def _load(self):
+    def _load(self) -> None:
+        assert self._db is not None
         skipped = 0
         for key, t, ttl, data in self._db.execute("SELECT key, t, ttl, data FROM entries"):
             try:
@@ -87,7 +93,7 @@ class SqliteCache:
             logger.warning("Skipped %d unreadable cache entries", skipped)
         logger.info("Loaded %d cache entries from %s", len(self.entries), self.path)
 
-    def _import_legacy(self):
+    def _import_legacy(self) -> None:
         """Copy entries from the old JSON cache once, then rename it so it is kept but not read again."""
         if self.entries or self.legacy_path is None or not self.legacy_path.exists():
             return
@@ -110,22 +116,23 @@ class SqliteCache:
         logger.info("Imported %d entries from %s", len(valid), self.legacy_path)
 
     @staticmethod
-    def _serialise(entries):
+    def _serialise(entries: dict[str, Entry]) -> list[tuple]:
         return [(key, entry["t"], entry["ttl"], json.dumps(entry["data"], separators=(",", ":")))
                 for key, entry in entries.items()]
 
-    def _write(self, rows, deleted):
+    def _write(self, rows: list[tuple], deleted: Iterable[str]) -> None:
+        assert self._db is not None
         with self._db:  # one transaction
             if rows:
                 self._db.executemany("INSERT OR REPLACE INTO entries (key, t, ttl, data) VALUES (?, ?, ?, ?)", rows)
             if deleted:
                 self._db.executemany("DELETE FROM entries WHERE key = ?", [(key,) for key in deleted])
 
-    def _schedule_save(self):
+    def _schedule_save(self) -> None:
         if self._db is not None and (self._save_task is None or self._save_task.done()):
             self._save_task = asyncio.create_task(self._flush())
 
-    async def _flush(self):
+    async def _flush(self) -> None:
         await asyncio.sleep(SAVE_DELAY_SECONDS)
         loop = asyncio.get_running_loop()
         while self._dirty or self._deleted:
@@ -142,13 +149,13 @@ class SqliteCache:
                 self._deleted |= deleted - self._dirty
                 return
 
-    def _set(self, key, entry):
+    def _set(self, key: str, entry: Entry) -> None:
         self.entries[key] = entry
         self._dirty.add(key)
         self._deleted.discard(key)
         self._schedule_save()
 
-    def _delete(self, keys):
+    def _delete(self, keys: list[str]) -> None:
         for key in keys:
             del self.entries[key]
             self._deleted.add(key)
@@ -156,12 +163,12 @@ class SqliteCache:
         if keys:
             self._schedule_save()
 
-    async def flush_pending(self):
+    async def flush_pending(self) -> None:
         task = self._save_task
         if task is not None and not task.done():
             await task
 
-    async def close(self):
+    async def close(self) -> None:
         """Write pending changes and close the database."""
         await self.flush_pending()
         if self._db is not None:
@@ -173,10 +180,10 @@ class SqliteCache:
 
     # ---------- Entries ----------
     @staticmethod
-    def _entry_is_valid(entry):
+    def _entry_is_valid(entry: Any) -> bool:
         return isinstance(entry, dict) and "t" in entry and "ttl" in entry and "data" in entry
 
-    def _is_fresh(self, entry, now):
+    def _is_fresh(self, entry: Any, now: float) -> bool:
         if not self._entry_is_valid(entry):
             return False
         if entry["ttl"] is None:
@@ -186,7 +193,7 @@ class SqliteCache:
         except (TypeError, ValueError):
             return False
 
-    def _prune_expired(self, now):
+    def _prune_expired(self, now: float) -> int:
         if now - self._last_cleanup < self.cleanup_interval:
             return 0
         self._last_cleanup = now
@@ -205,7 +212,7 @@ class SqliteCache:
             logger.info("Pruned %d expired cache entries", len(expired_keys))
         return len(expired_keys)
 
-    async def get(self, key, ttl, fetch):
+    async def get(self, key: str, ttl: float | None, fetch: Callable[[], Awaitable[Any]]) -> Any:
         """The cached value for ``key`` if younger than ``ttl`` seconds; otherwise ``await fetch()`` and save it.
 
         Concurrent callers for one key share a single fetch. If the fetch fails, an expired value is returned
@@ -221,12 +228,12 @@ class SqliteCache:
         try:
             async with keyed_lock.lock:
                 hit = self.entries.get(key)
-                if self._is_fresh(hit, time.time()):
+                if hit is not None and self._is_fresh(hit, time.time()):
                     return hit["data"]
                 try:
                     data = await fetch()
                 except Exception as exc:
-                    if self._entry_is_valid(hit):
+                    if hit is not None and self._entry_is_valid(hit):
                         logger.warning("Serving stale cache data after refresh failed (%s)", type(exc).__name__)
                         return hit["data"]
                     raise
@@ -237,21 +244,21 @@ class SqliteCache:
             if keyed_lock.users == 0 and self._locks.get(key) is keyed_lock:
                 del self._locks[key]
 
-    def is_fresh(self, key):
+    def is_fresh(self, key: str) -> bool:
         """True when ``get`` would return this key from cache without fetching."""
         return self._is_fresh(self.entries.get(key), time.time())
 
-    def peek(self, key):
+    def peek(self, key: str) -> Entry | None:
         """Return a cache entry without fetching; used for freshness diagnostics."""
         return self.entries.get(key)
 
-    def clear_expiring(self):
+    def clear_expiring(self) -> int:
         """For /clearcache: remove everything except permanent entries."""
         keys = [key for key, entry in self.entries.items() if self._entry_is_valid(entry) and entry["ttl"] is not None]
         self._delete(keys)
         return len(keys)
 
-    def stats(self):
+    def stats(self) -> dict[str, Any]:
         permanent = expiring = malformed = 0
         for entry in self.entries.values():
             if not self._entry_is_valid(entry):

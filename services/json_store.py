@@ -6,6 +6,7 @@ import logging
 import os
 import tempfile
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -14,7 +15,7 @@ class JsonStoreError(RuntimeError):
     """A JSON state file is unreadable or cannot be persisted safely."""
 
 
-def read_json(path, default):
+def read_json(path: str | Path, default: Any) -> Any:
     """Read a JSON file, returning a fresh default only when it is absent.
 
     Malformed or structurally unexpected files raise instead of being treated
@@ -43,7 +44,7 @@ def read_json(path, default):
     return data
 
 
-def write_json(path, data, indent=1):
+def write_json(path: str | Path, data: Any, indent: int = 1) -> None:
     """Atomically replace a JSON file after fully serializing its new value."""
     path = Path(path)
     try:

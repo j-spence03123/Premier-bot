@@ -5,7 +5,7 @@ from services.agents import pick_storage_key
 from utils.formatting import fmt_range
 
 
-async def get_or_fetch_channel(client, channel_id):
+async def get_or_fetch_channel(client: discord.Client, channel_id: int):
     """A channel from the client's cache, or fetched from Discord (which raises discord.HTTPException on failure)."""
     return client.get_channel(channel_id) or await client.fetch_channel(channel_id)
 

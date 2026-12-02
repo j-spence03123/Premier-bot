@@ -34,7 +34,8 @@ Development checks (same as CI):
 ```bash
 pip install -r requirements-dev.txt
 python -m ruff check .
-python -m pytest -q
+python -m pytest -q --cov    # fails below the coverage floor in pyproject.toml
+python -m mypy               # type-checks the modules listed in pyproject.toml
 ```
 
 ## Environment variables
@@ -74,6 +75,7 @@ models/         Data models (playbooks)
 assets/fonts/   Bundled Roboto, Lora and Noto Sans SC fonts (SIL OFL 1.1)
 docs/images/    README screenshots
 tests/          pytest suite
+pyproject.toml  ruff, pytest, coverage and mypy settings
 ```
 
 Runtime state (`accounts.json`, `matchfeeds.json`, …) and the API cache (`cache.sqlite3`) are written to `DATA_DIR`

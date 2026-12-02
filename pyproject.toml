@@ -18,3 +18,28 @@ known-first-party = ["app", "bot", "commands", "config", "graphics", "models", "
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["app", "bot", "config", "commands", "graphics", "models", "services", "utils"]
+
+[tool.coverage.report]
+# CI fails if coverage drops below this; raise it as tests are added.
+fail_under = 75
+skip_covered = true
+sort = "cover"
+
+[tool.mypy]
+# Typed so far: the API client, cache, state files and their helpers. Add modules here as they gain hints.
+files = [
+    "config.py", "app.py", "utils/riot_id.py", "services/valorant_api.py", "services/cache.py",
+    "services/json_store.py", "services/bot_state.py", "services/errors.py", "services/matchfeed_cycle.py",
+]
+follow_imports = "silent"
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["config", "utils.riot_id", "services.valorant_api", "services.cache", "services.json_store",
+          "services.bot_state", "services.errors"]
+disallow_untyped_defs = true
