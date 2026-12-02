@@ -9,16 +9,19 @@ from services.valorant_api import stored_matches_path
 logger = logging.getLogger(__name__)
 
 
+def match_detail_key(match_id):
+    """Cache key for a match detail saved by cached_match_detail."""
+    return f"matchdetail:{match_id}"
+
+
 async def cached_match_detail(cached, match_detail, match_id, region):
     """Share completed match details across the feed and interactive commands."""
-    return await cached(
-        f"matchdetail:{match_id}", 30 * 86400, lambda: match_detail(match_id, region),
-    )
+    return await cached(match_detail_key(match_id), 30 * 86400, lambda: match_detail(match_id, region))
 
 
 def peek_match_detail(cache, match_id):
     """Match details saved by cached_match_detail, without calling the API."""
-    entry = cache.peek(f"matchdetail:{match_id}")
+    entry = cache.peek(match_detail_key(match_id))
     return entry.get("data") if isinstance(entry, dict) else None
 
 

@@ -72,6 +72,21 @@ class BotState:
         self.save_matchfeeds(latest)
         return True
 
+    @staticmethod
+    def play_session_identity(session):
+        """What makes a /play session the same session, so progress isn't saved onto a restarted one."""
+        return session.get("owner_id"), session.get("started_at"), tuple(session.get("players", []))
+
+    def save_play_session_progress(self, sessions, identities):
+        """Save seen matches for sessions whose identity still matches ``identities``, keeping other changes."""
+        latest = self.load_play_sessions()
+        for key, updated in sessions.items():
+            current = latest.get(key)
+            if current and self.play_session_identity(current) == identities.get(key):
+                current["seen"] = list(updated.get("seen", []))
+                current["started_at"] = updated.get("started_at")
+        self.save_play_sessions(latest)
+
     def load_rank_states(self):
         return self._read(self.settings.rankstates_file)
 
@@ -101,6 +116,18 @@ class BotState:
 
     def save_queue_schedules(self, value):
         write_json(self.settings.queue_schedule_file, value, indent=2)
+
+    def save_queue_reminder_dates(self, updated, original):
+        """Save each server's last reminder date unless an admin changed its schedule since ``original``."""
+        def schedule(config):
+            return {key: value for key, value in config.items() if key != "last_reminder_date"}
+
+        latest = self.load_queue_schedules()
+        for guild_id, config in updated.items():
+            before, current = original.get(guild_id), latest.get(guild_id)
+            if before and current and schedule(before) == schedule(current):
+                current["last_reminder_date"] = config.get("last_reminder_date")
+        self.save_queue_schedules(latest)
 
     def load_agents(self):
         return self._read(self.settings.agents_file)

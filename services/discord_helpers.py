@@ -1,8 +1,13 @@
-"""Discord member names and the queue reminder embed."""
+"""Discord member names, channel lookups and the queue reminder embed."""
 import discord
 
 from services.agents import pick_storage_key
 from utils.formatting import fmt_range
+
+
+async def get_or_fetch_channel(client, channel_id):
+    """A channel from the client's cache, or fetched from Discord (which raises discord.HTTPException on failure)."""
+    return client.get_channel(channel_id) or await client.fetch_channel(channel_id)
 
 
 async def discord_display_name(guild, user_id, *, client):

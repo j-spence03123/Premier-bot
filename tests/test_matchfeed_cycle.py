@@ -1,0 +1,223 @@
+from datetime import datetime, timezone
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import discord
+import pytest
+
+from services import matchfeed_cycle
+from services.matchfeed_cycle import MatchFeedCycle, RankChange, eligible_feeds, linked_accounts, match_result
+
+STARTED = datetime(2026, 11, 20, 18, tzinfo=timezone.utc)
+
+
+def player(name, team, puuid=None):
+    return {"name": name, "tag": "EU", "team_id": team, "puuid": puuid or name.lower()}
+
+
+def make_cycle(*, accounts=None, feeds=None, rank_states=None, guild=None, channel=None, api=None, is_cached=False,
+               play_match_image=None):
+    guild = guild if guild is not None else SimpleNamespace(id=1, get_member=Mock(return_value=SimpleNamespace(
+        display_name="Member")))
+    channel = channel or SimpleNamespace(send=AsyncMock())
+    client = Mock(get_guild=Mock(return_value=guild), get_channel=Mock(return_value=channel))
+    app = SimpleNamespace(
+        settings=SimpleNamespace(affinity="eu"),
+        state=SimpleNamespace(save_matchfeed_progress=Mock(), save_rank_states=Mock()),
+        api=SimpleNamespace(cached=api or AsyncMock(return_value=[]), is_cached=Mock(return_value=is_cached)),
+        cache=SimpleNamespace(get=AsyncMock(), is_fresh=Mock(return_value=False)),
+        history=SimpleNamespace(match_detail=AsyncMock()),
+        images=SimpleNamespace(play_match_image=play_match_image or AsyncMock(
+            return_value=SimpleNamespace(fp=BytesIO(b"card"))), rank_change_image=AsyncMock()),
+        record_clutches=Mock(),
+    )
+    pacer = SimpleNamespace(wait=AsyncMock())
+    accounts = accounts if accounts is not None else {"1": {"name": "Alice", "tag": "EU"}}
+    feeds = feeds if feeds is not None else {"1": {"channel_id": 2, "started_at": "2026-11-01T00:00:00Z"}}
+    return MatchFeedCycle(client, app, feeds, accounts, rank_states or {}, pacer=pacer)
+
+
+def test_an_account_linked_by_two_members_is_one_entry_with_both_user_ids():
+    accounts = {"1": {"name": "Alice", "tag": "EU"}, "2": {"name": "Bob", "tag": "EU",
+                                                          "smurfs": [{"name": "ALICE", "tag": "eu"}]}}
+    linked = linked_accounts(accounts)
+    assert set(linked) == {"alice#eu", "bob#eu"}
+    assert linked["alice#eu"]["user_ids"] == {"1", "2"}
+
+
+def test_eligible_feeds_skip_posted_matches_and_feeds_set_up_after_the_match():
+    feeds = {
+        "posted": {"started_at": "2026-11-01T00:00:00Z", "seen": ["m1"]},
+        "later": {"started_at": "2026-11-21T00:00:00Z"},
+        "unset": {},
+        "ready": {"started_at": "2026-11-01T00:00:00Z", "seen": ["other"]},
+    }
+    assert [key for key, _ in eligible_feeds(feeds, "m1", STARTED)] == ["ready"]
+
+
+def test_match_result_reads_the_team_record():
+    assert match_result({"won": True, "rounds": {"won": 13, "lost": 7}}) == ("won", "13-7")
+    assert match_result({}) == ("lost", "0-0")
+
+
+def test_rank_change_direction():
+    change = RankChange("a#eu", ["1"], "A", 15, "Plat 1", 14, "Gold 3", 10, 80, -18)
+    assert change.direction == "down"
+
+
+@pytest.mark.asyncio
+async def test_fetch_waits_for_the_pacer_only_when_the_cache_cannot_answer():
+    cycle = make_cycle(is_cached=True)
+    await cycle.fetch("/path", size=10)
+    cycle.pacer.wait.assert_not_awaited()
+    cycle.app.api.cached.assert_awaited_once_with("/path", matchfeed_cycle.MATCHFEED_CACHE_SECONDS, size=10)
+
+    cycle.app.api.is_cached.return_value = False
+    await cycle.fetch("/path")
+    cycle.pacer.wait.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_collect_candidates_merges_matches_shared_by_two_accounts_and_survives_a_failed_history():
+    histories = {
+        "Alice": [{"meta": {"id": "m1", "started_at": "2026-11-20T18:00:00Z"}}, {"meta": {"id": None}}],
+        "Bob": [{"meta": {"id": "m1", "started_at": "2026-11-20T18:00:00Z"}}],
+    }
+
+    async def api(path, ttl, **params):
+        name = path.split("/")[-2]
+        if name == "Carol":
+            raise RuntimeError("API down")
+        return histories[name]
+
+    cycle = make_cycle(api=api, accounts={str(i): {"name": name, "tag": "EU"}
+                                          for i, name in enumerate(["Alice", "Bob", "Carol"])})
+    candidates = await cycle.collect_candidates()
+    assert list(candidates) == ["m1"]
+    assert candidates["m1"]["account_keys"] == {"alice#eu", "bob#eu"}
+    assert candidates["m1"]["started"] == STARTED and candidates["m1"]["region"] == "eu"
+    assert cycle.histories["carol#eu"] == []
+
+
+@pytest.mark.asyncio
+async def test_build_post_picks_the_side_with_more_linked_players():
+    accounts = {"1": {"name": "Alice", "tag": "EU"}, "2": {"name": "Bob", "tag": "EU"}, "3": {"name": "Cat", "tag": "EU"}}
+    cycle = make_cycle(accounts=accounts)
+    players = [player("Alice", "Red"), player("Bob", "Blue"), player("Cat", "Blue"), player("Stranger", "Blue")]
+    detail = {"players": players, "teams": [{"team_id": "Red", "won": True, "rounds": {"won": 13, "lost": 9}},
+                                            {"team_id": "Blue", "won": False, "rounds": {"won": 9, "lost": 13}}]}
+    groups = matchfeed_cycle.group_registered_players(players, cycle.linked)
+    feed = cycle.feeds["1"]
+
+    post = await cycle.build_post("1", feed, "m1", detail, groups)
+
+    assert post.team_id == "Blue" and (post.result_word, post.score) == ("lost", "9-13")
+    assert [p["name"] for p in post.players] == ["Bob", "Cat"]
+    assert len(post.team_players) == 3 and sorted(post.mentions) == ["2", "3"]
+    assert post.squad_members == {"2": "Bob", "3": "Cat"}
+    cycle.app.state.save_matchfeed_progress.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_build_post_prefers_the_winners_when_both_sides_have_one_linked_player():
+    accounts = {"1": {"name": "Alice", "tag": "EU"}, "2": {"name": "Bob", "tag": "EU"}}
+    cycle = make_cycle(accounts=accounts)
+    players = [player("Alice", "Red"), player("Bob", "Blue")]
+    detail = {"players": players, "teams": [{"team_id": "Red", "won": False}, {"team_id": "Blue", "won": True}]}
+    post = await cycle.build_post("1", cycle.feeds["1"], "m1", detail,
+                                  matchfeed_cycle.group_registered_players(players, cycle.linked))
+    assert post.team_id == "Blue" and post.result_word == "won"
+
+
+@pytest.mark.asyncio
+async def test_build_post_marks_the_match_seen_when_nobody_in_it_is_in_the_server():
+    guild = SimpleNamespace(id=1, get_member=Mock(return_value=None),
+                            fetch_member=AsyncMock(side_effect=discord.NotFound(Mock(status=404), "gone")))
+    cycle = make_cycle(guild=guild)
+    players = [player("Alice", "Red")]
+    feed = cycle.feeds["1"]
+    post = await cycle.build_post("1", feed, "m1", {"players": players},
+                                  matchfeed_cycle.group_registered_players(players, cycle.linked))
+    assert post is None and feed["seen"] == ["m1"]
+    cycle.app.state.save_matchfeed_progress.assert_called_once_with(cycle.feeds, "1")
+
+
+@pytest.mark.asyncio
+async def test_build_post_retries_later_when_the_server_is_unavailable():
+    cycle = make_cycle()
+    cycle.client.get_guild.return_value = None
+    players = [player("Alice", "Red")]
+    feed = cycle.feeds["1"]
+    post = await cycle.build_post("1", feed, "m1", {"players": players},
+                                  matchfeed_cycle.group_registered_players(players, cycle.linked))
+    assert post is None and "seen" not in feed
+
+
+def test_mark_seen_keeps_the_most_recent_match_ids():
+    cycle = make_cycle()
+    feed = {"seen": [str(i) for i in range(matchfeed_cycle.SEEN_LIMIT)]}
+    cycle.mark_seen("1", feed, "new")
+    assert len(feed["seen"]) == matchfeed_cycle.SEEN_LIMIT and feed["seen"][0] == "1" and feed["seen"][-1] == "new"
+
+
+def feed_post(cycle, guild_key, channel):
+    alice = {**player("Alice", "Red"), "is_smurf": False}
+    return matchfeed_cycle.FeedPost(
+        guild_key=guild_key, feed={"started_at": "2026-11-01T00:00:00Z"}, channel=channel, mentions=["1"],
+        team_id="Red", players=[alice], team_players=[alice], result_word="won", score="13-7",
+        discord_names={"alice#eu": "Al"}, squad_members={"1": "Alice"})
+
+
+@pytest.mark.asyncio
+async def test_identical_cards_are_rendered_once_and_a_failed_post_is_retried_next_poll():
+    cycle = make_cycle()
+    working = SimpleNamespace(send=AsyncMock())
+    broken = SimpleNamespace(send=AsyncMock(side_effect=discord.HTTPException(Mock(status=500), "boom")))
+    posts = [feed_post(cycle, "1", working), feed_post(cycle, "2", broken)]
+    detail = {"players": posts[0].players, "metadata": {"map": {"name": "Bind"}, "game_length_in_ms": 1_800_000}}
+
+    await cycle.post_match("m1", STARTED, detail, posts)
+
+    cycle.app.images.play_match_image.assert_awaited_once()
+    assert working.send.await_args.kwargs["content"] == "<@1> won 13-7 on Bind!"
+    assert posts[0].feed["seen"] == ["m1"] and posts[0].feed["match_counts"]["sessions"]
+    assert "seen" not in posts[1].feed and "match_counts" not in posts[1].feed
+    cycle.app.state.save_matchfeed_progress.assert_called_once_with(cycle.feeds, "1")
+
+
+@pytest.mark.asyncio
+async def test_first_rank_check_saves_the_rank_without_posting_a_change():
+    cycle = make_cycle(api=AsyncMock(return_value={"current": {"tier": {"id": 12, "name": "Gold 1"}, "rr": 40}}))
+    changes, updates = await cycle.check_ranks()
+    assert changes == [] and updates == {"alice#eu": {"tier_id": 12, "tier_name": "Gold 1", "rr": 40}}
+
+
+@pytest.mark.asyncio
+async def test_an_unchanged_rank_needs_no_save_and_a_missing_tier_is_skipped():
+    saved = {"tier_id": 12, "tier_name": "Gold 1", "rr": 40}
+    cycle = make_cycle(rank_states={"alice#eu": dict(saved)},
+                       api=AsyncMock(return_value={"current": {"tier": {"id": 12, "name": "Gold 1"}, "rr": 40}}))
+    assert await cycle.check_ranks() == ([], {})
+    cycle.app.api.cached.return_value = {"current": {}}
+    assert await cycle.check_ranks() == ([], {})
+
+
+@pytest.mark.asyncio
+async def test_a_derank_is_posted_to_servers_with_the_player():
+    async def api(path, ttl, **params):
+        if "stored-matches" in path:
+            return []
+        return {"current": {"tier": {"id": 11, "name": "Silver 3"}, "rr": 80, "last_change": -20}}
+
+    cycle = make_cycle(rank_states={"alice#eu": {"tier_id": 12, "tier_name": "Gold 1", "rr": 5}}, api=api)
+    cycle.app.images.rank_change_image.return_value = SimpleNamespace(fp=BytesIO(b"rank"))
+    channel = cycle.client.get_channel.return_value
+
+    await cycle.run()
+
+    change = cycle.app.images.rank_change_image.await_args.args
+    assert change[:6] == ("Alice", 12, "Gold 1", 11, "Silver 3", "down")
+    assert channel.send.await_args.kwargs["content"] == "<@1> deranked!"
+    cycle.app.state.save_rank_states.assert_called_once()
+    assert cycle.rank_states["alice#eu"]["tier_id"] == 11
