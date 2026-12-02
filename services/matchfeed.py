@@ -5,6 +5,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta
 
 from utils.formatting import UK_ZONE
+from utils.riot_id import riot_key
 
 MATCHFEED_DAY_ZONE = UK_ZONE
 SESSION_IDLE_LIMIT = timedelta(hours=1)
@@ -25,8 +26,7 @@ def next_matchfeed_counts(feed, players, match_id, started, finished):
     """Calculate the footer and the state to save after the post succeeds."""
     roster = set()
     for player in players:
-        riot_key = f"{player.get('name', '')}#{player.get('tag', '')}".casefold()
-        roster.add(player.get("puuid") or riot_key)
+        roster.add(player.get("puuid") or riot_key(player))
     roster_key = json.dumps(sorted(roster))
     counts = feed.get("match_counts") or {}
     sessions = deepcopy(counts.get("sessions", {}))
@@ -50,14 +50,14 @@ def group_registered_players(players, linked_accounts):
     """
     groups = {}
     for player in players or []:
-        riot_key = f"{player.get('name', '')}#{player.get('tag', '')}".casefold()
-        if riot_key not in linked_accounts or not player.get("team_id"):
+        key = riot_key(player)
+        if key not in linked_accounts or not player.get("team_id"):
             continue
         group = groups.setdefault(str(player["team_id"]), {
             "account_keys": set(), "user_ids": set(), "players": [],
         })
-        group["account_keys"].add(riot_key)
-        group["user_ids"].update(linked_accounts[riot_key].get("user_ids", set()))
+        group["account_keys"].add(key)
+        group["user_ids"].update(linked_accounts[key].get("user_ids", set()))
         group["players"].append(player)
     return groups
 

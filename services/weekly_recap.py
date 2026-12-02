@@ -8,7 +8,6 @@ import asyncio
 import json
 import logging
 from datetime import timedelta
-from urllib.parse import quote
 
 import aiohttp
 import discord
@@ -16,6 +15,7 @@ import discord
 from services.account_registry import iter_linked_accounts
 from services.clutch_store import player_clutches
 from services.json_store import JsonStoreError
+from services.valorant_api import RequestPacer, account_region, mmr_history_path, mmr_path, stored_matches_path
 from services.weekly_stats import (
     RECAP_ZONE,
     REQUEST_PACING_SECONDS,
@@ -33,6 +33,7 @@ from services.weekly_stats import (
 )
 from utils.formatting import parse_time
 from utils.recap_tones import TONE_PROMPTS, normalize_tone
+from utils.riot_id import riot_key
 
 logger = logging.getLogger(__name__)
 
@@ -101,24 +102,6 @@ async def ai_summary(http_session, api_key, model, week, tone):
 
 # ---------- Data collection ----------
 
-class RequestPacer:
-    """Keeps real API requests at least ``interval`` seconds apart; cache hits never wait."""
-
-    def __init__(self, interval):
-        self.interval = interval
-        self.last = None
-
-    async def wait(self):
-        if not self.interval:
-            return
-        loop = asyncio.get_running_loop()
-        if self.last is not None:
-            delay = self.interval - (loop.time() - self.last)
-            if delay > 0:
-                await asyncio.sleep(delay)
-        self.last = loop.time()
-
-
 async def _stored_matches(cached_api, pacer, is_cached, path, params, start):
     """Page through stored matches until a page reaches back before ``start`` (or runs out)."""
     rows = []
@@ -148,19 +131,18 @@ async def collect_player_data(accounts, *, cached_api, affinity, start, end, bas
     pacer = RequestPacer(pace)
     seen, results = set(), []
     for user_id, account, smurf in iter_linked_accounts(accounts):
-        riot_key = f"{account['name']}#{account['tag']}".casefold()
-        if riot_key in seen:
+        key = riot_key(account)
+        if key in seen:
             continue
-        seen.add(riot_key)
-        region = account.get("region") or affinity
-        name, tag = quote(account["name"]), quote(account["tag"])
+        seen.add(key)
+        region = account_region(account, affinity)
+        name, tag = account["name"], account["tag"]
         stored, history, current = [], [], None
         complete = True
         requests = (
-            ("stored", f"/valorant/v1/stored-matches/{region}/{name}/{tag}",
-             {"mode": "competitive", "size": STORED_MATCH_PAGE}),
-            ("history", f"/valorant/v1/mmr-history/{region}/{name}/{tag}", {}),
-            ("current", f"/valorant/v3/mmr/{region}/pc/{name}/{tag}", {}),
+            ("stored", stored_matches_path(region, name, tag), {"mode": "competitive", "size": STORED_MATCH_PAGE}),
+            ("history", mmr_history_path(region, name, tag), {}),
+            ("current", mmr_path(region, name, tag), {}),
         )
         for kind, path, params in requests:
             try:
@@ -184,14 +166,14 @@ async def collect_player_data(accounts, *, cached_api, affinity, start, end, bas
             except Exception as exc:
                 complete = False
                 logger.warning(f"Weekly recap {kind} lookup failed for {account['name']}#{account['tag']}: {exc}")
-        baseline = baselines.get(riot_key)
+        baseline = baselines.get(key)
         rr = window_rr(history, start, end, baseline, current) if complete else {"rr": None, "partial": False}
         games = window_games(stored, start, end)
         results.append({
-            "user_id": user_id, "riot_key": riot_key, "name": account["name"], "smurf": smurf,
+            "user_id": user_id, "riot_key": key, "name": account["name"], "smurf": smurf,
             "games": games,
             "rr": rr["rr"], "partial": rr["partial"],
-            "clutch": player_clutches(riot_key, [game["match_id"] for game in games], clutches or {}, peek_detail),
+            "clutch": player_clutches(key, [game["match_id"] for game in games], clutches or {}, peek_detail),
             "rank_swing": window_rank_swing(history, start, end),
             "rank": (current or {}).get("tier_name"),
             "rank_changes": window_rank_changes(history, start, end, baseline, current),

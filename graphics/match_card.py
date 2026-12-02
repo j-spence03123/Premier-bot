@@ -7,6 +7,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from utils.formatting import parse_time, uk_time
 from utils.match_summary import _clutch_rounds, _deaths_by_round, _play_headline, _play_recap
+from utils.riot_id import riot_key
 
 from .assets import PLAY_TAG_STYLES, chip_width, draw_soft_box, match_font, readable_font, wrap_image_text
 
@@ -326,7 +327,7 @@ def _recap_mentions(text, players, discord_names):
         name = spelling.casefold()
         if not name:
             continue
-        key = f"{player.get('name', '')}#{player.get('tag', '')}".casefold()
+        key = riot_key(player)
         display = " ".join(discord_names.get(key, "").split()).lstrip("@").strip()
         if name in labels:
             labels[name] = ""

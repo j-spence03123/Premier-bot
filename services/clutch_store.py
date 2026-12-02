@@ -13,12 +13,9 @@ from datetime import datetime, timedelta
 
 from utils.formatting import parse_time
 from utils.match_summary import _clutch_rounds
+from utils.riot_id import riot_key
 
 RETENTION = timedelta(days=14)
-
-
-def _riot_key(player):
-    return f"{player.get('name', '')}#{player.get('tag', '')}".casefold()
 
 
 def _team_low_scores(players):
@@ -41,7 +38,7 @@ def match_clutches(detail, riot_keys=None):
     lows = _team_low_scores(players)
     result = {}
     for player in players:
-        key, puuid = _riot_key(player), player.get("puuid")
+        key, puuid = riot_key(player), player.get("puuid")
         if key == "#" or (riot_keys is not None and key not in riot_keys):
             continue
         low = lows.get(player.get("team_id"))

@@ -14,6 +14,7 @@ from services.google_sheet_import import (
     parse_playbook_sheet,
 )
 from services.json_store import JsonStoreError
+from utils.riot_id import riot_key
 
 DISCORD_ID = re.compile(r"(?:<@!?(\d{15,20})>|(\d{15,20}))")
 AGENT_ALIASES = {"brim": "brimstone", "kj": "killjoy"}
@@ -24,7 +25,7 @@ async def _resolve_player(player, guild, accounts):
     name = player.lstrip("@").casefold()
     linked = list({uid for uid, account, _ in iter_linked_accounts(accounts)
               if name in {str(account.get("name", "")).casefold(),
-                          f"{account.get('name', '')}#{account.get('tag', '')}".casefold()}})
+                          riot_key(account)}})
     if match:
         uid = int(match[1] or match[2])
     elif "#" in name and len(linked) == 1:

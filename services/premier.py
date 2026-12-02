@@ -2,13 +2,13 @@
 
 import asyncio
 import logging
-from urllib.parse import quote
 
 import discord
 
 from graphics.schedule import render_schedule_card
 from graphics.scoreboard import draw_scoreboard
 from services.json_store import JsonStoreError, read_json
+from services.valorant_api import mmr_path
 from utils.statistics import summarise_match
 
 logger = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ class PremierService:
         if not name or not tag:
             return None
         try:
-            data = await self.cached_api(f"/valorant/v3/mmr/{self.affinity}/pc/{quote(name)}/{quote(tag)}", 6 * 3600)
+            data = await self.cached_api(mmr_path(self.affinity, name, tag), 6 * 3600)
         except Exception as exc:
             logger.warning("Current rank unavailable for %s#%s: %s", name, tag, exc)
             return None

@@ -4,6 +4,8 @@ import asyncio
 import logging
 from urllib.parse import quote
 
+from services.valorant_api import stored_matches_path
+
 logger = logging.getLogger(__name__)
 
 
@@ -74,10 +76,8 @@ class MatchHistoryService:
 
             async def fetch_player(entry):
                 name, _, tag = entry.rpartition("#")
-                return await self.cached_api(
-                    f"/valorant/v1/stored-matches/{self.region}/{quote(name.strip())}/{quote(tag.strip())}",
-                    600, mode="premier", size=20,
-                )
+                return await self.cached_api(stored_matches_path(self.region, name.strip(), tag.strip()),
+                                             600, mode="premier", size=20)
 
             results = await asyncio.gather(
                 *(fetch_player(entry) for entry in self.roster), return_exceptions=True

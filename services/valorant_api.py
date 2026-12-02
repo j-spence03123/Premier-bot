@@ -3,10 +3,14 @@
 import asyncio
 import json
 import logging
+from urllib.parse import quote
 
 import aiohttp
 
 logger = logging.getLogger(__name__)
+
+# Seconds between real HenrikDev requests in background scans, to stay under the basic key's rate limit.
+REQUEST_PACING_SECONDS = 2.3
 
 
 class ValorantAPIError(RuntimeError):
@@ -23,6 +27,42 @@ API_ERRORS = (ValorantAPIError, aiohttp.ClientError, asyncio.TimeoutError)
 def is_not_found(exc):
     """True when the API answered 404, e.g. for a Riot ID or Premier team that doesn't exist."""
     return isinstance(exc, ValorantAPIError) and exc.status == 404
+
+
+def account_region(account, affinity):
+    """The region to query for a linked account: its own, or the bot's default."""
+    return account.get("region") or affinity
+
+
+def stored_matches_path(region, name, tag):
+    return f"/valorant/v1/stored-matches/{region}/{quote(name)}/{quote(tag)}"
+
+
+def mmr_history_path(region, name, tag):
+    return f"/valorant/v1/mmr-history/{region}/{quote(name)}/{quote(tag)}"
+
+
+def mmr_path(region, name, tag):
+    """Current rank (v3 MMR) for a PC account."""
+    return f"/valorant/v3/mmr/{region}/pc/{quote(name)}/{quote(tag)}"
+
+
+class RequestPacer:
+    """Keeps real API requests at least ``interval`` seconds apart; cache hits never wait."""
+
+    def __init__(self, interval=REQUEST_PACING_SECONDS):
+        self.interval = interval
+        self.last = None
+
+    async def wait(self):
+        if not self.interval:
+            return
+        loop = asyncio.get_running_loop()
+        if self.last is not None:
+            delay = self.interval - (loop.time() - self.last)
+            if delay > 0:
+                await asyncio.sleep(delay)
+        self.last = loop.time()
 
 
 class HenrikDevClient:

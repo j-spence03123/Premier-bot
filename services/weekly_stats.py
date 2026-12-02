@@ -7,15 +7,16 @@ from datetime import datetime, time, timedelta, timezone
 
 from services.account_registry import iter_linked_accounts
 from services.matchfeed import MATCHFEED_DAY_ZONE
+from services.valorant_api import REQUEST_PACING_SECONDS
 from services.weekly_awards import build_awards
 from utils.formatting import parse_time
+from utils.riot_id import riot_key
 from utils.stored_matches import parse_stored
 
 RECAP_ZONE = MATCHFEED_DAY_ZONE
 RECAP_WEEKDAY = 6  # Sunday
 RECAP_TIME = time(20, 0)
 BASELINE_TOLERANCE = timedelta(hours=3)
-REQUEST_PACING_SECONDS = 2.3
 TOP_GAMES = 3
 REQUESTS_PER_ACCOUNT = 3
 PREFETCH_MARGIN = timedelta(minutes=1)
@@ -284,7 +285,7 @@ def local_summary(week):
 
 
 def unique_account_count(accounts):
-    return len({f"{account['name']}#{account['tag']}".casefold() for _, account, _ in iter_linked_accounts(accounts)})
+    return len({riot_key(account) for _, account, _ in iter_linked_accounts(accounts)})
 
 
 def recap_caption(start, end):

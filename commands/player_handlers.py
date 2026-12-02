@@ -15,7 +15,7 @@ from graphics.player_history import render_player_history
 from graphics.rank_profile import draw_rank_profile
 from services.account_registry import MAX_SMURFS, iter_linked_accounts, matching_account, select_linked_account
 from services.valorant_api import is_not_found
-from utils.riot_id import split_riot_id
+from utils.riot_id import riot_key, split_riot_id
 from utils.stored_matches import parse_stored
 
 logger = logging.getLogger(__name__)
@@ -115,7 +115,7 @@ async def unregister(ctx, interaction, riot_id=""):
     if riot_id.strip():
         target = riot_id.strip().casefold()
         smurfs = main.get("smurfs", [])
-        remaining = [account for account in smurfs if f"{account['name']}#{account['tag']}".casefold() != target]
+        remaining = [account for account in smurfs if riot_key(account) != target]
         if len(remaining) == len(smurfs):
             return await interaction.response.send_message(
                 "That Riot ID isn't one of your registered smurfs. Use /accounts to check.", ephemeral=True,

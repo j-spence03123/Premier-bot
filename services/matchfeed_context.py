@@ -5,6 +5,7 @@ from itertools import groupby
 
 from services.matchfeed import MATCHFEED_DAY_ZONE
 from utils.formatting import parse_time
+from utils.riot_id import riot_key
 from utils.stored_matches import parse_stored
 
 
@@ -86,7 +87,7 @@ def matchfeed_recap_context(players, match_id, started, finished, histories, ran
     yesterday = today - timedelta(days=1)
     facts = []
     for player in players:
-        key = f"{player.get('name', '')}#{player.get('tag', '')}".casefold()
+        key = riot_key(player)
         context = {"player": player["name"]}
         prior = _prior_results(histories.get(key, []), match_id, started)
         for label, day in (("yesterday", yesterday), ("earlier_today", today)):

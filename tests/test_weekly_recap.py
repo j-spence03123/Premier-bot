@@ -281,7 +281,8 @@ def test_top_game_cards_show_map_art(tmp_path):
 
 @pytest.mark.asyncio
 async def test_stored_matches_page_until_they_reach_the_week_start():
-    from services.weekly_recap import RequestPacer, _stored_matches
+    from services.valorant_api import RequestPacer
+    from services.weekly_recap import _stored_matches
     pages = {
         1: [stored(f"a{i}", END - timedelta(hours=i + 1)) for i in range(30)],
         2: [stored(f"b{i}", END - timedelta(days=2, hours=i)) for i in range(29)] + [stored("old", START - timedelta(hours=1))],

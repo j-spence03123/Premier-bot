@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-from urllib.parse import quote
 
 import discord
 
@@ -10,7 +9,9 @@ from commands.errors import log_command_error
 from graphics.recent_scoreboard import render_recent_scoreboard
 from services.account_registry import select_linked_account
 from services.match_history import cached_match_detail
+from services.valorant_api import account_region, stored_matches_path
 from utils.recent_scoreboard import has_half_data
+from utils.riot_id import riot_key
 
 logger = logging.getLogger(__name__)
 
@@ -91,12 +92,10 @@ async def recent_command(ctx, interaction, player, *, account_slot="Main"):
     if not account:
         return await interaction.response.send_message(f"No account is linked in {account_slot}.", ephemeral=True)
     await interaction.response.defer()
-    region = account.get("region") or ctx.settings.affinity
+    region = account_region(account, ctx.settings.affinity)
     try:
-        history = await ctx.api.cached(
-            f"/valorant/v1/stored-matches/{region}/{quote(account['name'])}/{quote(account['tag'])}",
-            120, mode="competitive", size=10,
-        )
+        history = await ctx.api.cached(stored_matches_path(region, account["name"], account["tag"]),
+                                       120, mode="competitive", size=10)
         matches = [m for m in history or [] if (m.get("meta") or {}).get("id")]
         matches.sort(key=lambda m: (m.get("meta") or {}).get("started_at") or "", reverse=True)
         if not matches:
@@ -110,9 +109,9 @@ async def recent_command(ctx, interaction, player, *, account_slot="Main"):
         participants = detail.get("players", [])
         target_player = next((p for p in participants if puuid and p.get("puuid") == puuid), None)
         if not target_player:
-            wanted = f"{account['name']}#{account['tag']}".casefold()
+            wanted = riot_key(account)
             target_player = next((p for p in participants
-                                  if f"{p.get('name', '')}#{p.get('tag', '')}".casefold() == wanted), None)
+                                  if riot_key(p) == wanted), None)
         if not target_player:
             return await interaction.followup.send("I found the match, but couldn't match the linked account to its scoreboard.")
         view = await recent_scoreboard_view(detail, target_player, assets=ctx.assets)
