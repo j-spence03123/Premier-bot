@@ -1,7 +1,7 @@
 from PIL import Image
 
 from graphics.recent_scoreboard import render_recent_scoreboard
-from utils.recent_scoreboard import build_scoreboard, has_half_data
+from utils.recent_scoreboard import build_scoreboard, has_half_data, has_overtime
 
 
 def match():
@@ -15,7 +15,7 @@ def match():
              "damage_events": [{"damage": 100}]},
             {"player": {"puuid": "two"}, "stats": {}, "damage_events": []}]}
     kills = [{"round": n, "time_in_round_in_ms": 1000, "killer": {"puuid": "one"},
-              "victim": {"puuid": "two"}, "assistants": []} for n in (0, 12)]
+              "victim": {"puuid": "two"}, "assistants": []} for n in (0, 12, 24)]
     return {"metadata": {"map": {"name": "Abyss"}}, "players": players,
             "teams": [{"team_id": "Red", "won": True, "rounds": {"won": 13, "lost": 12}},
                       {"team_id": "Blue", "rounds": {"won": 12, "lost": 13}}],
@@ -31,7 +31,24 @@ def test_half_scores_and_overtime_are_separated():
     assert first[0]["acs"] == 100 and second[0]["adr"] == 100
     assert first[0]["fb"] == second[0]["fb"] == 1
     assert first[1]["d"] == second[1]["d"] == 1
+    overtime = build_scoreboard(detail, "overtime")
+    assert overtime[0]["k"] == 1 and overtime[0]["acs"] == 100 and overtime[1]["d"] == 1
     assert build_scoreboard(detail, "full")[0]["k"] == 2
+
+
+def test_overtime_is_detected_only_past_round_24():
+    detail = match()
+    assert has_overtime(detail)
+    detail["rounds"] = detail["rounds"][:24]
+    assert not has_overtime(detail)
+    assert build_scoreboard(detail, "overtime")[0]["k"] == 0
+
+
+def test_overtime_scoreboard_renders():
+    detail = match()
+    buffer = render_recent_scoreboard(detail, detail["players"][0], "overtime", None, {}, {})
+    with Image.open(buffer) as image:
+        assert image.width == 1400
 
 
 def test_half_availability_and_scoreboard_render():
@@ -50,3 +67,14 @@ def test_half_excludes_friendly_kills_and_damage():
     row = build_scoreboard(detail, "first")[0]
     assert row["k"] == 1
     assert row["damage"] == 1200
+
+
+async def test_overtime_button_only_shows_for_overtime_matches():
+    from commands.recent import RecentScoreboardView
+
+    detail = match()
+    labels = [item.label for item in RecentScoreboardView(detail, detail["players"][0], None, {}, {}).children]
+    assert labels == ["Full match", "First half", "Second half", "Overtime"]
+    detail["rounds"] = detail["rounds"][:24]
+    labels = [item.label for item in RecentScoreboardView(detail, detail["players"][0], None, {}, {}).children]
+    assert labels == ["Full match", "First half", "Second half"]

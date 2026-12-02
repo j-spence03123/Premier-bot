@@ -182,7 +182,8 @@ def render_recent_scoreboard(detail, target, period, map_path, agent_icons, rank
     if results:
         y = draw_strip_block(image, hero, results, ends) - (0 if ends else 18)
         draw = ImageDraw.Draw(image)
-    period_title = {"full": "FULL MATCH", "first": "FIRST HALF", "second": "SECOND HALF + OVERTIME"}[period]
+    period_title = {"full": "FULL MATCH", "first": "FIRST HALF", "second": "SECOND HALF",
+                    "overtime": "OVERTIME"}[period]
     title = f"SCOREBOARD  ·  {period_title}"
     title_font = match_font(20, True)
     draw.text((PAD, y + 34), title, font=title_font, fill=CORAL, anchor="lm")

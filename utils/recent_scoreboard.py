@@ -10,6 +10,17 @@ def _round_number(round_data, index):
     return value if isinstance(value, int) else index
 
 
+PERIODS = ("full", "first", "second", "overtime")
+
+
+def _period_of(number):
+    return "first" if number < 12 else "second" if number < 24 else "overtime"
+
+
+def has_overtime(detail):
+    return any(_round_number(r, i) >= 24 for i, r in enumerate(detail.get("rounds") or []))
+
+
 def has_half_data(detail):
     rounds = detail.get("rounds") or []
     players = {p.get("puuid") for p in detail.get("players") or [] if p.get("puuid")}
@@ -19,13 +30,15 @@ def has_half_data(detail):
 
 
 def build_scoreboard(detail, period="full"):
-    """Return player rows; second half includes overtime rounds."""
+    """Return player rows for the full match, one half, or overtime."""
+    if period not in PERIODS:
+        raise ValueError(f"Unknown scoreboard period: {period}")
     players = detail.get("players") or []
     rounds = detail.get("rounds") or []
     if period != "full" and not has_half_data(detail):
         raise ValueError("Round-by-round statistics are unavailable for this match.")
     selected = [r for i, r in enumerate(rounds)
-                if period == "full" or (_round_number(r, i) < 12) == (period == "first")]
+                if period == "full" or _period_of(_round_number(r, i)) == period]
     selected_ids = {_round_number(r, i) for i, r in enumerate(rounds) if r in selected}
     teams = detail.get("teams") or []
     total_rounds = sum((teams[0].get("rounds") or {}).get(k, 0) for k in ("won", "lost")) if teams else 0

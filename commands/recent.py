@@ -11,7 +11,7 @@ from services.account_registry import select_linked_account
 from services.errors import is_unexpected
 from services.match_history import cached_match_detail
 from services.valorant_api import account_region, stored_matches_path
-from utils.recent_scoreboard import has_half_data
+from utils.recent_scoreboard import has_half_data, has_overtime
 from utils.riot_id import riot_key
 
 logger = logging.getLogger(__name__)
@@ -27,6 +27,9 @@ class RecentScoreboardView(discord.ui.View):
         if not has_half_data(detail):
             self.first.disabled = True
             self.second.disabled = True
+            self.overtime.disabled = True
+        if not has_overtime(detail):
+            self.remove_item(self.overtime)
 
     async def card(self, period):
         loop = asyncio.get_running_loop()
@@ -47,9 +50,13 @@ class RecentScoreboardView(discord.ui.View):
     async def first(self, interaction, button):
         await self.switch(interaction, "first")
 
-    @discord.ui.button(label="Second half + OT", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="Second half", style=discord.ButtonStyle.secondary)
     async def second(self, interaction, button):
         await self.switch(interaction, "second")
+
+    @discord.ui.button(label="Overtime", style=discord.ButtonStyle.secondary)
+    async def overtime(self, interaction, button):
+        await self.switch(interaction, "overtime")
 
 
 async def recent_scoreboard_view(detail, target, *, assets):
