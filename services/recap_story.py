@@ -15,6 +15,9 @@ BODY_MAX_WORDS = 200
 BODY_MAX_CHARS = 1500
 MAX_FEATURED = 3
 TOGETHER_MINIMUM = 10
+# An enemy only makes the recap after a standout game: this ACS, this many kills, and better than all of us.
+TOP_ENEMY_MIN_ACS = 300
+TOP_ENEMY_MIN_KILLS = 20
 
 _UNITS = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
@@ -44,6 +47,55 @@ def _outcome(facts):
     if type(won) is int and type(lost) is int and min(won, lost) >= 0 and won + lost:
         return ("win" if won > lost else "loss" if won < lost else "draw"), won, lost
     return None, won, lost
+
+
+def _agent_name(player):
+    agent = player.get("agent") or player.get("character")
+    name = agent.get("name") if isinstance(agent, dict) else agent
+    return name.strip() if isinstance(name, str) and name.strip() else None
+
+
+def _player_acs(player, rounds_total):
+    stats = player.get("stats") or {}
+    score = stats.get("score")
+    rounds = stats.get("rounds_played", rounds_total)
+    if type(score) is int and score >= 0 and type(rounds) is int and rounds > 0:
+        return round(score / rounds)
+    return None
+
+
+def standout_enemy(detail, team_id, rounds_total):
+    """The enemy who had an exceptional game, named only by agent, or None.
+
+    They must reach ``TOP_ENEMY_MIN_ACS`` and ``TOP_ENEMY_MIN_KILLS`` and outscore everyone on our team,
+    so ordinary top-fraggers never make it into the recap.
+    """
+    side = str(team_id or "").casefold()
+    if not side or not rounds_total:
+        return None
+    ours, theirs = [], []
+    for player in detail.get("players") or []:
+        team = str(player.get("team_id") or "").casefold()
+        if team:
+            (ours if team == side else theirs).append(player)
+    rated = [(acs, player) for player in theirs if (acs := _player_acs(player, rounds_total)) is not None]
+    if not ours or not rated:
+        return None
+    acs, best = max(rated, key=lambda item: item[0])
+    stats = best.get("stats") or {}
+    kills, deaths, assists = stats.get("kills"), stats.get("deaths"), stats.get("assists")
+    agent = _agent_name(best)
+    if not agent or type(kills) is not int or type(deaths) is not int:
+        return None
+    if [_agent_name(p) for p in theirs].count(agent) > 1:  # "the enemy Jett" must mean one player
+        return None
+    if acs < TOP_ENEMY_MIN_ACS or kills < TOP_ENEMY_MIN_KILLS:
+        return None
+    if any((_player_acs(p, rounds_total) or 0) >= acs for p in ours):
+        return None
+    kda = f"{kills}/{deaths}/{assists}" if type(assists) is int else f"{kills}/{deaths}"
+    kd = _kd(kills, deaths)
+    return f"the enemy {agent} went {kda}" + (f" ({kd} KD)" if kd else "") + f", {acs} ACS"
 
 
 def _round_events(detail):
@@ -381,6 +433,9 @@ def build_facts_packet(detail, teammates, representative, facts, recap_context=N
         who = f" -> {callback['player']}" if callback.get("player") else ""
         lines.append(f"LORE: \"{callback['label']}\" ({callback['kind']}){who}; "
                      f"evidence: {callback['match_evidence']}")
+    enemy = standout_enemy(detail, representative.get("team_id"), rounds_total)
+    if enemy:
+        lines.append(f"TOP_ENEMY: {enemy}")
     if (squad_context.get("games_together") or 0) >= TOGETHER_MINIMUM:
         lines.append(f"TOGETHER: {squad_context['games_together']} games")
     return "\n".join(lines), players

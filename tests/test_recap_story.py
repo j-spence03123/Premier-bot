@@ -233,3 +233,32 @@ def test_validator_rejects_a_player_by_player_rundown():
         "named 4 players; tell one story about at most 3, not a player-by-player rundown"]
     story = dict(rundown, body="One carried while Two watched." + padding)
     assert validate_recap(story, packet, names=names)[1] == []
+
+
+def _with_enemy(acs, kills, agent="Yoru", twin=False, our_acs=None):
+    detail = haven_collapse()
+    ours = dict(PLAYER, stats=dict(PLAYER["stats"], score=our_acs * 18)) if our_acs else PLAYER
+    star = {"puuid": "e0", "name": "Enemy0", "team_id": "Blue", "agent": {"name": agent},
+            "stats": {"kills": kills, "deaths": 12, "assists": 4, "score": acs * 18}}
+    others = [dict(enemy, agent={"name": agent if twin and i == 1 else f"Agent{i}"},
+                   stats={"kills": 10, "deaths": 15, "assists": 3, "score": 150 * 18})
+              for i, enemy in enumerate(ENEMIES[1:], start=1)]
+    detail["players"] = [ours, PLAYER2, *RANDOS, star, *others]
+    return detail
+
+
+def test_an_exceptional_enemy_is_named_by_agent_only():
+    packet, _ = packet_for(_with_enemy(acs=333, kills=30))
+    assert "TOP_ENEMY: the enemy Yoru went 30/12/4 (2.50 KD), 333 ACS" in packet.splitlines()
+    assert "Enemy0" not in packet
+
+
+@pytest.mark.parametrize("acs,kills,twin,our_acs", [
+    (290, 30, False, None),  # good, not exceptional
+    (333, 19, False, None),  # high ACS on few kills
+    (333, 30, False, 340),   # someone on our team outscored them
+    (333, 30, True, None),   # two enemy Yorus: "the enemy Yoru" would be ambiguous
+])
+def test_ordinary_enemies_stay_out_of_the_recap(acs, kills, twin, our_acs):
+    packet, _ = packet_for(_with_enemy(acs=acs, kills=kills, twin=twin, our_acs=our_acs))
+    assert "TOP_ENEMY" not in packet

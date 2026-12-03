@@ -77,8 +77,11 @@ the lead, where it fell apart, who closed it. It should be dense with evidence, 
 - Back every point with numbers from FACTS: half splits, a multikill's round and weapon, first bloods, a clutch
   record, ACS, ADR (write it as "damage per round"), KD. Most sentences should carry a number or a specific
   round, and every number should set up or land a joke.
-- Use up to two context items (SECOND_ANGLE, RANK, LORE, TOGETHER) on top of STORY_ANGLE. Weave them in;
-  never list them. Use the LORE label at most once, and only if LORE is provided.
+- Use up to two context items (SECOND_ANGLE, RANK, LORE, TOGETHER, TOP_ENEMY) on top of STORY_ANGLE. Weave
+  them in; never list them. Use the LORE label at most once, and only if LORE is provided.
+- TOP_ENEMY is only sent when one enemy had an exceptional game. Give it one sentence at most, call them
+  "the enemy <agent>", and use it as contrast for the squad's story (they went off and still lost, or the squad
+  had no answer). Never mention any other enemy player.
 - Mention a smurf account only if STORY_ANGLE or SECOND_ANGLE is about it.
 - Jokes come from what happened: the swing between halves, a stat that contradicts the result, a big round
   followed by nothing. At most one joke about an agent's abilities, and only if it literally describes what
@@ -127,15 +130,17 @@ FEATURED:
 - Player2 (Sova): 18/18/17 (1.00 KD), 205 ACS, 131 ADR, clutches 0/3, first half 9/8, second half 9/10, best weapon Vandal (11 kills)
 MULTIKILLS:
 - Player 3K in round 13 (Classic)
-- Player 3K in round 22 (Operator)""",
+- Player 3K in round 22 (Operator)
+TOP_ENEMY: the enemy Yoru went 30/18/4 (1.67 KD), 333 ACS""",
      {"headline": "DEAD AT THE BREAK, DEADLY AFTER IT",
       "body": "Abyss opened ugly: down 5-7 at the break, with Player sitting at 2/9 on a Chamber that spent the "
               "first half cosplaying a spectator. Then the second half flipped into an 8-4 rout, and the turnaround "
               "had a name. Player came back from intermission 13/9, dropped a 3K with a Classic in round 13, then "
               "did it again in round 22 with the Operator, which is the sniper finally earning the rifle money. "
               "Player2 quietly had the stranger stat line, 18/18/17 with 205 ACS, but went 0/3 in clutches, the "
-              "kind of stat that cancels out bragging rights on a night this loud. Player's final 15/18/3 still "
-              "looks like a loss on paper, which is why nobody should read the paper. Credit where due: a team "
+              "kind of stat that cancels out bragging rights on a night this loud. The enemy Yoru dropped 30 kills "
+              "at a 1.67 KD and 333 ACS and still walked away with a loss, which is the most VALORANT sentence "
+              "possible. Credit where due: a team "
               "down at halftime that finds 8 rounds to 4 in the second half isn't luck, that's a switch getting "
               "flipped, and Player was the one holding it."}),
     ("""RESULT: Defeat 5-13 on Haven
