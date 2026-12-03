@@ -249,12 +249,12 @@ def test_lineup_renderer_returns_a_five_slot_card():
     assert height == 170 + 8 + 270 + 24
 
 
-def test_lineup_card_draws_picks_roles_and_open_slots():
+def test_lineup_card_draws_picks_and_open_slots():
     slots = [{"player": "Ana", "agent": "Jett", "riot": ""},
              {"player": "Open slot", "agent": None, "riot": "Waiting for an agent pick"}]
     icon = Image.new("RGBA", (120, 120), (200, 30, 30, 255))
     plain = render_lineup_card("Ascent", "Week 1", slots, {})
-    full = render_lineup_card("Ascent", "Week 1", slots, {"jett": icon}, roles={"jett": "Duelist"})
+    full = render_lineup_card("Ascent", "Week 1", slots, {"jett": icon})
     assert _png_size(full) == _png_size(plain)
     assert full.getvalue() != plain.getvalue()
     with_riot = render_lineup_card("Ascent", "Week 1", [{"player": "Ana", "agent": "Jett", "riot": "Ana#EU"}], {})

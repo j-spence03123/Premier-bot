@@ -50,7 +50,6 @@ async def lineup(ctx, interaction, map_name='', week_label=''):
     picks = agent_data.get(pick_storage_key(agent_data, picked_map, week, interaction.guild_id), {})
     week_label = f"{week['label']} · {fmt_range(week['start'], week['end'])}" if week else 'Premier lineup'
     slots = []
-    lines = []
     for uid, agent in sorted(picks.items(), key=lambda item: str(item[0])):
         try:
             numeric_uid = int(uid)
@@ -58,16 +57,11 @@ async def lineup(ctx, interaction, map_name='', week_label=''):
             continue
         player_name = await ctx.display_name(interaction.guild, numeric_uid)
         slots.append({'player': player_name, 'agent': agent, 'riot': ''})
-        lines.append(f'<@{uid}> · **{agent}**')
     picked_count = len(slots)
     while len(slots) < 5:
         slots.append({'player': 'Open slot', 'agent': None, 'riot': 'Waiting for an agent pick'})
-    if not lines:
-        lines = ['No agent picks yet. Use /agent to claim a pick.']
-    elif picked_count < 5:
-        lines.append(f'**{5 - picked_count} pick(s) still open** · use /agent to fill them.')
     lineup_file = await ctx.agents.lineup_card_file(picked_map, week_label, slots)
-    embed = discord.Embed(title=f'Lineup · {picked_map}', description=f'{week_label}\n\n' + '\n'.join(lines), colour=16729685)
+    embed = discord.Embed(title=f'Lineup · {picked_map}', colour=16729685)
     embed.set_image(url='attachment://lineup.png')
     embed.set_footer(text=f'{picked_count}/5 agent picks · Use /agent to pick or change your agent')
     await interaction.followup.send(embed=embed, file=lineup_file, allowed_mentions=discord.AllowedMentions.none())

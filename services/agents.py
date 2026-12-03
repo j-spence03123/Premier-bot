@@ -100,11 +100,9 @@ class AgentService:
         return None, len(picks)
 
     async def lineup_card_file(self, map_name, week_label, slots):
-        agent_icons, roles = {}, {}
+        agent_icons = {}
         try:
             catalog = await self.assets.icon_maps()
-            roles = {catalog.get("agent_names", {}).get(uuid, "").casefold(): role
-                     for uuid, role in catalog.get("agent_roles", {}).items()}
             uuid_by_name = {name.casefold(): uuid for uuid, name in catalog.get("agent_names", {}).items()}
             icon_jobs = {}
             for slot in slots:
@@ -126,5 +124,5 @@ class AgentService:
             map_path = None
         loop = asyncio.get_running_loop()
         buffer = await loop.run_in_executor(None, partial(render_lineup_card, map_name, week_label, slots, agent_icons,
-                                                          map_path=map_path, roles=roles))
+                                                          map_path=map_path))
         return discord.File(buffer, filename="lineup.png")

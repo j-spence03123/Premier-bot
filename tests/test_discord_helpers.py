@@ -14,7 +14,7 @@ async def test_lineup_reminder_lists_picks_and_fills_open_slots():
         "Queue soon", "Intro", None, agents=agents, display_name=AsyncMock(side_effect=lambda guild, uid: f"P{uid}"))
 
     assert picked == [1, 2] and lineup_file == "card"
-    assert embed.fields[0].value == "<@1> — **Sova**\n<@2> — **Omen**"
+    assert not embed.fields
     assert embed.footer.text == "2/5 agent picks · 3 missing"
     map_name, label, slots = card.await_args.args
     assert (map_name, label) == ("Haven", "Week 3 · Dec 1–7")

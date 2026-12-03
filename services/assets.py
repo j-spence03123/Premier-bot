@@ -58,8 +58,6 @@ class AssetService:
                 "agent_icon_urls": {a["uuid"].lower(): list(dict.fromkeys(url for url in portraits(a) if url))
                                     for a in agents},
                 "agent_names": {a["uuid"].lower(): a["displayName"] for a in agents},
-                "agent_roles": {a["uuid"].lower(): (a.get("role") or {}).get("displayName") for a in agents
-                                if (a.get("role") or {}).get("displayName")},
                 "tiers": {str(t["tier"]): t.get("smallIcon") for t in tiers[-1]["tiers"]},
             }
 

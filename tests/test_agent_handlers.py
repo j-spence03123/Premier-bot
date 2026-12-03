@@ -73,7 +73,7 @@ async def test_lineup_shows_picks_and_open_slots(ctx):
     interaction = make_interaction()
     await agent_handlers.lineup(ctx, interaction, "Bind")
     embed = interaction.followup.send.await_args.kwargs["embed"]
-    assert "<@7> · **Jett**" in embed.description and "3 pick(s) still open" in embed.description
+    assert embed.description is None and embed.footer.text.startswith("2/5 agent picks")
     slots = ctx.agents.lineup_card_file.await_args.args[2]
     assert [slot["player"] for slot in slots[:2]] == ["Player7", "Player8"] and len(slots) == 5
 

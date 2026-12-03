@@ -128,8 +128,8 @@ def test_schedule_card_draws_results_picks_and_queue_times(tmp_path):
     assert full.getvalue() != plain.getvalue()
 
 
-async def test_lineup_card_file_loads_roles_icons_and_map_art(tmp_path):
-    catalog = {"agent_names": {"jett-id": "Jett"}, "agents": {"jett-id": "jett.png"}, "agent_roles": {"jett-id": "Duelist"}}
+async def test_lineup_card_file_loads_icons_and_map_art(tmp_path):
+    catalog = {"agent_names": {"jett-id": "Jett"}, "agents": {"jett-id": "jett.png"}}
     assets = SimpleNamespace(icon_maps=AsyncMock(return_value=catalog),
                              icon_img=AsyncMock(return_value=Image.new("RGBA", (120, 120))),
                              map_art=AsyncMock(side_effect=RuntimeError("no art")))

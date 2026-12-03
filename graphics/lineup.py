@@ -1,4 +1,4 @@
-"""Planned Premier lineup: the map up top, then one card per slot with the agent, their role and the player."""
+"""Planned Premier lineup: the map up top, then one card per slot with the agent and the player."""
 
 from PIL import Image, ImageDraw
 
@@ -21,6 +21,7 @@ from .assets import (
 
 WIDTH, PAD, HERO, CARD_H, GAP = 1200, 24, 170, 300, 12
 OPEN_SLOT = "open slot"
+NAME_Y, NAME_SIZE = 230, 32  # player name centre (from the top of the slot card) and font size
 
 
 def _chip(draw, centre, y, text, colour, fill, edge):
@@ -30,12 +31,11 @@ def _chip(draw, centre, y, text, colour, fill, edge):
     draw.text((centre, y + 14), text, font=chip_font, fill=colour, anchor="mm")
 
 
-def draw_lineup_card(map_name, week_label, slots, agent_icons, *, map_path=None, roles=None):
+def draw_lineup_card(map_name, week_label, slots, agent_icons, *, map_path=None):
     """``slots`` are {"player", "agent", "riot"}; a slot whose player is "Open slot" has nobody in it.
 
-    ``agent_icons`` and ``roles`` are keyed by casefolded agent name.
+    ``agent_icons`` is keyed by casefolded agent name.
     """
-    roles = roles or {}
     slots = list(slots)[:5] + [{}] * max(0, 5 - len(slots))
     card_h = CARD_H if any(slot.get("agent") and slot.get("riot") for slot in slots) else CARD_H - 30
     height = HERO + 8 + card_h + 24
@@ -55,6 +55,7 @@ def draw_lineup_card(map_name, week_label, slots, agent_icons, *, map_path=None,
     card_w = (WIDTH - 2 * PAD - 4 * GAP) // 5
     top = HERO + 8
     hint = f"/agent {str(map_name).casefold()}"
+    name_font = match_font(NAME_SIZE, True)
     for index, slot in enumerate(slots):
         left = PAD + index * (card_w + GAP)
         box = (left, top, left + card_w, top + card_h)
@@ -74,11 +75,8 @@ def draw_lineup_card(map_name, week_label, slots, agent_icons, *, map_path=None,
                 draw.text((centre, top + 82), str(agent)[:2].upper(), font=match_font(34, True), fill=TEXT, anchor="mm")
             draw.text((centre, top + 168), fit_text(draw, str(agent).upper(), match_font(20, True), card_w - 20),
                       font=match_font(20, True), fill=TEXT, anchor="mm")
-            role = roles.get(str(agent).casefold())
-            if role:
-                _chip(draw, centre, top + 186, role.upper(), BODY_ROLE, (42, 41, 48), (70, 67, 77))
-            draw.text((centre, top + 244), fit_text(draw, player, match_font(19, True), card_w - 20),
-                      font=match_font(19, True), fill=BLUE, anchor="mm")
+            draw.text((centre, top + NAME_Y), fit_text(draw, player, name_font, card_w - 20),
+                      font=name_font, fill=BLUE, anchor="mm")
             if slot.get("riot"):
                 draw.text((centre, top + 268), fit_text(draw, slot["riot"], match_font(14), card_w - 20),
                           font=match_font(14), fill=MUTED, anchor="mm")
@@ -91,12 +89,9 @@ def draw_lineup_card(map_name, week_label, slots, agent_icons, *, map_path=None,
                   fill=MUTED if empty else AMBER, anchor="mm")
         _chip(draw, centre, top + 186, hint, AMBER if not empty else MUTED, (34, 31, 26) if not empty else BACKGROUND,
               (110, 86, 50) if not empty else (70, 67, 77))
-        draw.text((centre, top + 244), "Unclaimed" if empty else fit_text(draw, player, match_font(19, True), card_w - 20),
-                  font=match_font(19, True), fill=DIM if empty else BLUE, anchor="mm")
+        draw.text((centre, top + NAME_Y), "Unclaimed" if empty else fit_text(draw, player, name_font, card_w - 20),
+                  font=name_font, fill=DIM if empty else BLUE, anchor="mm")
     return image
-
-
-BODY_ROLE = (220, 219, 225)
 
 
 def render_lineup_card(map_name, week_label, slots, agent_icons, **extras):
