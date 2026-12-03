@@ -34,6 +34,10 @@ def _recap_player(player, match_rounds):
     rounds_played = stats.get("rounds_played", match_rounds)
     if type(score) is int and score >= 0 and type(rounds_played) is int and rounds_played > 0:
         facts["acs"] = round(score / rounds_played)
+    damage = stats.get("damage")
+    dealt = damage.get("dealt") if isinstance(damage, dict) else None
+    if type(dealt) is int and dealt >= 0 and type(rounds_played) is int and rounds_played > 0:
+        facts["adr"] = round(dealt / rounds_played)
     if player.get("is_smurf") is True:
         facts["is_smurf"] = True
         if type(kills) is int and type(deaths) is int and deaths >= 8:

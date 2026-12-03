@@ -339,31 +339,40 @@ def _assign_passenger(tracked, all_teammates, low_score):
         min(eligible, key=lambda item: len(item["tags"]))["tags"].append("PASSENGER")
 
 
-def _recap_mentions(text, players, discord_names):
-    """Replace unambiguous Riot names with the server names for this card."""
-    if not discord_names:
-        return text, None
-    labels = {}
-    spellings = {}
+def _server_names(players, discord_names):
+    """``{riot name casefolded: (spelling, server name)}`` for names that map to exactly one player."""
+    labels, spellings = {}, {}
     for player in players:
         spelling = " ".join((player.get("name") or "").split())
         name = spelling.casefold()
         if not name:
             continue
-        key = riot_key(player)
-        display = " ".join(discord_names.get(key, "").split()).lstrip("@").strip()
-        if name in labels:
-            labels[name] = ""
-        else:
-            labels[name] = "@" + display.replace(" ", "\u00a0") if display else ""
-            spellings[name] = spelling
-    labels = {name: label for name, label in labels.items() if label}
-    if not labels:
-        return text, None
-    options = "|".join(re.escape(spellings[name]) for name in sorted(labels, key=len, reverse=True))
-    text = re.sub(rf"(?<![\w@])@?({options})(?!\w)", lambda match: labels.get(match[1].casefold(), match[0]),
+        display = " ".join((discord_names or {}).get(riot_key(player), "").split()).lstrip("@").strip()
+        labels[name] = "" if name in labels else display
+        spellings[name] = spelling
+    return {name: (spellings[name], label) for name, label in labels.items() if label}
+
+
+def _swap_names(text, names, label):
+    options = "|".join(re.escape(names[name][0]) for name in sorted(names, key=len, reverse=True))
+    return re.sub(rf"(?<![\w@])@?({options})(?!\w)", lambda match: label(names[match[1].casefold()][1]),
                   " ".join(text.split()), flags=re.IGNORECASE)
-    mentions = "|".join(re.escape(label) for label in sorted(set(labels.values()), key=len, reverse=True))
+
+
+def _headline_names(headline, players, discord_names):
+    """Use server names in the headline too, so it names the same people the recap mentions."""
+    names = _server_names(players, discord_names)
+    return _swap_names(headline, names, str) if names else headline
+
+
+def _recap_mentions(text, players, discord_names):
+    """Replace unambiguous Riot names with the server names for this card."""
+    names = _server_names(players, discord_names)
+    if not names:
+        return text, None
+    text = _swap_names(text, names, lambda display: "@" + display.replace(" ", "\u00a0"))
+    labels = {"@" + display.replace(" ", "\u00a0") for _, display in names.values()}
+    mentions = "|".join(re.escape(label) for label in sorted(labels, key=len, reverse=True))
     return text, re.compile(rf"({mentions})(?!\w)")
 
 
@@ -417,7 +426,8 @@ def draw_play_result(detail, queued_players, all_teammates, representative, map_
     if fallback_context:
         recap += " " + fallback_context
     recap, mention_pattern = _recap_mentions(recap, focus, discord_names)
-    headline = ((ai_recap or {}).get("headline") or _play_headline(focus, our_score, their_score, registered_only, tone)).upper()
+    headline = ((ai_recap or {}).get("headline") or _play_headline(focus, our_score, their_score, registered_only, tone))
+    headline = _headline_names(headline, focus, discord_names).upper()
     drawn = "won" in rounds and "lost" in rounds and our_score == their_score and not won
     results = (round_results(detail, representative.get("team_id"), our_score, their_score)
                if type(rounds.get("won")) is int and type(rounds.get("lost")) is int else None)

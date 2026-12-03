@@ -73,8 +73,9 @@ async def test_groq_recap_sends_facts_packet_and_returns_validated_text():
     assert payload["response_format"] == {"type": "json_object"}
     packet = payload["messages"][-1]["content"]
     assert packet.startswith("FACTS:") and "Ascent" in packet and "- Player:" in packet
-    # Both few-shot examples are sent as user/assistant pairs ahead of the real packet.
-    assert [m["role"] for m in payload["messages"]] == ["system", "user", "assistant", "user", "assistant", "user"]
+    # Every few-shot example is sent as a user/assistant pair ahead of the real packet.
+    pairs = ["user", "assistant"] * len(ai_recap.RECAP_EXAMPLES)
+    assert [m["role"] for m in payload["messages"]] == ["system", *pairs, "user"]
 
 
 @pytest.mark.asyncio
@@ -266,7 +267,7 @@ async def test_registered_only_recap_omits_other_players_and_events():
 
     assert await generate_recap(session, "key", "model", detail, [registered], registered, registered_only=True)
     messages = session.request[1]["json"]["messages"]
-    assert "Talk about the FEATURED players only" in messages[0]["content"]
+    assert "Talk about the FEATURED players" in messages[0]["content"]
     packet = messages[-1]["content"]
     assert "UnlinkedTeammate" not in packet and "EnemyName" not in packet
 
@@ -416,7 +417,7 @@ async def test_claude_writes_the_recap_with_medium_effort_and_json_schema(caplog
     assert request["fallbacks"] == "default" and request["betas"] == ai_recap.CLAUDE_RECAP_BETAS
     assert "temperature" not in request and "thinking" not in request
     assert "You write post-match recaps" in request["system"]
-    assert [m["role"] for m in request["messages"]] == ["user", "assistant", "user", "assistant", "user"]
+    assert [m["role"] for m in request["messages"]] == ["user", "assistant"] * len(ai_recap.RECAP_EXAMPLES) + ["user"]
     assert request["messages"][-1]["content"].startswith("FACTS:")
     assert "2000 input and 900 output tokens" in caplog.text
 

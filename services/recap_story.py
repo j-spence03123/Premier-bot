@@ -28,6 +28,7 @@ _SPELLED = re.compile(
     + "|".join(_UNITS) + r"))\b",
     re.IGNORECASE,
 )
+FIRST_PERSON = re.compile(r"(?<![\w'])I(?:'m|'ll|'ve|'d)?(?![\w'])")
 _DIGITS = re.compile(r"\d+(?:\.\d+)?")
 # "one" and "two" are ordinary prose ("one round", "two ranks below"); bigger spelled numbers are claims.
 _SPELLED_MINIMUM = 3
@@ -136,6 +137,26 @@ def _top_multikills(facts):
     return plays
 
 
+def _hot_half(kills, deaths):
+    return kills >= 8 and kills >= 1.25 * max(deaths, 1)
+
+
+def _cold_half(kills, deaths):
+    return deaths >= 4 and kills <= 0.75 * deaths
+
+
+def _half_swing(name, player):
+    """A weighted angle when a player's two halves tell opposite stories (16/6 then 4/8, or 3/9 then 13/9)."""
+    if not player.get("halves"):
+        return None
+    (k1, d1), (k2, d2) = player["halves"]
+    if _hot_half(k1, d1) and _cold_half(k2, d2):
+        return 82, f"{name} went {k1}/{d1} in the first half, then {k2}/{d2} in the second"
+    if _cold_half(k1, d1) and _hot_half(k2, d2):
+        return 82, f"{name} went {k1}/{d1} in the first half, then turned it around with {k2}/{d2} in the second"
+    return None
+
+
 def pick_story_angles(facts, players, recap_context=None, squad_context=None, limit=2):
     """Rank the available story angles and return the strongest ones as plain sentences.
 
@@ -180,6 +201,9 @@ def pick_story_angles(facts, players, recap_context=None, squad_context=None, li
                      else f"dropped a {play['kills']}K in round {play['round']}")
             candidates.append((95 if play["ace"] else 85,
                                f"{name} {label}{gear}, then went {after['kd']} KD for the rest of the match"))
+        swing = _half_swing(name, player)
+        if swing:
+            candidates.append(swing)
         kd, deaths = player.get("kd"), player.get("deaths") or 0
         if player.get("first_bloods", 0) >= 3 and kd is not None and float(kd) < 0.9:
             candidates.append((60, f"{name} took {player['first_bloods']} first bloods but finished at {kd} KD"))
@@ -221,7 +245,11 @@ def pick_story_angles(facts, players, recap_context=None, squad_context=None, li
 
     if not candidates and players and outcome:
         name, top = max(players.items(), key=lambda item: item[1].get("acs") or 0)
-        if top.get("acs"):
+        if top.get("halves"):
+            (k1, d1), (k2, d2) = top["halves"]
+            candidates.append((10, f"{name} topped the squad in a {won}-{lost} {outcome}, going {k1}/{d1} in the "
+                                   f"first half and {k2}/{d2} in the second"))
+        elif top.get("acs"):
             candidates.append((10, f"{name} led the squad with {top['acs']} ACS in a {won}-{lost} {outcome}"))
     ranked = sorted(candidates, key=lambda item: -item[0])
     return list(dict.fromkeys(text for _, text in ranked))[:limit]
@@ -309,6 +337,8 @@ def build_facts_packet(detail, teammates, representative, facts, recap_context=N
             parts.append(info["kda_text"])
         if info.get("acs") is not None:
             parts.append(f"{info['acs']} ACS")
+        if info.get("adr") is not None:
+            parts.append(f"{info['adr']} ADR")
         fb = info.get("first_bloods", 0)
         if fb >= 3:
             parts.append(f"{fb} first bloods")
@@ -325,8 +355,6 @@ def build_facts_packet(detail, teammates, representative, facts, recap_context=N
         if info.get("best_weapon"):
             weapon, count = info["best_weapon"]
             parts.append(f"best weapon {weapon} ({count} kills)")
-        if info.get("is_smurf"):
-            parts.append("playing on a smurf account")
         agent = f" ({info['agent']})" if info.get("agent") else ""
         lines.append(f"- {name}{agent}: " + ", ".join(parts) if parts else f"- {name}{agent}")
     others = [name for name in players if name not in featured]
@@ -387,6 +415,8 @@ def validate_recap(output, packet, *, names=(), other_names=(), labels=()):
     words = len(body.split())
     if not BODY_MIN_WORDS <= words <= BODY_MAX_WORDS or len(body) > BODY_MAX_CHARS:
         problems.append(f"the body had {words} words; it must be {BODY_MIN_WORDS}-{BODY_MAX_WORDS} words")
+    if FIRST_PERSON.search(body):
+        problems.append("it was written in the first person; never use I, I'm or I'll")
     exempt = set(names) | set(labels)
     allowed = numbers_in(packet, exempt)
     invented = sorted(numbers_in(f"{headline} {body}", exempt) - allowed)

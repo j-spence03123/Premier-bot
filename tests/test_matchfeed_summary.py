@@ -180,6 +180,16 @@ def test_recap_mentions_use_discord_display_names_and_match_whole_names():
     assert mentions.findall(text) == ["@Server\u00a0Nick", "@Other"]
 
 
+def test_headline_uses_the_same_server_names_as_the_recap():
+    from graphics.match_card import _headline_names
+
+    players = [{"name": "XxDeviousMoneyXx", "tag": "EUW"}, {"name": "Soupreme", "tag": "TEST"}]
+    names = {"xxdeviousmoneyxx#euw": "raincandy", "soupreme#test": "@Soup"}
+    assert _headline_names("XXDEVIOUSMONEYXX DERANKS, SOUPREME'S BIND", players, names) == \
+        "raincandy DERANKS, Soup'S BIND"
+    assert _headline_names("BIND RECAP", players, None) == "BIND RECAP"
+
+
 @pytest.mark.asyncio
 async def test_rank_change_card_loads_both_tier_icons_and_survives_a_missing_catalog():
     from services.match_images import MatchImageService

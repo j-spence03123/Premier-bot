@@ -94,6 +94,23 @@ def test_half_split_angles(halves, score, expected):
     assert pick_story_angles(facts, {})[0].startswith(expected)
 
 
+@pytest.mark.parametrize("halves,expected", [
+    (((16, 6), (4, 8)), "One went 16/6 in the first half, then 4/8 in the second"),
+    (((3, 9), (13, 10)), "One went 3/9 in the first half, then turned it around with 13/10 in the second"),
+])
+def test_a_player_whose_halves_tell_opposite_stories_is_an_angle(halves, expected):
+    facts = {"rounds": {"won": 13, "lost": 10}}
+    players = {"One": {"acs": 240, "kd": "1.10", "halves": halves}}
+    assert pick_story_angles(facts, players) == [expected]
+
+
+def test_quiet_game_falls_back_to_the_top_players_halves():
+    facts = {"rounds": {"won": 13, "lost": 9}}
+    players = {"One": {"acs": 240, "kd": "1.10", "halves": ((8, 7), (9, 8))}, "Two": {"acs": 190, "kd": "0.95"}}
+    assert pick_story_angles(facts, players) == [
+        "One topped the squad in a 13-9 win, going 8/7 in the first half and 9/8 in the second"]
+
+
 def test_quiet_game_falls_back_to_top_acs_angle():
     facts = {"rounds": {"won": 13, "lost": 9}}
     players = {"One": {"acs": 240, "kd": "1.10"}, "Two": {"acs": 190, "kd": "0.95"}}
@@ -121,6 +138,27 @@ def test_few_shot_examples_follow_the_rules(index):
     assert "@" not in text
     assert not re.search(r"\b(he|him|his|she|her|hers)\b", text, re.IGNORECASE)
     assert "SQUAD_AVG_ACS" not in packet  # the bot never sends this line, so the examples shouldn't either
+    assert not re.search(r"\bI\b|\bI'm\b", text)
+    assert not re.search(r"\bled the (?:squad|lobby|server)\b", answer["body"])
+
+
+def test_validator_rejects_first_person_recaps():
+    packet = "RESULT: Victory 13-6 on Summit"
+    body = ("Summit went about as well as anyone could ask, and the squad never looked worried at any point in "
+            "the match. ") * 5
+    assert validate_recap({"headline": "SUMMIT", "body": body}, packet)[1] == []
+    rejected = {"headline": "SUMMIT", "body": "I am reluctantly impressed. " + body}
+    assert validate_recap(rejected, packet)[1] == ["it was written in the first person; never use I, I'm or I'll"]
+
+
+def test_packet_lists_adr_and_leaves_smurf_accounts_to_the_story_angle():
+    detail = haven_collapse()
+    detail["players"][0] = dict(PLAYER, is_smurf=True, stats=dict(PLAYER["stats"], damage={"dealt": 142 * 18}))
+    squad = [detail["players"][0], PLAYER2]
+    facts = recap_facts(detail, squad, PLAYER, registered_only=True)
+    packet, _ = build_facts_packet(detail, squad, PLAYER, facts)
+    line = next(line for line in packet.splitlines() if line.startswith("- Player (Jett):"))
+    assert "142 ADR" in line and "smurf" not in packet
 
 
 def test_numbers_include_spelled_out_values_from_three_up():
