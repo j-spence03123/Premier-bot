@@ -246,7 +246,7 @@ def test_lineup_renderer_returns_a_five_slot_card():
 
     width, height = _png_size(buffer)
     assert width == 1200
-    assert height == 170 + 8 + 270 + 24
+    assert height == 170 + 8 + 244 + 24
 
 
 def test_lineup_card_draws_picks_and_open_slots():

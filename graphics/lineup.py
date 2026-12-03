@@ -19,9 +19,9 @@ from .assets import (
     paste_contained,
 )
 
-WIDTH, PAD, HERO, CARD_H, GAP = 1200, 24, 170, 300, 12
+WIDTH, PAD, HERO, CARD_H, GAP = 1200, 24, 170, 274, 12
 OPEN_SLOT = "open slot"
-NAME_Y, NAME_SIZE = 230, 32  # player name centre (from the top of the slot card) and font size
+NAME_Y, NAME_SIZE = 204, 32  # player name centre (from the top of the slot card) and font size
 
 
 def _chip(draw, centre, y, text, colour, fill, edge):
@@ -78,18 +78,16 @@ def draw_lineup_card(map_name, week_label, slots, agent_icons, *, map_path=None)
             draw.text((centre, top + NAME_Y), fit_text(draw, player, name_font, card_w - 20),
                       font=name_font, fill=BLUE, anchor="mm")
             if slot.get("riot"):
-                draw.text((centre, top + 268), fit_text(draw, slot["riot"], match_font(14), card_w - 20),
+                draw.text((centre, top + NAME_Y + 36), fit_text(draw, slot["riot"], match_font(14), card_w - 20),
                           font=match_font(14), fill=MUTED, anchor="mm")
             continue
         colour = DIM if empty else AMBER
         draw_dashed_box(draw, box, (84, 81, 92) if empty else AMBER, radius=12)
         draw_dashed_box(draw, portrait, colour, radius=10)
         draw.text((centre, top + 82), "+" if empty else "?", font=match_font(48, True), fill=colour, anchor="mm")
-        draw.text((centre, top + 168), "OPEN SLOT" if empty else "NO PICK YET", font=match_font(20, True),
-                  fill=MUTED if empty else AMBER, anchor="mm")
-        _chip(draw, centre, top + 186, hint, AMBER if not empty else MUTED, (34, 31, 26) if not empty else BACKGROUND,
+        _chip(draw, centre, top + 154, hint, AMBER if not empty else MUTED, (34, 31, 26) if not empty else BACKGROUND,
               (110, 86, 50) if not empty else (70, 67, 77))
-        draw.text((centre, top + NAME_Y), "Unclaimed" if empty else fit_text(draw, player, name_font, card_w - 20),
+        draw.text((centre, top + NAME_Y), "OPEN SLOT" if empty else fit_text(draw, player, name_font, card_w - 20),
                   font=name_font, fill=DIM if empty else BLUE, anchor="mm")
     return image
 
