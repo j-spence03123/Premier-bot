@@ -188,6 +188,24 @@ def test_validator_rejects_invented_numbers_and_strangers():
     assert validate_recap("not json", packet)[0] is None
 
 
+def test_validator_rejects_rank_changes_that_did_not_happen():
+    packet = ("RESULT: Defeat 9-13 on Haven\n"
+              "STORY_ANGLE: Friend ranked up to Diamond 1 earlier today, then went 13/16/6 (0.81 KD) in this loss\n"
+              "RANK: Friend ranked up from Platinum 3 to Diamond 1 earlier today")
+    padding = " Nothing else here carries a figure at all, which is exactly the point of this padding." * 7
+    promoted = {"headline": "FRIEND GOT PROMOTED, THEN GOT COOKED", "body": "Friend ranked up, then lost 9-13." + padding}
+    assert validate_recap(promoted, packet, names={"Friend"})[1] == []
+
+    demoted = dict(promoted, headline="FRIEND GOT PROMOTED, THEN GOT DEMOTED ON HAVEN")
+    assert validate_recap(demoted, packet, names={"Friend"})[1] == [
+        "it said a player ranked down or was demoted, but FACTS has no such rank change"]
+    deranked = dict(promoted, body="Friend lost a rank in a 9-13 loss." + padding)
+    assert validate_recap(deranked, packet, names={"Friend"})[0] is None
+    no_rank = "RESULT: Defeat 9-13 on Haven"
+    assert validate_recap(promoted, no_rank, names={"Friend"})[1] == [
+        "it said a player ranked up or was promoted, but FACTS has no such rank change"]
+
+
 def test_body_allows_up_to_200_words():
     packet = "RESULT: Defeat 5-13 on Haven"
     def body(words):

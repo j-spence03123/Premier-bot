@@ -99,6 +99,8 @@ the lead, where it fell apart, who closed it. It should be dense with evidence, 
 HARD RULES:
 - Use ONLY numbers, rounds, weapons and events in FACTS. Never invent numbers or calculate new ones.
 - If a detail isn't in FACTS, leave it out.
+- Only say a player ranked up, ranked down, was promoted or was demoted when a RANK line or angle says so,
+  and only in that direction. A loss after a promotion is not a demotion.
 
 TONE: {tone}"""
 

@@ -33,6 +33,13 @@ _SPELLED = re.compile(
 )
 FIRST_PERSON = re.compile(r"(?<![\w'])I(?:'m|'ll|'ve|'d)?(?![\w'])")
 _DIGITS = re.compile(r"\d+(?:\.\d+)?")
+# Rank changes the recap may only claim when the packet reports one in that direction.
+_RANK_CLAIMS = {
+    "down": re.compile(r"\b(?:demot\w*|de-?rank\w*|relegat\w*|rank(?:ed|s|ing)? (?:back )?down|"
+                       r"(?:lost|loses|losing|dropped|drops|dropping) (?:a |the |their )?(?:rank|division)s?)\b",
+                       re.IGNORECASE),
+    "up": re.compile(r"\b(?:promot\w*|rank(?:ed|s|ing)? up|rank-?ups?)\b", re.IGNORECASE),
+}
 # "one" and "two" are ordinary prose ("one round", "two ranks below"); bigger spelled numbers are claims.
 _SPELLED_MINIMUM = 3
 
@@ -481,6 +488,10 @@ def validate_recap(output, packet, *, names=(), other_names=(), labels=()):
     plain = f"{headline} {body}"
     for phrase in sorted(exempt, key=len, reverse=True):
         plain = re.sub(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", " ", plain, flags=re.IGNORECASE)
+    for direction, claim in _RANK_CLAIMS.items():
+        if claim.search(plain) and f"ranked {direction}" not in packet:
+            change = "ranked down or was demoted" if direction == "down" else "ranked up or was promoted"
+            problems.append(f"it said a player {change}, but FACTS has no such rank change")
     strangers = sorted(n for n in other_names if re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", plain, re.I))
     if strangers:
         problems.append("mentioned players not in FEATURED or ALSO PLAYED")
