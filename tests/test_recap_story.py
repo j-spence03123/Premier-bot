@@ -151,6 +151,17 @@ def test_validator_rejects_first_person_recaps():
     assert validate_recap(rejected, packet)[1] == ["it was written in the first person; never use I, I'm or I'll"]
 
 
+def test_a_player_name_starting_with_i_is_not_first_person():
+    packet = "RESULT: Victory 13-7 on Summit\n- I Love Mangos (Clove): 30/17/9 (1.76 KD), 412 ACS"
+    padding = " Nothing else here carries a figure at all, which is exactly the point of this padding." * 7
+    names = {"I Love Mangos"}
+    named = {"headline": "I LOVE MANGOS OWNS SUMMIT", "body": "I Love Mangos's 30/17/9 ended Summit 13-7." + padding}
+    assert validate_recap(named, packet, names=names)[1] == []
+    rejected = dict(named, body="I think I Love Mangos went 30/17/9." + padding)
+    assert validate_recap(rejected, packet, names=names)[1] == [
+        "it was written in the first person; never use I, I'm or I'll"]
+
+
 def test_packet_lists_adr_and_leaves_smurf_accounts_to_the_story_angle():
     detail = haven_collapse()
     detail["players"][0] = dict(PLAYER, is_smurf=True, stats=dict(PLAYER["stats"], damage={"dealt": 142 * 18}))

@@ -477,17 +477,23 @@ def validate_recap(output, packet, *, names=(), other_names=(), labels=()):
     words = len(body.split())
     if not BODY_MIN_WORDS <= words <= BODY_MAX_WORDS or len(body) > BODY_MAX_CHARS:
         problems.append(f"the body had {words} words; it must be {BODY_MIN_WORDS}-{BODY_MAX_WORDS} words")
-    if FIRST_PERSON.search(body):
-        problems.append("it was written in the first person; never use I, I'm or I'll")
     exempt = set(names) | set(labels)
+
+    def without_exempt(text):
+        for phrase in sorted(exempt, key=len, reverse=True):
+            if phrase:
+                text = re.sub(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", " ", text, flags=re.IGNORECASE)
+        return text
+
+    # Strip names first: a player called "I Love Mangos" is not the recap speaking in the first person.
+    if FIRST_PERSON.search(without_exempt(body)):
+        problems.append("it was written in the first person; never use I, I'm or I'll")
     allowed = numbers_in(packet, exempt)
     invented = sorted(numbers_in(f"{headline} {body}", exempt) - allowed)
     if invented:
         shown = ", ".join(f"{n:g}" for n in invented)
         problems.append(f"numbers not in FACTS: {shown}")
-    plain = f"{headline} {body}"
-    for phrase in sorted(exempt, key=len, reverse=True):
-        plain = re.sub(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", " ", plain, flags=re.IGNORECASE)
+    plain = without_exempt(f"{headline} {body}")
     for direction, claim in _RANK_CLAIMS.items():
         if claim.search(plain) and f"ranked {direction}" not in packet:
             change = "ranked down or was demoted" if direction == "down" else "ranked up or was promoted"
