@@ -3,6 +3,7 @@
 from PIL import Image, ImageDraw
 
 from utils.formatting import parse_time, uk_time
+from utils.performance_score import performance_scores, score_tier
 from utils.recent_scoreboard import build_scoreboard
 
 from .assets import (
@@ -31,8 +32,10 @@ COLUMNS = ("ACS", "K", "D", "A", "+/−", "K/D", "ADR", "HS%", "FB", "FD")
 # Lower is better for these, so they never get the lobby-best highlight.
 LOWER_IS_BETTER = {"D", "FD"}
 CELL = 84
-FIRST_CENTRE = WIDTH - PAD - 10 - CELL * len(COLUMNS) + CELL // 2
+# With the performance score shown, the stat columns narrow to make room for it at the right.
+SCORE_CELL, SCORE_WIDTH = 74, 104
 TEAM_HEADER, ROW = 46, 58
+SCORE_TIER_COLOURS = {"great": (84, 214, 120), "good": (232, 178, 64), "poor": (150, 147, 158)}
 
 
 def column_values(row):
@@ -57,12 +60,34 @@ def table_height(teams):
     return sum(TEAM_HEADER + len(rows) * ROW + 22 for _, _, _, rows in teams)
 
 
+def draw_score_emblem(image, centre, size, colour):
+    """A small crowned chevron in ``colour``, drawn large and scaled down for smooth edges."""
+    scale = 4
+    big = size * scale
+    emblem = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(emblem)
+    w = big
+    # Crown: three points over a band.
+    draw.polygon([(0.14 * w, 0.46 * w), (0.14 * w, 0.12 * w), (0.32 * w, 0.30 * w), (0.5 * w, 0.06 * w),
+                  (0.68 * w, 0.30 * w), (0.86 * w, 0.12 * w), (0.86 * w, 0.46 * w)], fill=colour)
+    # Chevron underneath.
+    draw.polygon([(0.08 * w, 0.56 * w), (0.5 * w, 0.80 * w), (0.92 * w, 0.56 * w), (0.92 * w, 0.72 * w),
+                  (0.5 * w, 0.98 * w), (0.08 * w, 0.72 * w)], fill=colour)
+    emblem = emblem.resize((size, size), Image.LANCZOS)
+    image.paste(emblem, (round(centre[0] - size / 2), round(centre[1] - size / 2)), emblem)
+
+
 def draw_team_tables(image, y, teams):
     """``teams`` is a list of (title, rounds won, ours, rows); each row is normalized and may set ``me``.
 
     Rows carry name, tag, agent_icon, rank_icon and the stat values. Lobby-best values are drawn in gold.
     """
     best = lobby_best([row for *_, rows in teams for row in rows])
+    # Rows that carry a "rating" add the performance score column at the right; its header stays blank.
+    show_scores = any("rating" in row for *_, rows in teams for row in rows)
+    cell = SCORE_CELL if show_scores else CELL
+    score_right = WIDTH - PAD - 10
+    first_centre = score_right - (SCORE_WIDTH if show_scores else 0) - cell * len(COLUMNS) + cell // 2
     draw = ImageDraw.Draw(image)
     for title, score, ours, rows in teams:
         fill, text = YOUR_TEAM if ours else OPPONENTS
@@ -75,7 +100,7 @@ def draw_team_tables(image, y, teams):
             draw.text((PAD + 108 + draw.textlength(title, font=title_font) + 14, y + TEAM_HEADER / 2 + 1), str(score),
                       font=match_font(22, True), fill=text, anchor="lm")
         for index, column in enumerate(COLUMNS):
-            draw.text((FIRST_CENTRE + index * CELL, y + TEAM_HEADER / 2), column, font=match_font(13, True),
+            draw.text((first_centre + index * cell, y + TEAM_HEADER / 2), column, font=match_font(13, True),
                       fill=(196, 193, 202), anchor="mm")
         y += TEAM_HEADER
         for index, row in enumerate(rows):
@@ -87,7 +112,7 @@ def draw_team_tables(image, y, teams):
             paste_contained(image, row.get("rank_icon"), (PAD + 64, y + 12, PAD + 96, y + 44))
             draw = ImageDraw.Draw(image)
             name_font = match_font(19, True)
-            name = fit_text(draw, row.get("name") or "Unknown", name_font, 260)
+            name = fit_text(draw, row.get("name") or "Unknown", name_font, 200 if show_scores else 260)
             draw.text((PAD + 108, y + ROW / 2 - 1), name, font=name_font, fill=BLUE if row.get("me") else TEXT,
                       anchor="lm")
             if row.get("tag"):
@@ -105,11 +130,24 @@ def draw_team_tables(image, y, teams):
                     colour = TEXT
                 if column in best and value == best[column]:
                     colour = GOLD
-                draw.text((FIRST_CENTRE + position * CELL, y + ROW / 2), text, font=match_font(19, True), fill=colour,
+                draw.text((first_centre + position * cell, y + ROW / 2), text, font=match_font(19, True), fill=colour,
                           anchor="mm")
+            if show_scores:
+                draw_score_cell(image, score_right - SCORE_WIDTH + 12, y + ROW / 2, row.get("rating"))
+                draw = ImageDraw.Draw(image)
             y += ROW
         y += 22
     return y
+
+
+def draw_score_cell(image, left, middle, score):
+    """The tier-coloured emblem and the score, or a dash when there is no score."""
+    draw = ImageDraw.Draw(image)
+    if score is None:
+        draw.text((left + 46, middle), "—", font=match_font(19, True), fill=DIM, anchor="mm")
+        return
+    draw_score_emblem(image, (left + 13, middle), 26, SCORE_TIER_COLOURS[score_tier(score)])
+    ImageDraw.Draw(image).text((left + 34, middle), str(score), font=match_font(20, True), fill=TEXT, anchor="lm")
 
 
 def draw_score(draw, right, baseline, ours, theirs, colour, label, size=68):
@@ -133,6 +171,7 @@ def draw_strip_block(image, top, results, ends):
 
 def render_recent_scoreboard(detail, target, period, map_path, agent_icons, rank_icons):
     rows = build_scoreboard(detail, period)
+    ratings = performance_scores(detail, period)
     side = target.get("team_id")
     teams = detail.get("teams") or []
     team = next((t for t in teams if t.get("team_id") == side), {})
@@ -152,7 +191,8 @@ def render_recent_scoreboard(detail, target, period, map_path, agent_icons, rank
             normalized.append({**row, "name": str(player.get("name") or "Unknown"), "tag": player.get("tag") or "",
                                "agent_icon": agent_icons.get(player.get("puuid")),
                                "rank_icon": rank_icons.get(str((player.get("tier") or {}).get("id"))),
-                               "me": player.get("puuid") == target.get("puuid")})
+                               "me": player.get("puuid") == target.get("puuid"),
+                               "rating": ratings.get(player.get("puuid"))})
         ours = team_id == side
         groups.append(("Your team" if ours else "Opponents", rounds_by_team.get(team_id), ours, normalized))
     results = (round_results(detail, side, score["won"], score["lost"])
