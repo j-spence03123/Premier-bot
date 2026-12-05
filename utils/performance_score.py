@@ -1,14 +1,12 @@
 """A 0-1000 performance score for each player in a match, where 500 is the lobby average.
 
-Six parts, each worked out per round and compared with the rest of the lobby. The weights, spread and trade
-window were fitted against tracker.gg's Tracker Score on a real match, which leans heavily on KAST:
+Three parts, each worked out per round and compared with the rest of the lobby. The weights, spread and trade
+window were fitted against tracker.gg's Tracker Score on two real matches. Round wins, multikills, clutches and
+opening duels were tried too, and Tracker's numbers didn't move with them beyond what these three capture:
 
 - KAST (40%): rounds with a kill, an assist, a survival or a death traded within 3 seconds
-- damage (30%): damage dealt minus damage taken
-- kills and deaths (15%): kills minus deaths
-- round wins (5%): the share of rounds the player's team won
-- big rounds (5%): kills past the second in a round (3K = 1, 4K = 2, ace = 3) plus clutches won
-- opening duels (5%): first bloods minus first deaths
+- damage (40%): damage dealt minus damage taken
+- kills and deaths (20%): kills minus deaths
 """
 
 from math import tanh
@@ -16,13 +14,13 @@ from statistics import fmean, pstdev
 
 from utils.recent_scoreboard import _period_of, _round_number, has_half_data
 
-WEIGHTS = {"kast": 0.40, "damage": 0.30, "kills": 0.15, "round_wins": 0.05, "big_rounds": 0.05, "opening": 0.05}
+WEIGHTS = {"kast": 0.40, "damage": 0.40, "kills": 0.20}
 # 500 + 500 * tanh(STEEPNESS * combined): close to linear in the middle, easing off before 0 and 1000, so one
-# standard deviation better than the lobby on everything is about 830 and nobody pins at the ends.
-AVERAGE, STEEPNESS = 500, 0.8
-TRADE_WINDOW_MS = 3000  # matches tracker.gg's KAST exactly on a real match
+# standard deviation better than the lobby on everything is about 860 and nobody pins at the ends.
+AVERAGE, STEEPNESS = 500, 0.9
+TRADE_WINDOW_MS = 3000  # matches tracker.gg's KAST exactly on real matches
 # Tiers for the emblem colour, matching where Tracker Score changes colour.
-ELITE, GREAT, GOOD = 850, 650, 470
+ELITE, GREAT, GOOD, POOR = 850, 650, 470, 290
 
 
 def _puuid(value):
@@ -30,8 +28,11 @@ def _puuid(value):
 
 
 def score_tier(score):
-    """"elite", "great", "good" or "poor", for colouring a score."""
-    return "elite" if score >= ELITE else "great" if score >= GREAT else "good" if score >= GOOD else "poor"
+    """"elite", "great", "good", "poor" or "bad", for colouring a score."""
+    for tier, floor in (("elite", ELITE), ("great", GREAT), ("good", GOOD), ("poor", POOR)):
+        if score >= floor:
+            return tier
+    return "bad"
 
 
 def _selected_rounds(detail, period):
@@ -67,17 +68,12 @@ def _damage(detail, rounds, teams, period):
     return dealt, taken
 
 
-def _round_parts(events, teams, winner):
-    """Kills, deaths, KAST, first blood, first death and clutch for one round's kill events."""
+def _round_parts(events, teams):
+    """Kills, deaths and KAST for one round's kill events."""
     timed = all(isinstance(e.get("time_in_round_in_ms"), (int, float)) for e in events)
     events = sorted(events, key=lambda e: e.get("time_in_round_in_ms") or 0)
     kills = dict.fromkeys(teams, 0)
     involved, died, traded = set(), set(), set()
-    alive = {}
-    for player, team in teams.items():
-        alive.setdefault(team, set()).add(player)
-    full_rosters = len(alive) == 2 and all(len(members) == 5 for members in alive.values())
-    clutcher = {}
     for index, event in enumerate(events):
         killer, victim = _puuid(event.get("killer")), _puuid(event.get("victim"))
         if victim not in teams:
@@ -86,29 +82,14 @@ def _round_parts(events, teams, winner):
         if killer in teams and teams[killer] != teams[victim]:
             kills[killer] += 1
             involved.add(killer)
-            later = events[index + 1:]
             if timed and any(_puuid(e.get("victim")) == killer and teams.get(_puuid(e.get("killer"))) == teams[victim]
                              and e["time_in_round_in_ms"] - event["time_in_round_in_ms"] <= TRADE_WINDOW_MS
-                             for e in later):
+                             for e in events[index + 1:]):
                 traded.add(victim)
         for assistant in event.get("assistants") or []:
             if _puuid(assistant) in teams:
                 involved.add(_puuid(assistant))
-        if full_rosters and timed:
-            alive[teams[victim]].discard(victim)
-            for team, members in alive.items():
-                enemies = sum(len(other) for side, other in alive.items() if side != team)
-                if team not in clutcher and len(members) == 1 and enemies:
-                    clutcher[team] = next(iter(members))
-    first = events[0] if events and timed else None
-    clutch = clutcher.get(winner) if winner else None  # last one standing, and the team won
-    return {
-        "kills": kills, "died": died,
-        "kast": {p for p in teams if p in involved or p not in died or p in traded},
-        "first_blood": _puuid(first.get("killer")) if first else None,
-        "first_death": _puuid(first.get("victim")) if first else None,
-        "clutch": clutch,
-    }
+    return {"kills": kills, "died": died, "kast": {p for p in teams if p in involved or p not in died or p in traded}}
 
 
 def performance_scores(detail, period="full"):
@@ -127,30 +108,19 @@ def performance_scores(detail, period="full"):
     for event in kill_events:
         by_round.setdefault(event.get("round"), []).append(event)
 
-    totals = {p: dict.fromkeys(("kills", "deaths", "kast", "fb", "fd", "big"), 0) for p in teams}
-    rounds_won = {}
-    for number, round_data in rounds:
-        winner = str(round_data.get("winning_team") or "").casefold() or None
-        if winner:
-            rounds_won[winner] = rounds_won.get(winner, 0) + 1
-        parts = _round_parts(by_round.get(number, []), teams, winner)
+    totals = {p: dict.fromkeys(("kills", "deaths", "kast"), 0) for p in teams}
+    for number, _ in rounds:
+        parts = _round_parts(by_round.get(number, []), teams)
         for player, row in totals.items():
             row["kills"] += parts["kills"][player]
             row["deaths"] += player in parts["died"]
             row["kast"] += player in parts["kast"]
-            row["big"] += max(0, parts["kills"][player] - 2)
-        for key, field in (("fb", "first_blood"), ("fd", "first_death"), ("big", "clutch")):
-            if parts[field] in totals:
-                totals[parts[field]][key] += 1
 
     count = len(rounds)
     raw = {player: {
-        "damage": (dealt[player] - taken[player]) / count,
         "kast": row["kast"] / count,
+        "damage": (dealt[player] - taken[player]) / count,
         "kills": (row["kills"] - row["deaths"]) / count,
-        "opening": (row["fb"] - row["fd"]) / count,
-        "big_rounds": row["big"] / count,
-        "round_wins": rounds_won.get(teams[player], 0) / count,
     } for player, row in totals.items()}
     combined = dict.fromkeys(raw, 0.0)
     for part, weight in WEIGHTS.items():

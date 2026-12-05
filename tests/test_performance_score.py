@@ -59,8 +59,6 @@ def test_scores_centre_on_500_and_reward_the_better_players():
     assert set(top_two) == {"r0", "r1"} and min(scores["r0"], scores["r1"]) >= 650  # the two strongest players
     assert scores["r2"] > scores["r4"] and min(scores.values()) < 425
     assert all(0 <= score <= 1000 for score in scores.values())
-    winners = sum(scores[p] for p in RED) / 5  # Red won 18-6, and winning lifts the whole team
-    assert winners - sum(scores[p] for p in BLUE) / 5 > 150
 
 
 def test_each_half_is_scored_on_its_own_rounds():
@@ -76,19 +74,9 @@ def test_kast_counts_kills_assists_survivals_and_trades():
     teams = {p: "red" for p in RED} | {p: "blue" for p in BLUE}
     events = [_kill(0, 1000, "b0", "r0"), _kill(0, 3000, "r1", "b0", ["r2"]),  # r0 traded 2s later
               _kill(0, 20000, "b1", "r3"), _kill(0, 23500, "r4", "b1")]  # r3 avenged 3.5s later: too slow
-    parts = _round_parts(events, teams, "red")
+    parts = _round_parts(events, teams)
     assert {"r0", "r1", "r2", "r4"} <= parts["kast"] and "r3" not in parts["kast"]
-    assert parts["first_blood"] == "b0" and parts["first_death"] == "r0" and parts["clutch"] is None
-
-
-def test_a_clutch_counts_only_when_the_last_player_standing_wins_the_round():
-    from utils.performance_score import _round_parts
-
-    teams = {p: "red" for p in RED} | {p: "blue" for p in BLUE}
-    events = [_kill(0, 1000 * (i + 1), "b0", victim) for i, victim in enumerate(RED[:4])]
-    events += [_kill(0, 10000 + 1000 * i, "r4", victim) for i, victim in enumerate(BLUE)]
-    assert _round_parts(events, teams, "red")["clutch"] == "r4"
-    assert _round_parts(events[:4], teams, "blue")["clutch"] is None
+    assert parts["died"] == {"r0", "b0", "r3", "b1"} and parts["kills"]["r1"] == 1
 
 
 def test_no_score_without_the_data_for_it():
@@ -101,8 +89,8 @@ def test_no_score_without_the_data_for_it():
 
 
 def test_score_tiers():
-    assert [score_tier(s) for s in (993, 850, 849, 650, 649, 470, 469, 0)] == [
-        "elite", "elite", "great", "great", "good", "good", "poor", "poor"]
+    assert [score_tier(s) for s in (993, 850, 849, 650, 649, 470, 469, 290, 289, 0)] == [
+        "elite", "elite", "great", "great", "good", "good", "poor", "poor", "bad", "bad"]
 
 
 def test_the_scoreboard_shows_the_score_column():

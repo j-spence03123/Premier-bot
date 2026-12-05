@@ -36,7 +36,7 @@ CELL = 84
 SCORE_CELL, SCORE_WIDTH = 74, 104
 TEAM_HEADER, ROW = 46, 58
 SCORE_TIER_COLOURS = {"elite": (80, 186, 255), "great": (84, 214, 120), "good": (232, 178, 64),
-                      "poor": (150, 147, 158)}
+                      "poor": (150, 147, 158), "bad": (206, 110, 124)}
 
 
 def column_values(row):
