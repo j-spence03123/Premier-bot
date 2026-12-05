@@ -1,7 +1,6 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
-import discord
 import pytest
 from discord import app_commands
 
@@ -66,55 +65,62 @@ async def test_tone_needs_a_feed_and_a_known_tone(ctx):
     assert ctx.state.load_matchfeeds()["1"]["tone"] == "harsh"
 
 
-BOT_ID = 100
+
+ALICE = {"name": "Alice", "tag": "EU", "puuid": "a", "team_id": "Red"}
+BOB = {"name": "Bob", "tag": "EU", "puuid": "b", "team_id": "Blue"}
+LAST_POST = {"match_id": "m1", "region": "eu", "team_id": "Red", "players": [{"key": "alice#eu", "is_smurf": True}],
+             "discord_names": {"alice#eu": "Al"}, "footer": "First solo game of this session",
+             "content": "<@1> lost 11-13 on Bind!", "recap_context": [{"player": "Alice"}],
+             "squad_context": {"games_together": 12}, "channel_id": 5, "message_id": 42}
 
 
-def message(message_id, *, author=BOT_ID, filename="match.png", content="<@1> lost 11-13 on Bind!"):
-    attachment = SimpleNamespace(filename=filename, to_file=AsyncMock(return_value=f"file-{message_id}"))
-    return SimpleNamespace(id=message_id, author=SimpleNamespace(id=author), attachments=[attachment],
-                           content=content, jump_url=f"https://discord.com/channels/1/5/{message_id}")
+def recap_ctx(ctx, detail=None, error=None):
+    ctx.cache = SimpleNamespace(get=AsyncMock(side_effect=error, return_value=detail or {"players": [ALICE, BOB]}))
+    ctx.history = SimpleNamespace(match_detail=AsyncMock())
+    ctx.images = SimpleNamespace(play_match_image=AsyncMock(return_value="new card"))
+    return ctx
 
 
-def feed_channel(history=(), stored=None):
-    async def history_iter(limit):
-        for item in history:
-            yield item
-
-    missing = discord.NotFound(Mock(status=404), "gone")
-    return SimpleNamespace(history=history_iter,
-                           fetch_message=AsyncMock(return_value=stored) if stored else AsyncMock(side_effect=missing))
-
-
-def recap_interaction(channel):
-    client = SimpleNamespace(user=SimpleNamespace(id=BOT_ID), get_channel=Mock(return_value=channel))
-    return SimpleNamespace(guild=object(), guild_id=1, client=client,
+def recap_interaction():
+    return SimpleNamespace(guild=object(), guild_id=1,
                            response=SimpleNamespace(send_message=AsyncMock(), defer=AsyncMock()),
                            followup=SimpleNamespace(send=AsyncMock()))
 
 
-async def test_recap_reposts_the_remembered_card_without_pinging(ctx):
-    ctx.state.save_matchfeeds({"1": {"channel_id": 5, "last_post": {"channel_id": 5, "message_id": 42}}})
-    interaction = recap_interaction(feed_channel(stored=message(42)))
+async def test_recap_rebuilds_the_last_card_with_a_fresh_recap(ctx):
+    ctx = recap_ctx(ctx)
+    ctx.state.save_matchfeeds({"1": {"channel_id": 5, "tone": "kind", "last_post": LAST_POST}})
+    interaction = recap_interaction()
     await recap_cmd(ctx, interaction)
+
+    args, kwargs = ctx.images.play_match_image.await_args
+    alice = {**ALICE, "is_smurf": True}
+    assert args == ({"players": [ALICE, BOB]}, [alice], [ALICE], alice)
+    assert kwargs == {"summary_players": [alice], "tone": "kind", "footer": "First solo game of this session",
+                      "recap_context": [{"player": "Alice"}], "discord_names": {"alice#eu": "Al"},
+                      "squad_context": {"games_together": 12}}
     sent = interaction.followup.send.await_args.kwargs
-    assert sent["file"] == "file-42"
+    assert sent["file"] == "new card" and sent["allowed_mentions"].users is False
     assert sent["content"] == "<@1> lost 11-13 on Bind!\n-# [Original post](https://discord.com/channels/1/5/42)"
-    assert sent["allowed_mentions"].users is False
 
 
-async def test_recap_finds_the_bots_last_card_when_none_was_remembered_or_it_was_deleted(ctx):
-    history = [message(9, author=7), message(8, filename="rank-change.png"), message(7), message(6)]
-    for feed in ({"channel_id": 5}, {"channel_id": 5, "last_post": {"channel_id": 5, "message_id": 42}}):
-        ctx.state.save_matchfeeds({"1": feed})
-        interaction = recap_interaction(feed_channel(history))
-        await recap_cmd(ctx, interaction)
-        assert interaction.followup.send.await_args.kwargs["file"] == "file-7"
-
-
-async def test_recap_needs_a_feed_and_a_card(ctx):
-    interaction = recap_interaction(feed_channel())
+async def test_recap_needs_a_feed_and_a_game_it_can_rebuild(ctx):
+    ctx = recap_ctx(ctx)
+    interaction = recap_interaction()
     await recap_cmd(ctx, interaction)
     assert "no match feed" in interaction.response.send_message.await_args.args[0]
-    ctx.state.save_matchfeeds({"1": {"channel_id": 5}})
-    await recap_cmd(ctx, interaction)
-    assert interaction.followup.send.await_args.args[0] == "No match card found in the match feed yet."
+    ctx.state.save_matchfeeds({"1": {"channel_id": 5, "last_post": {"channel_id": 5, "message_id": 42}}})
+    await recap_cmd(ctx, interaction)  # saved before /recap could rebuild cards
+    assert "no match feed game to recap yet" in interaction.response.send_message.await_args.args[0]
+    ctx.images.play_match_image.assert_not_awaited()
+
+
+async def test_recap_reports_a_match_it_cannot_load(ctx):
+    ctx.state.save_matchfeeds({"1": {"channel_id": 5, "last_post": LAST_POST}})
+    for options, reply in (({"error": RuntimeError("down")}, "Couldn't load that match right now."),
+                           ({"detail": {"players": [BOB]}}, "Couldn't find the squad in that match any more.")):
+        setup = recap_ctx(ctx, **options)
+        interaction = recap_interaction()
+        await recap_cmd(setup, interaction)
+        assert interaction.followup.send.await_args.args[0].startswith(reply)
+        setup.images.play_match_image.assert_not_awaited()

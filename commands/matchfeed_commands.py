@@ -1,15 +1,17 @@
 """Automatic matchfeed command implementations."""
 
+import logging
 from datetime import datetime, timezone
 
 import discord
 from discord import app_commands
 
-from services.discord_helpers import get_or_fetch_channel
+from services.errors import is_unexpected
+from services.match_history import cached_match_detail
 from utils.recap_tones import TONE_LABELS, normalize_tone
+from utils.riot_id import riot_key
 
-CARD_FILENAME = "match.png"
-HISTORY_SEARCH_LIMIT = 200  # messages searched for a card posted before /recap remembered them
+logger = logging.getLogger(__name__)
 NO_MENTIONS = discord.AllowedMentions.none()
 
 
@@ -58,46 +60,40 @@ async def matchfeed_tone_cmd(ctx, interaction: discord.Interaction, tone: app_co
     await interaction.response.send_message(f"Matchfeed recap tone set to **{TONE_LABELS[tone.value]}**.", ephemeral=True)
 
 
-def _card(message) -> discord.Attachment | None:
-    return next((a for a in message.attachments if a.filename == CARD_FILENAME), None)
-
-
-async def latest_feed_card(client, feed):
-    """The feed's most recent match card message, or None.
-
-    Uses the message the feed remembered posting, and otherwise searches the feed channel for the bot's
-    last card (cards posted before the feed remembered them, or a remembered one that was deleted).
-    """
-    last = feed.get("last_post") or {}
-    if last.get("channel_id") and last.get("message_id"):
-        try:
-            channel = await get_or_fetch_channel(client, int(last["channel_id"]))
-            message = await channel.fetch_message(int(last["message_id"]))
-            if _card(message):
-                return message
-        except discord.HTTPException:
-            pass
-    try:
-        channel = await get_or_fetch_channel(client, int(feed["channel_id"]))
-        async for message in channel.history(limit=HISTORY_SEARCH_LIMIT):
-            if message.author.id == client.user.id and _card(message):
-                return message
-    except discord.HTTPException:
-        return None
-    return None
-
 
 async def recap_cmd(ctx, interaction: discord.Interaction):
+    """Rebuild the feed's most recent match card with a freshly written recap."""
     if not interaction.guild:
         return await interaction.response.send_message("Use /recap in a server.", ephemeral=True)
     feed = ctx.state.load_matchfeeds().get(str(interaction.guild_id))
     if not feed:
         return await interaction.response.send_message(
             "This server has no match feed yet. An administrator can set one up with /matchfeed.", ephemeral=True)
+    last = feed.get("last_post") or {}
+    if not last.get("match_id"):
+        return await interaction.response.send_message(
+            "There's no match feed game to recap yet. /recap works from the next game the feed posts.",
+            ephemeral=True)
     await interaction.response.defer()
-    message = await latest_feed_card(interaction.client, feed)
-    if message is None:
-        return await interaction.followup.send("No match card found in the match feed yet.")
-    card = await _card(message).to_file()
-    content = f"{message.content}\n-# [Original post]({message.jump_url})".strip()
-    await interaction.followup.send(content=content, file=card, allowed_mentions=NO_MENTIONS)
+    try:
+        detail = await cached_match_detail(ctx.cache.get, ctx.history.match_detail, last["match_id"],
+                                           last.get("region"))
+    except Exception as exc:
+        logger.warning("Could not load match %s for /recap: %s", last["match_id"], exc, exc_info=is_unexpected(exc))
+        return await interaction.followup.send("Couldn't load that match right now. Try again in a minute.")
+    by_key = {riot_key(p): p for p in (detail or {}).get("players") or []}
+    players = [{**by_key[row["key"]], "is_smurf": row.get("is_smurf", False)}
+               for row in last.get("players") or [] if row.get("key") in by_key]
+    if not players:
+        return await interaction.followup.send("Couldn't find the squad in that match any more.")
+    team_id = str(last.get("team_id"))
+    card = await ctx.images.play_match_image(
+        detail, players, [p for p in detail["players"] if str(p.get("team_id")) == team_id], players[0],
+        summary_players=players, tone=normalize_tone(feed.get("tone")), footer=last.get("footer"),
+        recap_context=last.get("recap_context"), discord_names=last.get("discord_names") or {},
+        squad_context=last.get("squad_context"))
+    content = last.get("content") or ""
+    if last.get("channel_id") and last.get("message_id"):
+        link = f"https://discord.com/channels/{interaction.guild_id}/{last['channel_id']}/{last['message_id']}"
+        content = f"{content}\n-# [Original post]({link})".strip()
+    await interaction.followup.send(content=content or None, file=card, allowed_mentions=NO_MENTIONS)

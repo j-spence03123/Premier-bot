@@ -35,7 +35,7 @@ class MatchesCog(commands.Cog):
     async def matchfeed_cmd(self, interaction: discord.Interaction, channel: discord.TextChannel=None):
         return await matchfeed_commands.matchfeed_cmd(self.runtime, interaction, channel)
 
-    @app_commands.command(name='recap', description="Show the most recent match from this server's match feed")
+    @app_commands.command(name='recap', description="Rebuild the latest match feed game with a fresh recap")
     @app_commands.guild_only()
     async def recap_cmd(self, interaction: discord.Interaction):
         return await matchfeed_commands.recap_cmd(self.runtime, interaction)

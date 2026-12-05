@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 from io import BytesIO
 from types import SimpleNamespace
@@ -182,7 +183,11 @@ async def test_identical_cards_are_rendered_once_and_a_failed_post_is_retried_ne
     cycle.app.images.play_match_image.assert_awaited_once()
     assert working.send.await_args.kwargs["content"] == "<@1> won 13-7 on Bind!"
     assert posts[0].feed["seen"] == ["m1"] and posts[0].feed["match_counts"]["sessions"]
-    assert posts[0].feed["last_post"] == {"channel_id": 7, "message_id": 99}  # for /recap
+    last = posts[0].feed["last_post"]  # what /recap rebuilds the card from
+    assert (last["match_id"], last["channel_id"], last["message_id"], last["team_id"]) == ("m1", 7, 99, "Red")
+    assert last["players"] == [{"key": "alice#eu", "is_smurf": False}] and last["discord_names"] == {"alice#eu": "Al"}
+    assert last["content"] == "<@1> won 13-7 on Bind!" and last["footer"] == "First solo game of this session"
+    assert json.loads(json.dumps(last)) == last
     assert "seen" not in posts[1].feed and "match_counts" not in posts[1].feed and "last_post" not in posts[1].feed
     cycle.app.state.save_matchfeed_progress.assert_called_once_with(cycle.feeds, "1")
 
