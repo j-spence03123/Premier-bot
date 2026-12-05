@@ -45,10 +45,10 @@ async def recap_with_deadline(recap, timeout=None):
 
 ROAST_TONES = ("no_filter", "harsh")
 RESULT_RULES = {
-    "no_filter": ("Wins: give real credit where it's due (\"Credit where due: ...\"), then find the flaw. "
-                  "Losses: roast the performance."),
-    "harsh": ("Wins: give real credit where it's due (\"Credit where due: ...\"), then find the flaw. "
-              "Losses: roast the performance."),
+    "no_filter": ("Wins: give real credit to whoever earned it, in your own words rather than a stock phrase, "
+                  "then find the flaw. Losses: roast the performance."),
+    "harsh": ("Wins: give real credit to whoever earned it, in your own words rather than a stock phrase, "
+              "then find the flaw. Losses: roast the performance."),
     "kind": "Celebrate what went right and tease bad moments gently, never mocking anyone.",
     "constructive": "Credit what worked and name one specific thing to fix, using only FACTS.",
 }
@@ -118,7 +118,7 @@ TOGETHER: 155 games""",
               "and the squad walked into the break 10-2 looking like it had booked an early night. Then the "
               "second half started and Player managed 4 kills against 8 deaths, a vanishing act timed for exactly "
               "when the team needed someone to close it out. The scoreboard still reads 20/14/4 with a 1.43 KD, "
-              "good on paper, but the split tells the real story. Credit where due: Player2's Chamber never let "
+              "good on paper, but the split tells the real story. Player2's Chamber was the one who never let "
               "off the gas, going 13/7 and then 6/7, opening 8 rounds with first bloods and putting up 165 damage "
               "per round with the Operator doing most of the talking. The squad still had to grind out a 13-8 win "
               "after getting outscored 3-6 after halftime. 155 games together, and Player's second half still "
@@ -142,7 +142,7 @@ TOP_ENEMY: the enemy Yoru went 30/18/4 (1.67 KD), 333 ACS""",
               "Player2 quietly had the stranger stat line, 18/18/17 with 205 ACS, but went 0/3 in clutches, the "
               "kind of stat that cancels out bragging rights on a night this loud. The enemy Yoru dropped 30 kills "
               "at a 1.67 KD and 333 ACS and still walked away with a loss, which is the most VALORANT sentence "
-              "possible. Credit where due: a team "
+              "possible. The comeback was real, though: a team "
               "down at halftime that finds 8 rounds to 4 in the second half isn't luck, that's a switch getting "
               "flipped, and Player was the one holding it."}),
     ("""RESULT: Defeat 5-13 on Haven
