@@ -1,13 +1,13 @@
 """A 0-1000 performance score for each player in a match, where 500 is the lobby average.
 
-Six parts, each worked out per round and compared with the rest of the lobby. The weights and spread were
-fitted against tracker.gg's Tracker Score on a real match, which leans heavily on KAST and on winning:
+Six parts, each worked out per round and compared with the rest of the lobby. The weights, spread and trade
+window were fitted against tracker.gg's Tracker Score on a real match, which leans heavily on KAST:
 
-- KAST (35%): rounds with a kill, an assist, a survival or a death that was traded
-- damage (25%): damage dealt minus damage taken
-- round wins (15%): the share of rounds the player's team won
-- kills and deaths (10%): kills minus deaths
-- big rounds (10%): kills past the second in a round (3K = 1, 4K = 2, ace = 3) plus clutches won
+- KAST (40%): rounds with a kill, an assist, a survival or a death traded within 3 seconds
+- damage (30%): damage dealt minus damage taken
+- kills and deaths (15%): kills minus deaths
+- round wins (5%): the share of rounds the player's team won
+- big rounds (5%): kills past the second in a round (3K = 1, 4K = 2, ace = 3) plus clutches won
 - opening duels (5%): first bloods minus first deaths
 """
 
@@ -16,11 +16,11 @@ from statistics import fmean, pstdev
 
 from utils.recent_scoreboard import _period_of, _round_number, has_half_data
 
-WEIGHTS = {"kast": 0.35, "damage": 0.25, "round_wins": 0.15, "kills": 0.10, "big_rounds": 0.10, "opening": 0.05}
+WEIGHTS = {"kast": 0.40, "damage": 0.30, "kills": 0.15, "round_wins": 0.05, "big_rounds": 0.05, "opening": 0.05}
 # 500 + 500 * tanh(STEEPNESS * combined): close to linear in the middle, easing off before 0 and 1000, so one
 # standard deviation better than the lobby on everything is about 830 and nobody pins at the ends.
 AVERAGE, STEEPNESS = 500, 0.8
-TRADE_WINDOW_MS = 5000
+TRADE_WINDOW_MS = 3000  # matches tracker.gg's KAST exactly on a real match
 # Tiers for the emblem colour, matching where Tracker Score changes colour.
 ELITE, GREAT, GOOD = 850, 650, 470
 

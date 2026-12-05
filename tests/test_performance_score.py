@@ -74,8 +74,8 @@ def test_kast_counts_kills_assists_survivals_and_trades():
     from utils.performance_score import _round_parts
 
     teams = {p: "red" for p in RED} | {p: "blue" for p in BLUE}
-    events = [_kill(0, 1000, "b0", "r0"), _kill(0, 3000, "r1", "b0", ["r2"]),  # r0 traded within 5s
-              _kill(0, 20000, "b1", "r3")]  # r3 not traded
+    events = [_kill(0, 1000, "b0", "r0"), _kill(0, 3000, "r1", "b0", ["r2"]),  # r0 traded 2s later
+              _kill(0, 20000, "b1", "r3"), _kill(0, 23500, "r4", "b1")]  # r3 avenged 3.5s later: too slow
     parts = _round_parts(events, teams, "red")
     assert {"r0", "r1", "r2", "r4"} <= parts["kast"] and "r3" not in parts["kast"]
     assert parts["first_blood"] == "b0" and parts["first_death"] == "r0" and parts["clutch"] is None
