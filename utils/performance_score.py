@@ -1,23 +1,28 @@
 """A 0-1000 performance score for each player in a match, where 500 is the lobby average.
 
-Five parts, each worked out per round and compared with the rest of the lobby:
+Six parts, each worked out per round and compared with the rest of the lobby. The weights and spread were
+fitted against tracker.gg's Tracker Score on a real match, which leans heavily on KAST and on winning:
 
-- damage (30%): damage dealt minus damage taken
-- KAST (25%): rounds with a kill, an assist, a survival or a death that was traded
-- kills and deaths (20%): kills minus deaths
-- opening duels (15%): first bloods minus first deaths
+- KAST (35%): rounds with a kill, an assist, a survival or a death that was traded
+- damage (25%): damage dealt minus damage taken
+- round wins (15%): the share of rounds the player's team won
+- kills and deaths (10%): kills minus deaths
 - big rounds (10%): kills past the second in a round (3K = 1, 4K = 2, ace = 3) plus clutches won
+- opening duels (5%): first bloods minus first deaths
 """
 
+from math import tanh
 from statistics import fmean, pstdev
 
 from utils.recent_scoreboard import _period_of, _round_number, has_half_data
 
-WEIGHTS = {"damage": 0.30, "kast": 0.25, "kills": 0.20, "opening": 0.15, "big_rounds": 0.10}
-AVERAGE, SPREAD = 500, 150  # one standard deviation better than the lobby on everything is 650
+WEIGHTS = {"kast": 0.35, "damage": 0.25, "round_wins": 0.15, "kills": 0.10, "big_rounds": 0.10, "opening": 0.05}
+# 500 + 500 * tanh(STEEPNESS * combined): close to linear in the middle, easing off before 0 and 1000, so one
+# standard deviation better than the lobby on everything is about 830 and nobody pins at the ends.
+AVERAGE, STEEPNESS = 500, 0.8
 TRADE_WINDOW_MS = 5000
-# Tiers for the emblem colour.
-GREAT, GOOD = 600, 425
+# Tiers for the emblem colour, matching where Tracker Score changes colour.
+ELITE, GREAT, GOOD = 850, 650, 470
 
 
 def _puuid(value):
@@ -25,8 +30,8 @@ def _puuid(value):
 
 
 def score_tier(score):
-    """"great", "good" or "poor", for colouring a score."""
-    return "great" if score >= GREAT else "good" if score >= GOOD else "poor"
+    """"elite", "great", "good" or "poor", for colouring a score."""
+    return "elite" if score >= ELITE else "great" if score >= GREAT else "good" if score >= GOOD else "poor"
 
 
 def _selected_rounds(detail, period):
@@ -123,8 +128,11 @@ def performance_scores(detail, period="full"):
         by_round.setdefault(event.get("round"), []).append(event)
 
     totals = {p: dict.fromkeys(("kills", "deaths", "kast", "fb", "fd", "big"), 0) for p in teams}
+    rounds_won = {}
     for number, round_data in rounds:
         winner = str(round_data.get("winning_team") or "").casefold() or None
+        if winner:
+            rounds_won[winner] = rounds_won.get(winner, 0) + 1
         parts = _round_parts(by_round.get(number, []), teams, winner)
         for player, row in totals.items():
             row["kills"] += parts["kills"][player]
@@ -142,6 +150,7 @@ def performance_scores(detail, period="full"):
         "kills": (row["kills"] - row["deaths"]) / count,
         "opening": (row["fb"] - row["fd"]) / count,
         "big_rounds": row["big"] / count,
+        "round_wins": rounds_won.get(teams[player], 0) / count,
     } for player, row in totals.items()}
     combined = dict.fromkeys(raw, 0.0)
     for part, weight in WEIGHTS.items():
@@ -151,4 +160,4 @@ def performance_scores(detail, period="full"):
             continue
         for player, row in raw.items():
             combined[player] += weight * (row[part] - mean) / spread
-    return {player: max(0, min(1000, round(AVERAGE + SPREAD * value))) for player, value in combined.items()}
+    return {player: round(AVERAGE + AVERAGE * tanh(STEEPNESS * value)) for player, value in combined.items()}

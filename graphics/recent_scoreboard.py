@@ -35,7 +35,8 @@ CELL = 84
 # With the performance score shown, the stat columns narrow to make room for it at the right.
 SCORE_CELL, SCORE_WIDTH = 74, 104
 TEAM_HEADER, ROW = 46, 58
-SCORE_TIER_COLOURS = {"great": (84, 214, 120), "good": (232, 178, 64), "poor": (150, 147, 158)}
+SCORE_TIER_COLOURS = {"elite": (80, 186, 255), "great": (84, 214, 120), "good": (232, 178, 64),
+                      "poor": (150, 147, 158)}
 
 
 def column_values(row):

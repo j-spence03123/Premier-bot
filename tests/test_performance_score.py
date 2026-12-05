@@ -59,6 +59,8 @@ def test_scores_centre_on_500_and_reward_the_better_players():
     assert set(top_two) == {"r0", "r1"} and min(scores["r0"], scores["r1"]) >= 650  # the two strongest players
     assert scores["r2"] > scores["r4"] and min(scores.values()) < 425
     assert all(0 <= score <= 1000 for score in scores.values())
+    winners = sum(scores[p] for p in RED) / 5  # Red won 18-6, and winning lifts the whole team
+    assert winners - sum(scores[p] for p in BLUE) / 5 > 150
 
 
 def test_each_half_is_scored_on_its_own_rounds():
@@ -99,7 +101,8 @@ def test_no_score_without_the_data_for_it():
 
 
 def test_score_tiers():
-    assert [score_tier(s) for s in (748, 600, 599, 425, 424, 0)] == ["great", "great", "good", "good", "poor", "poor"]
+    assert [score_tier(s) for s in (993, 850, 849, 650, 649, 470, 469, 0)] == [
+        "elite", "elite", "great", "great", "good", "good", "poor", "poor"]
 
 
 def test_the_scoreboard_shows_the_score_column():
