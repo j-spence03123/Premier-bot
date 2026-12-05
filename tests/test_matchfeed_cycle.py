@@ -172,7 +172,7 @@ def feed_post(cycle, guild_key, channel):
 @pytest.mark.asyncio
 async def test_identical_cards_are_rendered_once_and_a_failed_post_is_retried_next_poll():
     cycle = make_cycle()
-    working = SimpleNamespace(send=AsyncMock())
+    working = SimpleNamespace(id=7, send=AsyncMock(return_value=SimpleNamespace(id=99)))
     broken = SimpleNamespace(send=AsyncMock(side_effect=discord.HTTPException(Mock(status=500), "boom")))
     posts = [feed_post(cycle, "1", working), feed_post(cycle, "2", broken)]
     detail = {"players": posts[0].players, "metadata": {"map": {"name": "Bind"}, "game_length_in_ms": 1_800_000}}
@@ -182,7 +182,8 @@ async def test_identical_cards_are_rendered_once_and_a_failed_post_is_retried_ne
     cycle.app.images.play_match_image.assert_awaited_once()
     assert working.send.await_args.kwargs["content"] == "<@1> won 13-7 on Bind!"
     assert posts[0].feed["seen"] == ["m1"] and posts[0].feed["match_counts"]["sessions"]
-    assert "seen" not in posts[1].feed and "match_counts" not in posts[1].feed
+    assert posts[0].feed["last_post"] == {"channel_id": 7, "message_id": 99}  # for /recap
+    assert "seen" not in posts[1].feed and "match_counts" not in posts[1].feed and "last_post" not in posts[1].feed
     cycle.app.state.save_matchfeed_progress.assert_called_once_with(cycle.feeds, "1")
 
 

@@ -98,6 +98,13 @@ def match_result(team_record: dict[str, Any]) -> tuple[str, str]:
     return ("won" if team_record.get("won") else "lost"), f"{rounds.get('won', 0)}-{rounds.get('lost', 0)}"
 
 
+def remember_last_post(feed: dict[str, Any], channel: Any, message: Any) -> None:
+    """Point the feed at the card it just posted, for /recap."""
+    channel_id, message_id = getattr(channel, "id", None), getattr(message, "id", None)
+    if type(channel_id) is int and type(message_id) is int:
+        feed["last_post"] = {"channel_id": channel_id, "message_id": message_id}
+
+
 def match_map_name(detail: dict[str, Any]) -> str:
     map_data = (detail.get("metadata") or {}).get("map") or {}
     return map_data.get("name", "Unknown") if isinstance(map_data, dict) else str(map_data)
@@ -287,7 +294,7 @@ class MatchFeedCycle:
                         squad_context=squad_context)
                     cards[card_key] = card.fp.getvalue(), getattr(card, "squad_callback_used", False)
                 image, callback_used = cards[card_key]
-                await post.channel.send(
+                message = await post.channel.send(
                     content=format_match_notification(post.mentions, post.result_word, post.score, map_name),
                     file=discord.File(io.BytesIO(image), filename="match.png"),
                     allowed_mentions=MENTIONS_ONLY_USERS,
@@ -300,6 +307,7 @@ class MatchFeedCycle:
                 remember_squad_callback(squad_memory, callback_key)
             counts["squad_memory"] = squad_memory
             post.feed["match_counts"] = counts
+            remember_last_post(post.feed, post.channel, message)
             self.mark_seen(post.guild_key, post.feed, match_id)
 
     # ---------- Rank changes ----------

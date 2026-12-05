@@ -14,7 +14,7 @@ from utils.recap_tones import normalize_tone
 
 HELP_SECTIONS = [
     ("Premier", ["schedule", "results", "mapresults", "scout", "agent", "lineup", "clearagent", "playbook"]),
-    ("Players", ["register", "registersmurf", "unregister", "registeredusers", "accounts", "rank", "player", "recent"]),
+    ("Players", ["register", "registersmurf", "unregister", "registeredusers", "accounts", "rank", "player", "recent", "recap"]),
     ("Server managers", ["registeruser", "assignagent", "createplaybook", "importlineup", "importplaybook", "setschedule", "matchfeed", "matchfeed_tone", "squadlore", "testreminder", "testmatchcard", "testrankcard", "weeklyrecap", "testweeklyrecap", "clearcache"]),
     ("Troubleshooting", ["findteam", "debug"]),
 ]

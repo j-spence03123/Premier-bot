@@ -74,6 +74,8 @@ class BotState:
         current["seen"] = list(updated.get("seen", []))
         if "match_counts" in updated:
             current["match_counts"] = updated["match_counts"]
+        if "last_post" in updated:
+            current["last_post"] = updated["last_post"]
         self.save_matchfeeds(latest)
         return True
 

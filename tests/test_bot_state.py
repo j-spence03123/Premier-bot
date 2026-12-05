@@ -21,11 +21,12 @@ def test_state_round_trip(tmp_path, name):
 def test_matchfeed_progress_keeps_newer_settings_and_ignores_a_moved_feed(tmp_path):
     state = BotState(SimpleNamespace(matchfeeds_file=tmp_path / "matchfeeds.json"))
     state.save_matchfeeds({"1": {"channel_id": 5, "started_at": "t", "tone": "kind", "seen": []}})
-    snapshot = {"1": {"channel_id": 5, "started_at": "t", "tone": "harsh", "seen": ["m1"], "match_counts": {"n": 1}}}
+    snapshot = {"1": {"channel_id": 5, "started_at": "t", "tone": "harsh", "seen": ["m1"], "match_counts": {"n": 1},
+                      "last_post": {"channel_id": 5, "message_id": 9}}}
 
     assert state.save_matchfeed_progress(snapshot, "1") is True
     assert state.load_matchfeeds()["1"] == {"channel_id": 5, "started_at": "t", "tone": "kind", "seen": ["m1"],
-                                            "match_counts": {"n": 1}}
+                                            "match_counts": {"n": 1}, "last_post": {"channel_id": 5, "message_id": 9}}
     snapshot["1"]["channel_id"] = 6
     assert state.save_matchfeed_progress(snapshot, "1") is False
     assert state.save_matchfeed_progress(snapshot, "2") is False

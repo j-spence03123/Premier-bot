@@ -6,7 +6,7 @@ A Discord bot that tracks a VALORANT squad: auto-posted match cards, rank change
 
 ## Features
 
-- **Match feed**: posts a card after every squad game, with per-player tags and an optional AI recap.
+- **Match feed**: posts a card after every squad game, with per-player tags and an optional AI recap; `/recap` reposts the latest one.
 - **Rank tracking**: rank-up and derank cards for linked players.
 - **Player stats**: `/rank`, `/player` history, and `/recent` scoreboards with a round-by-round strip.
 - **Premier tools**: `/schedule`, `/results`, `/mapresults`, `/scout` an opposing team, and `/lineup`.
