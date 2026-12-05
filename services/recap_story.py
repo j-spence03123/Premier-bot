@@ -462,6 +462,11 @@ def numbers_in(text, exempt=()):
     return found
 
 
+def _word_count(text):
+    """Words in ``text``, ignoring punctuation left behind where a name was removed."""
+    return sum(1 for token in text.split() if re.search(r"\w", token))
+
+
 def validate_recap(output, packet, *, names=(), other_names=(), labels=()):
     """Return ``(recap, problems)``. ``recap`` is None when any check fails."""
     if not isinstance(output, dict):
@@ -474,29 +479,32 @@ def validate_recap(output, packet, *, names=(), other_names=(), labels=()):
     problems = []
     exempt = set(names) | set(labels)
 
-    def without_exempt(text, replacement=" "):
+    def without_exempt(text):
+        """``text`` with every player name and lore label removed, possessives included."""
         for phrase in sorted(exempt, key=len, reverse=True):
             if phrase:
-                text = re.sub(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", replacement, text, flags=re.IGNORECASE)
+                text = re.sub(r"(?<!\w)" + re.escape(phrase) + r"(?:['’]s)?(?!\w)", " ", text,
+                              flags=re.IGNORECASE)
         return text
 
-    # A player name is one word, so "KITTY MEOW MEOW'S QUAD" is two words, not four.
-    headline_words = len(without_exempt(headline, "NAME").split())
+    # Names never count against a check: "I Love Mangos" isn't first person and "kitty meow meow" isn't 3 words.
+    bare_headline, bare_body = without_exempt(headline), without_exempt(body)
+    headline_words = _word_count(bare_headline)
     if not headline or headline_words > HEADLINE_MAX_WORDS:
-        problems.append(f"the headline had {headline_words} words (a player name counts as one); "
+        problems.append(f"the headline had {headline_words} words not counting player names; "
                         f"it must be 1-{HEADLINE_MAX_WORDS}")
-    words = len(body.split())
-    if not BODY_MIN_WORDS <= words <= BODY_MAX_WORDS or len(body) > BODY_MAX_CHARS:
-        problems.append(f"the body had {words} words; it must be {BODY_MIN_WORDS}-{BODY_MAX_WORDS} words")
-    # Strip names first: a player called "I Love Mangos" is not the recap speaking in the first person.
-    if FIRST_PERSON.search(without_exempt(body)):
+    words = _word_count(bare_body)
+    if not BODY_MIN_WORDS <= words <= BODY_MAX_WORDS or len(" ".join(bare_body.split())) > BODY_MAX_CHARS:
+        problems.append(f"the body had {words} words not counting player names; "
+                        f"it must be {BODY_MIN_WORDS}-{BODY_MAX_WORDS} words")
+    if FIRST_PERSON.search(bare_body):
         problems.append("it was written in the first person; never use I, I'm or I'll")
     allowed = numbers_in(packet, exempt)
-    invented = sorted(numbers_in(f"{headline} {body}", exempt) - allowed)
+    invented = sorted(numbers_in(f"{bare_headline} {bare_body}") - allowed)
     if invented:
         shown = ", ".join(f"{n:g}" for n in invented)
         problems.append(f"numbers not in FACTS: {shown}")
-    plain = without_exempt(f"{headline} {body}")
+    plain = f"{bare_headline} {bare_body}"
     for direction, claim in _RANK_CLAIMS.items():
         if claim.search(plain) and f"ranked {direction}" not in packet:
             change = "ranked down or was demoted" if direction == "down" else "ranked up or was promoted"

@@ -162,16 +162,20 @@ def test_a_player_name_starting_with_i_is_not_first_person():
         "it was written in the first person; never use I, I'm or I'll"]
 
 
-def test_a_multi_word_player_name_counts_as_one_headline_word():
+def test_player_names_never_count_against_a_check():
     packet = "RESULT: Defeat 11-13 on Bind\n- kitty meow meow (Raze): 23/20/7\n- I Love Mangos (Clove): 21/23/6"
-    padding = " Nothing else here carries a figure at all, which is exactly the point of this padding." * 7
     names = {"kitty meow meow", "I Love Mangos"}
-    headline = "KITTY MEOW MEOW'S QUAD COULDN'T SAVE I LOVE MANGOS ON BIND"  # 7 words, 12 tokens
-    recap = {"headline": headline, "body": "Bind ended 11-13." + padding}
-    assert validate_recap(recap, packet, names=names)[1] == []
-    too_long = dict(recap, headline=headline + " OR ANYONE ELSE")
+    sentence = " Nothing else here carries a figure at all, which is exactly the point of this padding."
+    headline = "KITTY MEOW MEOW'S QUAD COULDN'T SAVE I LOVE MANGOS ON BIND, SADLY"  # 6 words without names
+    recap = {"headline": headline, "body": "I Love Mangos and kitty meow meow lost Bind 11-13." + sentence * 12}
+    assert validate_recap(recap, packet, names=names)[1] == []  # 196 words without the names, 202 with them
+
+    too_long = dict(recap, headline=headline + " AND THAT IS THAT")
     assert validate_recap(too_long, packet, names=names)[1] == [
-        "the headline had 10 words (a player name counts as one); it must be 1-8"]
+        "the headline had 10 words not counting player names; it must be 1-8"]
+    long_body = dict(recap, body="Bind ended 11-13 for I Love Mangos." + sentence * 14)
+    assert validate_recap(long_body, packet, names=names)[1] == [
+        "the body had 228 words not counting player names; it must be 70-200 words"]
 
 
 def test_packet_lists_adr_and_leaves_smurf_accounts_to_the_story_angle():
@@ -235,7 +239,7 @@ def test_body_allows_up_to_200_words():
         return " ".join(["Haven"] + ["word"] * (words - 1))
     assert validate_recap({"headline": "HAVEN", "body": body(200)}, packet)[1] == []
     problems = validate_recap({"headline": "HAVEN", "body": body(201)}, packet)[1]
-    assert problems == ["the body had 201 words; it must be 70-200 words"]
+    assert problems == ["the body had 201 words not counting player names; it must be 70-200 words"]
 
 
 def _summit_squad():
