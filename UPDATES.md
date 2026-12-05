@@ -9,6 +9,9 @@ The bot posts new entries here to every match feed channel the next time it star
 - On its very first run the bot posts only the newest entry, so older history is never spammed.
 -->
 
+## 2026-12-05
+Fixed the weird name glitches.
+
 ## 2026-12-04
 I love mangoes is stupid, fixed.
 
