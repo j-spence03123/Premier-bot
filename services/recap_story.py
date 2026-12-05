@@ -472,19 +472,22 @@ def validate_recap(output, packet, *, names=(), other_names=(), labels=()):
     headline = " ".join(headline.split()).upper()
     body = re.sub(r"@(?=\w)", "", " ".join(body.split()))
     problems = []
-    if not headline or len(headline.split()) > HEADLINE_MAX_WORDS:
-        problems.append(f"the headline must be 1-{HEADLINE_MAX_WORDS} words")
+    exempt = set(names) | set(labels)
+
+    def without_exempt(text, replacement=" "):
+        for phrase in sorted(exempt, key=len, reverse=True):
+            if phrase:
+                text = re.sub(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", replacement, text, flags=re.IGNORECASE)
+        return text
+
+    # A player name is one word, so "KITTY MEOW MEOW'S QUAD" is two words, not four.
+    headline_words = len(without_exempt(headline, "NAME").split())
+    if not headline or headline_words > HEADLINE_MAX_WORDS:
+        problems.append(f"the headline had {headline_words} words (a player name counts as one); "
+                        f"it must be 1-{HEADLINE_MAX_WORDS}")
     words = len(body.split())
     if not BODY_MIN_WORDS <= words <= BODY_MAX_WORDS or len(body) > BODY_MAX_CHARS:
         problems.append(f"the body had {words} words; it must be {BODY_MIN_WORDS}-{BODY_MAX_WORDS} words")
-    exempt = set(names) | set(labels)
-
-    def without_exempt(text):
-        for phrase in sorted(exempt, key=len, reverse=True):
-            if phrase:
-                text = re.sub(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", " ", text, flags=re.IGNORECASE)
-        return text
-
     # Strip names first: a player called "I Love Mangos" is not the recap speaking in the first person.
     if FIRST_PERSON.search(without_exempt(body)):
         problems.append("it was written in the first person; never use I, I'm or I'll")

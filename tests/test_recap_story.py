@@ -162,6 +162,18 @@ def test_a_player_name_starting_with_i_is_not_first_person():
         "it was written in the first person; never use I, I'm or I'll"]
 
 
+def test_a_multi_word_player_name_counts_as_one_headline_word():
+    packet = "RESULT: Defeat 11-13 on Bind\n- kitty meow meow (Raze): 23/20/7\n- I Love Mangos (Clove): 21/23/6"
+    padding = " Nothing else here carries a figure at all, which is exactly the point of this padding." * 7
+    names = {"kitty meow meow", "I Love Mangos"}
+    headline = "KITTY MEOW MEOW'S QUAD COULDN'T SAVE I LOVE MANGOS ON BIND"  # 7 words, 12 tokens
+    recap = {"headline": headline, "body": "Bind ended 11-13." + padding}
+    assert validate_recap(recap, packet, names=names)[1] == []
+    too_long = dict(recap, headline=headline + " OR ANYONE ELSE")
+    assert validate_recap(too_long, packet, names=names)[1] == [
+        "the headline had 10 words (a player name counts as one); it must be 1-8"]
+
+
 def test_packet_lists_adr_and_leaves_smurf_accounts_to_the_story_angle():
     detail = haven_collapse()
     detail["players"][0] = dict(PLAYER, is_smurf=True, stats=dict(PLAYER["stats"], damage={"dealt": 142 * 18}))
