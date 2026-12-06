@@ -24,6 +24,7 @@ from .assets import (
     fit_text,
     match_font,
     paste_contained,
+    readable_font,
 )
 from .round_strip import LABELLED_STRIP_HEIGHT, draw_end_legend, draw_round_strip, round_ends, round_results
 
@@ -149,8 +150,9 @@ def draw_team_tables(image, y, teams):
             paste_contained(image, row.get("agent_icon"), (PAD + 14, y + 7, PAD + 56, y + 49))
             paste_contained(image, row.get("rank_icon"), (PAD + 64, y + 12, PAD + 96, y + 44))
             draw = ImageDraw.Draw(image)
-            name_font = match_font(19, True)
-            name = fit_text(draw, row.get("name") or "Unknown", name_font, 200 if show_scores else 260)
+            raw_name = row.get("name") or "Unknown"
+            name_font = readable_font(raw_name, 19, True)  # falls back to a CJK font for names Roboto can't draw
+            name = fit_text(draw, raw_name, name_font, 200 if show_scores else 260)
             draw.text((PAD + 108, y + ROW / 2 - 1), name, font=name_font, fill=BLUE if row.get("me") else TEXT,
                       anchor="lm")
             if row.get("tag"):
