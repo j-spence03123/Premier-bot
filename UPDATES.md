@@ -9,6 +9,9 @@ The bot posts new entries here to every match feed channel the next time it star
 - On its very first run the bot posts only the newest entry, so older history is never spammed.
 -->
 
+## 2026-12-06 c
+Changed score badges.
+
 ## 2026-12-06 b
 Added a 3K tag, added counts to the 3K and 4K tags and improved the tracker score.
 
