@@ -1,5 +1,7 @@
 """Render the /recent match scoreboard, and the team tables shared with the Premier results card."""
 
+import math
+
 from PIL import Image, ImageDraw
 
 from utils.formatting import parse_time, uk_time
@@ -35,8 +37,15 @@ CELL = 84
 # With the performance score shown, the stat columns narrow to make room for it on their left, headed PRS.
 SCORE_CELL, SCORE_WIDTH = 74, 104
 TEAM_HEADER, ROW = 46, 58
-SCORE_TIER_COLOURS = {"elite": (80, 186, 255), "great": (84, 214, 120), "good": (232, 178, 64),
-                      "poor": (150, 147, 158), "bad": (206, 110, 124)}
+# Tracker-style score badge: a ring of five bars around a crown. The tier sets the colour and which bars light up.
+SCORE_TIER_COLOURS = {"elite": (0, 184, 248), "great": (32, 224, 96), "good": (232, 176, 40),
+                      "poor": (160, 192, 200), "bad": (196, 132, 140)}
+SCORE_TIER_BARS = {"elite": {"top", "left", "right", "bottom left", "bottom right"},
+                   "great": {"left", "right", "bottom left", "bottom right"},
+                   "good": {"top", "bottom left", "bottom right"},
+                   "poor": {"bottom left", "bottom right"},
+                   "bad": {"top"}}
+UNLIT_BAR = (72, 80, 88)
 
 
 def column_values(row):
@@ -61,19 +70,40 @@ def table_height(teams):
     return sum(TEAM_HEADER + len(rows) * ROW + 22 for _, _, _, rows in teams)
 
 
-def draw_score_emblem(image, centre, size, colour):
-    """A small crowned chevron in ``colour``, drawn large and scaled down for smooth edges."""
+def draw_score_emblem(image, centre, size, tier):
+    """The score badge for ``tier``, drawn large and scaled down for smooth edges.
+
+    A flat-topped pentagon of five separate bars (top, left, right, bottom left, bottom right) around a white crown.
+    """
     scale = 4
     big = size * scale
     emblem = Image.new("RGBA", (big, big), (0, 0, 0, 0))
     draw = ImageDraw.Draw(emblem)
-    w = big
-    # Crown: three points over a band.
-    draw.polygon([(0.14 * w, 0.46 * w), (0.14 * w, 0.12 * w), (0.32 * w, 0.30 * w), (0.5 * w, 0.06 * w),
-                  (0.68 * w, 0.30 * w), (0.86 * w, 0.12 * w), (0.86 * w, 0.46 * w)], fill=colour)
-    # Chevron underneath.
-    draw.polygon([(0.08 * w, 0.56 * w), (0.5 * w, 0.80 * w), (0.92 * w, 0.56 * w), (0.92 * w, 0.72 * w),
-                  (0.5 * w, 0.98 * w), (0.08 * w, 0.72 * w)], fill=colour)
+    middle, outer, inner = big / 2, big * 0.5, big * 0.34
+
+    def corner(index, radius):
+        # Corners clockwise from the bottom point, so the edge between corners 2 and 3 is the flat top.
+        angle = math.radians(90 + 72 * index)
+        return middle + radius * math.cos(angle), middle + radius * math.sin(angle) * 1.02
+
+    def along(a, b, t):
+        return a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+
+    lit, colour = SCORE_TIER_BARS[tier], SCORE_TIER_COLOURS[tier]
+    for name, (start, stop) in {"bottom left": (0, 1), "left": (1, 2), "top": (2, 3), "right": (3, 4),
+                                "bottom right": (4, 0)}.items():
+        outer_a, outer_b = corner(start, outer), corner(stop, outer)
+        inner_a, inner_b = corner(start, inner), corner(stop, inner)
+        gap = 0.1
+        draw.polygon([along(outer_a, outer_b, gap), along(outer_a, outer_b, 1 - gap),
+                      along(inner_a, inner_b, 1 - gap * 1.3), along(inner_a, inner_b, gap * 1.3)],
+                     fill=colour if name in lit else UNLIT_BAR)
+    draw.polygon([corner(i, inner * 0.9) for i in range(5)], fill=(16, 20, 26))
+    # Crown: three points over a band, in white.
+    w, top = big * 0.30, middle - big * 0.10
+    left = middle - w / 2
+    draw.polygon([(left, top + w * 0.62), (left, top), (left + w * 0.27, top + w * 0.3), (middle, top - w * 0.12),
+                  (left + w * 0.73, top + w * 0.3), (left + w, top), (left + w, top + w * 0.62)], fill=(240, 240, 244))
     emblem = emblem.resize((size, size), Image.LANCZOS)
     image.paste(emblem, (round(centre[0] - size / 2), round(centre[1] - size / 2)), emblem)
 
@@ -151,8 +181,8 @@ def draw_score_cell(image, left, middle, score):
     if score is None:
         draw.text((left + 46, middle), "—", font=match_font(19, True), fill=DIM, anchor="mm")
         return
-    draw_score_emblem(image, (left + 13, middle), 26, SCORE_TIER_COLOURS[score_tier(score)])
-    ImageDraw.Draw(image).text((left + 34, middle), str(score), font=match_font(20, True), fill=TEXT, anchor="lm")
+    draw_score_emblem(image, (left + 14, middle), 30, score_tier(score))
+    ImageDraw.Draw(image).text((left + 36, middle), str(score), font=match_font(20, True), fill=TEXT, anchor="lm")
 
 
 def draw_score(draw, right, baseline, ours, theirs, colour, label, size=68):

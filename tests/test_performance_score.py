@@ -89,7 +89,7 @@ def test_no_score_without_the_data_for_it():
 
 
 def test_score_tiers():
-    assert [score_tier(s) for s in (993, 850, 849, 650, 649, 470, 469, 290, 289, 0)] == [
+    assert [score_tier(s) for s in (993, 830, 829, 650, 649, 470, 469, 300, 299, 0)] == [
         "elite", "elite", "great", "great", "good", "good", "poor", "poor", "bad", "bad"]
 
 

@@ -36,7 +36,7 @@ SHORT_GAME_ROUNDS = 16
 AVERAGE, BELOW_AVERAGE = 500, 0.906
 TRADE_WINDOW_MS = 3000  # matches tracker.gg's KAST exactly on real matches
 # Tiers for the emblem colour, matching where Tracker Score changes colour.
-ELITE, GREAT, GOOD, POOR = 850, 650, 470, 290
+ELITE, GREAT, GOOD, POOR = 830, 650, 470, 300
 
 
 def _puuid(value):
