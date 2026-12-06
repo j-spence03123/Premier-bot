@@ -275,7 +275,8 @@ def render_recent_scoreboard(detail, target, period, map_path, agent_icons, rank
     legend = [("Gold", GOLD), (" = best in lobby", MUTED)]
     if any(row.get("ps") for *_, rows in groups for row in rows):
         legend = [("PS ", MUTED), ("Merit", PS_GRADE_COLOURS["merit"]), (" · ", MUTED),
-                  ("Distinction", PS_GRADE_COLOURS["distinction"]), ("   |   ", DIM)] + legend
+                  ("Distinction", PS_GRADE_COLOURS["distinction"]), (" · ", MUTED),
+                  ("500", PS_GRADE_COLOURS["perfect"]), ("   |   ", DIM)] + legend
     legend_width = sum(draw.textlength(text, font=legend_font) for text, _ in legend)
     x = WIDTH - PAD - legend_width
     for text, colour in legend:

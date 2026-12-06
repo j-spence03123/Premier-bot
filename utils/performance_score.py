@@ -157,13 +157,15 @@ def performance_scores(detail, period="full"):
 
 
 # Riot's own Performance Score (0-500, shown in game since patch 13.06), and the grade bands it marks.
-RIOT_MERIT, RIOT_DISTINCTION = 330, 420
+# A perfect 500 is shown in gold in game, so it gets a grade of its own here.
+RIOT_MERIT, RIOT_DISTINCTION, RIOT_PERFECT = 330, 420, 500
 
 
 def riot_performance(player):
     """``(score, grade)`` from Riot's Performance Score in the match data, or ``None`` when it's missing.
 
-    The grade is "pass", "merit" or "distinction"; when the data has no grade it comes from Riot's bands.
+    The grade is "pass", "merit", "distinction" or "perfect" (a 500); when the data has no grade it comes from
+    Riot's bands.
     """
     perf = player.get("performance") if isinstance(player, dict) else None
     score = perf.get("score") if isinstance(perf, dict) else None
@@ -172,4 +174,6 @@ def riot_performance(player):
     grade = str(((perf.get("ratings") or {}).get("grade")) or "").casefold()
     if grade not in ("pass", "merit", "distinction"):
         grade = "distinction" if score >= RIOT_DISTINCTION else "merit" if score >= RIOT_MERIT else "pass"
+    if round(score) >= RIOT_PERFECT:
+        grade = "perfect"
     return round(score), grade

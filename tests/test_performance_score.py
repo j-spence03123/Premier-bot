@@ -149,6 +149,7 @@ def test_riot_performance_reads_score_and_grade():
     assert riot_performance(player) == (345, "merit")
     assert riot_performance({"performance": {"score": 425.0}}) == (425, "distinction")  # grade from Riot's bands
     assert riot_performance({"performance": {"score": 120}}) == (120, "pass")
+    assert riot_performance({"performance": {"score": 499.7, "ratings": {"grade": "distinction"}}}) == (500, "perfect")
     assert riot_performance({"performance": {"score": None}}) is None
     assert riot_performance({}) is None
 
