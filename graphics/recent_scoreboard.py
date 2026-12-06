@@ -32,7 +32,7 @@ COLUMNS = ("ACS", "K", "D", "A", "+/−", "K/D", "ADR", "HS%", "FB", "FD")
 # Lower is better for these, so they never get the lobby-best highlight.
 LOWER_IS_BETTER = {"D", "FD"}
 CELL = 84
-# With the performance score shown, the stat columns narrow to make room for it at the right.
+# With the performance score shown, the stat columns narrow to make room for it on their left, headed PRS.
 SCORE_CELL, SCORE_WIDTH = 74, 104
 TEAM_HEADER, ROW = 46, 58
 SCORE_TIER_COLOURS = {"elite": (80, 186, 255), "great": (84, 214, 120), "good": (232, 178, 64),
@@ -84,11 +84,12 @@ def draw_team_tables(image, y, teams):
     Rows carry name, tag, agent_icon, rank_icon and the stat values. Lobby-best values are drawn in gold.
     """
     best = lobby_best([row for *_, rows in teams for row in rows])
-    # Rows that carry a "rating" add the performance score column at the right; its header stays blank.
+    # Rows that carry a "rating" add the performance score column, headed PRS, just before the stats.
     show_scores = any("rating" in row for *_, rows in teams for row in rows)
     cell = SCORE_CELL if show_scores else CELL
-    score_right = WIDTH - PAD - 10
-    first_centre = score_right - (SCORE_WIDTH if show_scores else 0) - cell * len(COLUMNS) + cell // 2
+    stats_left = WIDTH - PAD - 10 - cell * len(COLUMNS)
+    first_centre = stats_left + cell // 2
+    score_left = stats_left - SCORE_WIDTH + 8
     draw = ImageDraw.Draw(image)
     for title, score, ours, rows in teams:
         fill, text = YOUR_TEAM if ours else OPPONENTS
@@ -102,6 +103,9 @@ def draw_team_tables(image, y, teams):
                       font=match_font(22, True), fill=text, anchor="lm")
         for index, column in enumerate(COLUMNS):
             draw.text((first_centre + index * cell, y + TEAM_HEADER / 2), column, font=match_font(13, True),
+                      fill=(196, 193, 202), anchor="mm")
+        if show_scores:
+            draw.text((score_left + 38, y + TEAM_HEADER / 2), "PRS", font=match_font(13, True),
                       fill=(196, 193, 202), anchor="mm")
         y += TEAM_HEADER
         for index, row in enumerate(rows):
@@ -134,7 +138,7 @@ def draw_team_tables(image, y, teams):
                 draw.text((first_centre + position * cell, y + ROW / 2), text, font=match_font(19, True), fill=colour,
                           anchor="mm")
             if show_scores:
-                draw_score_cell(image, score_right - SCORE_WIDTH + 12, y + ROW / 2, row.get("rating"))
+                draw_score_cell(image, score_left, y + ROW / 2, row.get("rating"))
                 draw = ImageDraw.Draw(image)
             y += ROW
         y += 22
