@@ -1,7 +1,7 @@
 """A 0-1000 performance score for each player in a match, where 500 is the lobby average.
 
 Three parts, each worked out per round and compared with the rest of the lobby. The weights, spread and trade
-window were fitted against tracker.gg's Tracker Score on two real matches. Round wins, multikills, clutches and
+window were fitted against tracker.gg's Tracker Score on three real matches. Round wins, multikills, clutches and
 opening duels were tried too, and Tracker's numbers didn't move with them beyond what these three capture:
 
 - KAST (40%): rounds with a kill, an assist, a survival or a death traded within 3 seconds
@@ -17,8 +17,8 @@ from utils.recent_scoreboard import _period_of, _round_number, has_half_data
 WEIGHTS = {"kast": 0.40, "damage": 0.40, "kills": 0.20}
 # 500 + 500 * tanh(steepness * combined): close to linear in the middle, easing off before 0 and 1000 so nobody
 # pins at the ends. Below average the curve is gentler, as Tracker's is: one standard deviation better than the
-# lobby on everything is about 860, one worse about 200.
-AVERAGE, STEEPNESS, STEEPNESS_BELOW = 500, 0.9, 0.7
+# lobby on everything is about 880, one worse about 170.
+AVERAGE, STEEPNESS, STEEPNESS_BELOW = 500, 1.0, 0.8
 TRADE_WINDOW_MS = 3000  # matches tracker.gg's KAST exactly on real matches
 # Tiers for the emblem colour, matching where Tracker Score changes colour.
 ELITE, GREAT, GOOD, POOR = 850, 650, 470, 290

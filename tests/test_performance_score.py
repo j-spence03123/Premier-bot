@@ -100,16 +100,13 @@ def test_the_scoreboard_shows_the_score_column():
         assert image.width == 1400
 
 
-def test_bad_games_fall_more_gently_than_good_games_rise():
+def test_bad_games_fall_more_gently_than_good_games_rise(monkeypatch):
     from utils import performance_score
 
     detail = simulated_match()
     scores = performance_scores(detail)
-    performance_score.STEEPNESS_BELOW = performance_score.STEEPNESS
-    try:
-        steep = performance_scores(detail)
-    finally:
-        performance_score.STEEPNESS_BELOW = 0.7
+    monkeypatch.setattr(performance_score, "STEEPNESS_BELOW", performance_score.STEEPNESS)
+    steep = performance_scores(detail)
     for player, score in scores.items():
         if score < 500:
             assert score > steep[player]  # softened
