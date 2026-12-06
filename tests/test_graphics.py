@@ -57,9 +57,9 @@ def test_multikill_tags_count_every_round_and_are_shared():
 
     tags = _tags_for(players, enemies, kills)
 
-    assert {"ACE", "QUAD x2", "TRIPLE x1"} <= set(tags["Red-0"])
-    assert "QUAD x1" in tags["Red-1"] and not any(t.startswith("TRIPLE") for t in tags["Red-1"])
-    assert "TRIPLE x2" in tags["Red-2"] and not any(t.startswith("QUAD") or t == "ACE" for t in tags["Red-2"])
+    assert {"ACE", "4K x2", "3K x1"} <= set(tags["Red-0"])
+    assert "4K x1" in tags["Red-1"] and not any(t.startswith("3K") for t in tags["Red-1"])
+    assert "3K x2" in tags["Red-2"] and not any(t.startswith("4K") or t == "ACE" for t in tags["Red-2"])
 
 
 def _tag_player(index, team="Red", score=4000, kills=16, headshots=10, bodyshots=30, friendly_fire=0):
