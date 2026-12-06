@@ -55,7 +55,7 @@ def _report_missing_fields(detail):
 
 
 # Tags every eligible player keeps, even when a teammate earned the same one.
-SHARED_TAGS = {"ACE", "CLUTCH", "VICTIM", "KNIFE", "KNIFED", "AFK"}
+SHARED_TAGS = {"ACE", "QUAD", "TRIPLE", "CLUTCH", "VICTIM", "KNIFE", "KNIFED", "AFK"}
 OPERATOR_MIN_KILLS = 6
 EXIT_FARMER_MIN_KILLS = 6
 KNIFE_WEAPONS = {"knife", "melee"}
@@ -274,9 +274,11 @@ def _build_tracked(detail, queued_players, all_teammates, round_count, kills_per
         hs = round(st.get("headshots", 0) * 100 / shots) if shots else 0
         tags = []
         puuid = p.get("puuid")
-        best_round = max((kills_per_round.get(r, {}).get(puuid, 0) for r in kills_per_round), default=0)
-        if best_round >= 5: tags.append("ACE")
-        elif best_round == 4: tags.append("QUAD")
+        round_kills = [kills_per_round[r].get(puuid, 0) for r in kills_per_round]
+        # Each round counts once, at its own size: an ace and a 4K in another round earn both tags.
+        if any(kills >= 5 for kills in round_kills): tags.append("ACE")
+        if quads := round_kills.count(4): tags.append(f"QUAD x{quads}")
+        if triples := round_kills.count(3): tags.append(f"TRIPLE x{triples}")
         if top_score is not None and st.get("score", 0) == top_score: tags.append("MVP")
         if most_first_bloods >= 3 and first_bloods.get(puuid, 0) == most_first_bloods: tags.append("ENTRY")
         if most_first_deaths >= 4 and first_deaths.get(puuid, 0) == most_first_deaths: tags.append("BAITED")

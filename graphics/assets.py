@@ -38,6 +38,7 @@ PLAY_TAG_STYLES = {
     "ACE": ((255, 196, 60), (40, 26, 0), 235),          # solid gold
     "KNIFE": ((255, 228, 140), (45, 32, 0), 235),       # solid pale gold
     "QUAD": ((104, 98, 39), (238, 230, 139)),           # yellow-gold
+    "TRIPLE": ((92, 84, 54), (224, 212, 160)),          # soft brass
     "CLUTCH": ((104, 77, 39), (238, 197, 139)),         # amber
     # Green and teal: good play
     "ENTRY": ((39, 104, 71), (139, 238, 189)),          # green

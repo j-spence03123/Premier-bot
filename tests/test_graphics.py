@@ -46,6 +46,22 @@ def test_ace_clutch_and_victim_tags_are_shared_between_players():
     assert players[1]["tags"] == ["ACE", "CLUTCH x1", "VICTIM"]
 
 
+def test_multikill_tags_count_every_round_and_are_shared():
+    players, enemies = _roast_lobby()
+    blue = [e["puuid"] for e in enemies]
+    kills = [_kill(0, "Red-0", victim) for victim in blue]  # Red-0 aces round 1
+    kills += [_kill(r, "Red-0", victim) for r in (1, 2) for victim in blue[:4]]  # and 4Ks rounds 2 and 3
+    kills += [_kill(3, "Red-0", victim) for victim in blue[:3]]  # and a 3K in round 4
+    kills += [_kill(4, "Red-1", victim) for victim in blue[:4]]  # Red-1 also 4Ks
+    kills += [_kill(r, "Red-2", victim) for r in (5, 6) for victim in blue[:3]]
+
+    tags = _tags_for(players, enemies, kills)
+
+    assert {"ACE", "QUAD x2", "TRIPLE x1"} <= set(tags["Red-0"])
+    assert "QUAD x1" in tags["Red-1"] and not any(t.startswith("TRIPLE") for t in tags["Red-1"])
+    assert "TRIPLE x2" in tags["Red-2"] and not any(t.startswith("QUAD") or t == "ACE" for t in tags["Red-2"])
+
+
 def _tag_player(index, team="Red", score=4000, kills=16, headshots=10, bodyshots=30, friendly_fire=0):
     return {
         "puuid": f"{team}-{index}", "name": f"{team} {index}", "tag": "EU", "team_id": team,

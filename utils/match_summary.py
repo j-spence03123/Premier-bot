@@ -47,8 +47,9 @@ def _play_recap(map_name, won, our_score, their_score, tracked, all_teammates, d
     for item in tracked:
         name = item["p"].get("name", "A queued player")
         for tag in item["tags"]:
-            if tag in ("QUAD", "ACE"):
-                events.append(f"{name} landed a {tag.lower()} and immediately became impossible to queue with")
+            if tag == "ACE" or tag.startswith("QUAD"):
+                label = "an ace" if tag == "ACE" else "a quad"
+                events.append(f"{name} landed {label} and immediately became impossible to queue with")
             elif tag == "VICTIM":
                 events.append(f"{name} died in every round, a truly committed performance")
             elif tag == "ENTRY":
