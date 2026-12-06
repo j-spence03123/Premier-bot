@@ -171,3 +171,22 @@ def test_scoreboard_shows_riot_performance_for_the_full_match_only(monkeypatch):
     assert all(seen["ps"]) and (100, "pass") in seen["ps"]
     render_recent_scoreboard(detail, detail["players"][0], "first", None, {}, {})
     assert not any(seen["ps"])
+
+
+def test_learned_correction_loads_and_fades_far_from_the_tracker_sample():
+    from utils import performance_score as ps
+
+    assert ps.CORRECTION is not None
+    gamma, points = ps.CORRECTION
+    assert gamma > 0 and len(points) == 200 and all(len(point) == len(ps.PARTS) for point, _ in points)
+    assert abs(ps.correction((0.0,) * len(ps.PARTS))) < 0.5
+    assert abs(ps.correction((10.0,) * len(ps.PARTS))) < 1e-9
+    assert ps.correction((0.0,) * len(ps.PARTS), fit=()) == 0.0
+
+
+def test_missing_correction_file_falls_back_to_the_formula(tmp_path):
+    from utils import performance_score as ps
+
+    assert ps._load_correction(tmp_path / "missing.json") is None
+    (tmp_path / "broken.json").write_text("{\"gamma\": 1}", encoding="utf-8")
+    assert ps._load_correction(tmp_path / "broken.json") is None

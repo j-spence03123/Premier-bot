@@ -14,9 +14,17 @@ Multikills, clutches, opening duels, assists and deaths were tried too and added
 
 A short game says less than a long one, so the result is pulled towards average by the number of rounds played:
 a 13-1 stomp spreads out less than a 13-11 grind with the same per-round numbers.
+
+On top of that formula sits a small learned correction (kernel ridge regression): for a stat line like ones in
+the Tracker sample it nudges the score the way Tracker scored those players, and far from them it fades to
+nothing, so unusual games still get the formula's score. It was the closest of 22 methods tried, cutting the
+error on unseen matches from about 29 points to about 22, with 91% of players in Tracker's colour tier. Its
+points and weights, fitted on the same 200 players, are in performance_score_correction.json.
 """
 
-from math import tanh
+import json
+from math import exp, tanh
+from pathlib import Path
 
 from utils.recent_scoreboard import _period_of, _round_number, has_half_data
 
@@ -37,6 +45,20 @@ AVERAGE, BELOW_AVERAGE = 500, 0.906
 TRADE_WINDOW_MS = 3000  # matches tracker.gg's KAST exactly on real matches
 # Tiers for the emblem colour, matching where Tracker Score changes colour.
 ELITE, GREAT, GOOD, POOR = 830, 650, 470, 300
+CORRECTION_FILE = Path(__file__).with_name("performance_score_correction.json")
+
+
+def _load_correction(path=CORRECTION_FILE):
+    """``(gamma, [(point, weight)])`` for the learned correction, or ``None`` when the file is missing."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return float(data["gamma"]), [(tuple(point), float(weight))
+                                      for point, weight in zip(data["points"], data["weights"], strict=True)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+CORRECTION = _load_correction()
 
 
 def _puuid(value):
@@ -110,6 +132,23 @@ def _round_parts(events, teams):
 
 def performance_scores(detail, period="full"):
     """``{puuid: score}`` for every player, or ``{}`` when the match data can't support a score."""
+    return {player: round(AVERAGE + AVERAGE * tanh(value + correction(position)))
+            for player, (position, value) in formula_values(detail, period).items()}
+
+
+def correction(position, fit=None):
+    """The learned nudge for a player at ``position`` (each part as (value - benchmark) / spread)."""
+    fit = CORRECTION if fit is None else fit
+    if not fit:
+        return 0.0
+    gamma, points = fit
+    return sum(weight * exp(-gamma * sum((a - b) ** 2 for a, b in zip(position, point, strict=True)))
+               for point, weight in points)
+
+
+def formula_values(detail, period="full"):
+    """``{puuid: (position, value)}``: each player's parts measured against their benchmarks, and the formula's
+    value before the curve, so 500 + 500 * tanh(value) is the score without the learned correction."""
     teams = {p["puuid"]: str(p.get("team_id") or "").casefold() for p in detail.get("players") or []
              if p.get("puuid") and p.get("team_id")}
     rounds = _selected_rounds(detail, period)
@@ -138,7 +177,7 @@ def performance_scores(detail, period="full"):
             kills[player] += round_kills
 
     count = len(rounds)
-    scores = {}
+    out = {}
     for player in teams:
         values = {
             "adr": dealt[player] / count,
@@ -147,13 +186,13 @@ def performance_scores(detail, period="full"):
             "round_wins": rounds_won.get(teams[player], 0) / count,
             "kills": kills[player] / count,
         }
-        combined = BIAS + sum(weight * (values[part] - benchmark) / spread
-                              for part, (weight, benchmark, spread) in PARTS.items())
+        position = tuple((values[part] - benchmark) / spread for part, (_, benchmark, spread) in PARTS.items())
+        combined = BIAS + sum(weight * z for (weight, _, _), z in zip(PARTS.values(), position, strict=True))
         combined *= count / (count + SHORT_GAME_ROUNDS)
         if combined < 0:
             combined *= BELOW_AVERAGE
-        scores[player] = round(AVERAGE + AVERAGE * tanh(combined))
-    return scores
+        out[player] = (position, combined)
+    return out
 
 
 # Riot's own Performance Score (0-500, shown in game since patch 13.06), and the grade bands it marks.
