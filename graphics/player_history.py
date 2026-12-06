@@ -56,7 +56,11 @@ def rank_summary(mmr):
         return tuple(int(number) for number in numbers) if numbers else ()
     acts = [item for item in seasonal if isinstance(item, dict) and season_key(item)]
     act = max(acts, key=season_key) if acts else {}
-    wins, games = act.get("wins"), act.get("games")
+    # "games" counts placement games but "wins" does not, so prefer the win count that includes them.
+    wins = act.get("wins_with_placements")
+    if not isinstance(wins, int) or isinstance(wins, bool):
+        wins = act.get("wins")
+    games = act.get("games")
     return {"rank": (current.get("tier") or {}).get("name") or ("Unrated" if mmr else "Unavailable"),
             "tier_id": (current.get("tier") or {}).get("id"), "rr": current.get("rr"),
             "act": str((act.get("season") or {}).get("short") or "").upper(),

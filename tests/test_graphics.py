@@ -314,6 +314,13 @@ def test_player_rank_summary_uses_latest_act_and_preserves_zero_rr():
     assert rank_summary(None)["rank"] == "Unavailable"
 
 
+def test_player_rank_summary_counts_placement_wins():
+    # The API's "games" includes placements but "wins" leaves them out; 4W 1L, not 1W 4L.
+    mmr = {"current": {"tier": {"id": 20, "name": "Diamond 3"}, "rr": 50},
+           "seasonal": [{"season": {"short": "e11a6"}, "wins": 1, "wins_with_placements": 4, "games": 5}]}
+    assert (rank_summary(mmr)["wins"], rank_summary(mmr)["games"]) == (4, 5)
+
+
 def test_help_card_grows_to_fit_long_commands_and_descriptions():
     short = [("Players", [("/rank [member]", "Show rank")])]
     long = [("Players", [("/rank " + "[option] " * 20, "Long description " * 60)])]
