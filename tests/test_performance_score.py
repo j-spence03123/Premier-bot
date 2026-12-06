@@ -105,10 +105,27 @@ def test_bad_games_fall_more_gently_than_good_games_rise(monkeypatch):
 
     detail = simulated_match()
     scores = performance_scores(detail)
-    monkeypatch.setattr(performance_score, "STEEPNESS_BELOW", performance_score.STEEPNESS)
+    monkeypatch.setattr(performance_score, "BELOW_AVERAGE", 1.0)
     steep = performance_scores(detail)
     for player, score in scores.items():
         if score < 500:
             assert score > steep[player]  # softened
         else:
             assert score == steep[player]  # the top end is unchanged
+
+
+def test_a_close_game_stays_close():
+    """Scores use fixed benchmarks, not the lobby's spread, so evenly matched players all land near average."""
+    even = {p: 1.0 for p in RED + BLUE}
+    close = performance_scores(simulated_match(skill=even))
+    lopsided = performance_scores(simulated_match())
+    assert max(close.values()) - min(close.values()) < max(lopsided.values()) - min(lopsided.values())
+
+
+def test_a_better_game_scores_higher_on_every_part():
+    detail = simulated_match()
+    base = performance_scores(detail)["r2"]
+    for event in detail["rounds"][0]["stats"]:
+        if event["player"]["puuid"] == "r2":
+            event["damage_events"].append({"player": {"puuid": "b0"}, "damage": 500})  # more damage dealt
+    assert performance_scores(detail)["r2"] > base
