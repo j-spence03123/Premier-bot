@@ -15,9 +15,10 @@ from statistics import fmean, pstdev
 from utils.recent_scoreboard import _period_of, _round_number, has_half_data
 
 WEIGHTS = {"kast": 0.40, "damage": 0.40, "kills": 0.20}
-# 500 + 500 * tanh(STEEPNESS * combined): close to linear in the middle, easing off before 0 and 1000, so one
-# standard deviation better than the lobby on everything is about 860 and nobody pins at the ends.
-AVERAGE, STEEPNESS = 500, 0.9
+# 500 + 500 * tanh(steepness * combined): close to linear in the middle, easing off before 0 and 1000 so nobody
+# pins at the ends. Below average the curve is gentler, as Tracker's is: one standard deviation better than the
+# lobby on everything is about 860, one worse about 200.
+AVERAGE, STEEPNESS, STEEPNESS_BELOW = 500, 0.9, 0.7
 TRADE_WINDOW_MS = 3000  # matches tracker.gg's KAST exactly on real matches
 # Tiers for the emblem colour, matching where Tracker Score changes colour.
 ELITE, GREAT, GOOD, POOR = 850, 650, 470, 290
@@ -130,4 +131,5 @@ def performance_scores(detail, period="full"):
             continue
         for player, row in raw.items():
             combined[player] += weight * (row[part] - mean) / spread
-    return {player: round(AVERAGE + AVERAGE * tanh(STEEPNESS * value)) for player, value in combined.items()}
+    return {player: round(AVERAGE + AVERAGE * tanh((STEEPNESS if value >= 0 else STEEPNESS_BELOW) * value))
+            for player, value in combined.items()}

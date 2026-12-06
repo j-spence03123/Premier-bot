@@ -98,3 +98,20 @@ def test_the_scoreboard_shows_the_score_column():
     buffer = render_recent_scoreboard(detail, detail["players"][0], "full", None, {}, {})
     with Image.open(buffer) as image:
         assert image.width == 1400
+
+
+def test_bad_games_fall_more_gently_than_good_games_rise():
+    from utils import performance_score
+
+    detail = simulated_match()
+    scores = performance_scores(detail)
+    performance_score.STEEPNESS_BELOW = performance_score.STEEPNESS
+    try:
+        steep = performance_scores(detail)
+    finally:
+        performance_score.STEEPNESS_BELOW = 0.7
+    for player, score in scores.items():
+        if score < 500:
+            assert score > steep[player]  # softened
+        else:
+            assert score == steep[player]  # the top end is unchanged
