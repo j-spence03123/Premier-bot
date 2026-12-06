@@ -154,3 +154,22 @@ def performance_scores(detail, period="full"):
             combined *= BELOW_AVERAGE
         scores[player] = round(AVERAGE + AVERAGE * tanh(combined))
     return scores
+
+
+# Riot's own Performance Score (0-500, shown in game since patch 13.06), and the grade bands it marks.
+RIOT_MERIT, RIOT_DISTINCTION = 330, 420
+
+
+def riot_performance(player):
+    """``(score, grade)`` from Riot's Performance Score in the match data, or ``None`` when it's missing.
+
+    The grade is "pass", "merit" or "distinction"; when the data has no grade it comes from Riot's bands.
+    """
+    perf = player.get("performance") if isinstance(player, dict) else None
+    score = perf.get("score") if isinstance(perf, dict) else None
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return None
+    grade = str(((perf.get("ratings") or {}).get("grade")) or "").casefold()
+    if grade not in ("pass", "merit", "distinction"):
+        grade = "distinction" if score >= RIOT_DISTINCTION else "merit" if score >= RIOT_MERIT else "pass"
+    return round(score), grade

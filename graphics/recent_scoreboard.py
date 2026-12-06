@@ -5,7 +5,7 @@ import math
 from PIL import Image, ImageDraw
 
 from utils.formatting import parse_time, uk_time
-from utils.performance_score import performance_scores, score_tier
+from utils.performance_score import performance_scores, riot_performance, score_tier
 from utils.recent_scoreboard import build_scoreboard
 
 from .assets import (
@@ -16,6 +16,7 @@ from .assets import (
     GOLD,
     GREEN,
     MUTED,
+    PS_GRADE_COLOURS,
     RED,
     TEXT,
     draw_map_hero,
@@ -52,7 +53,7 @@ def column_values(row):
     """Values for each column from a normalized row: k, d, a, acs, adr, hs, fb, fd."""
     return {"ACS": row["acs"], "K": row["k"], "D": row["d"], "A": row["a"], "+/−": row["k"] - row["d"],
             "K/D": row["k"] / max(row["d"], 1), "ADR": row["adr"], "HS%": row["hs"], "FB": row["fb"],
-            "FD": row.get("fd")}
+            "FD": row.get("fd"), "PS": row.get("ps")}
 
 
 def lobby_best(rows):
@@ -116,8 +117,10 @@ def draw_team_tables(image, y, teams):
     best = lobby_best([row for *_, rows in teams for row in rows])
     # Rows that carry a "rating" add the performance score column, headed PRS, just before the stats.
     show_scores = any("rating" in row for *_, rows in teams for row in rows)
+    # Rows with Riot's Performance Score ("ps": (score, grade)) add a PS column first, coloured by grade.
+    columns = (("PS",) if any(row.get("ps") for *_, rows in teams for row in rows) else ()) + COLUMNS
     cell = SCORE_CELL if show_scores else CELL
-    stats_left = WIDTH - PAD - 10 - cell * len(COLUMNS)
+    stats_left = WIDTH - PAD - 10 - cell * len(columns)
     first_centre = stats_left + cell // 2
     score_left = stats_left - SCORE_WIDTH + 8
     draw = ImageDraw.Draw(image)
@@ -131,7 +134,7 @@ def draw_team_tables(image, y, teams):
         if score is not None:
             draw.text((PAD + 108 + draw.textlength(title, font=title_font) + 14, y + TEAM_HEADER / 2 + 1), str(score),
                       font=match_font(22, True), fill=text, anchor="lm")
-        for index, column in enumerate(COLUMNS):
+        for index, column in enumerate(columns):
             draw.text((first_centre + index * cell, y + TEAM_HEADER / 2), column, font=match_font(13, True),
                       fill=(196, 193, 202), anchor="mm")
         if show_scores:
@@ -154,9 +157,11 @@ def draw_team_tables(image, y, teams):
                 draw.text((PAD + 108 + draw.textlength(name, font=name_font) + 6, y + ROW / 2), f"#{row['tag']}",
                           font=match_font(14), fill=MUTED, anchor="lm")
             values = column_values(row)
-            for position, column in enumerate(COLUMNS):
+            for position, column in enumerate(columns):
                 value = values[column]
-                if value is None:
+                if column == "PS":
+                    text, colour = (str(value[0]), PS_GRADE_COLOURS.get(value[1], TEXT)) if value else ("—", DIM)
+                elif value is None:
                     text, colour = "—", DIM
                 elif column == "+/−":
                     text, colour = f"{value:+d}", GREEN if value > 0 else RED if value < 0 else TEXT
@@ -227,7 +232,9 @@ def render_recent_scoreboard(detail, target, period, map_path, agent_icons, rank
                                "agent_icon": agent_icons.get(player.get("puuid")),
                                "rank_icon": rank_icons.get(str((player.get("tier") or {}).get("id"))),
                                "me": player.get("puuid") == target.get("puuid"),
-                               "rating": ratings.get(player.get("puuid"))})
+                               "rating": ratings.get(player.get("puuid")),
+                               # Riot only scores the whole match, so the halves go without.
+                               "ps": riot_performance(player) if period == "full" else None})
         ours = team_id == side
         groups.append(("Your team" if ours else "Opponents", rounds_by_team.get(team_id), ours, normalized))
     results = (round_results(detail, side, score["won"], score["lost"])
@@ -263,12 +270,17 @@ def render_recent_scoreboard(detail, target, period, map_path, agent_icons, rank
     title_font = match_font(20, True)
     draw.text((PAD, y + 34), title, font=title_font, fill=CORAL, anchor="lm")
     legend_font = match_font(13)
-    legend = " = best in lobby"
-    draw.text((WIDTH - PAD, y + 34), legend, font=legend_font, fill=MUTED, anchor="rm")
-    draw.text((WIDTH - PAD - draw.textlength(legend, font=legend_font), y + 34), "Gold", font=legend_font, fill=GOLD,
-              anchor="rm")
+    legend = [("Gold", GOLD), (" = best in lobby", MUTED)]
+    if any(row.get("ps") for *_, rows in groups for row in rows):
+        legend = [("PS ", MUTED), ("Merit", PS_GRADE_COLOURS["merit"]), (" · ", MUTED),
+                  ("Distinction", PS_GRADE_COLOURS["distinction"]), ("   |   ", DIM)] + legend
+    legend_width = sum(draw.textlength(text, font=legend_font) for text, _ in legend)
+    x = WIDTH - PAD - legend_width
+    for text, colour in legend:
+        draw.text((x, y + 34), text, font=legend_font, fill=colour, anchor="lm")
+        x += draw.textlength(text, font=legend_font)
     rule_left = PAD + draw.textlength(title, font=title_font) + 16
-    rule_right = WIDTH - PAD - draw.textlength("Gold" + legend, font=legend_font) - 16
+    rule_right = WIDTH - PAD - legend_width - 16
     draw.line((rule_left, y + 35, rule_right, y + 35), fill=(64, 61, 70))
     draw_team_tables(image, y + 66, groups)
     return encode_png(image)

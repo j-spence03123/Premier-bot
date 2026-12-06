@@ -5,6 +5,7 @@ from PIL import Image, ImageDraw
 
 from utils.formatting import parse_time, uk_time
 from utils.match_summary import _clutch_rounds, _deaths_by_round, _play_headline, _play_recap
+from utils.performance_score import riot_performance
 from utils.riot_id import riot_key
 
 from .assets import (
@@ -17,6 +18,7 @@ from .assets import (
     MUTED,
     PANEL,
     PANEL_EDGE,
+    PS_GRADE_COLOURS,
     RED,
     TEXT,
     draw_bar,
@@ -437,9 +439,9 @@ def draw_play_result(detail, queued_players, all_teammates, representative, map_
                             mention_pattern, tracked, detail, round_count, map_path, footer)
 
 
-# Player row columns: centre x of each stat, and the ACS block's left edge and width.
+# Player row columns: centre x of each stat (K/D/A, PS, K/D, HS%, FB/FD), and the ACS block's left edge and width.
 ROW_LEFT, ROW_RIGHT = 24, 1176
-STAT_CENTRES = (768, 880, 992, 1104)
+STAT_CENTRES = (770, 872, 958, 1040, 1118)
 ACS_LEFT, ACS_WIDTH = 520, 190
 TAG_ROOM = ACS_LEFT - 40 - 116 - ROW_LEFT
 
@@ -546,7 +548,7 @@ def _draw_match_card(map_name, started, duration, won, drawn, our_score, their_s
     heading_font = match_font(12, True)
     draw.text((ROW_LEFT + 116, header_y + 10), "PLAYER", font=heading_font, fill=MUTED, anchor="lm")
     draw.text((ACS_LEFT, header_y + 10), "ACS", font=heading_font, fill=MUTED, anchor="lm")
-    for centre, heading in zip(STAT_CENTRES, ("K / D / A", "K/D", "HS%", "FB / FD")):
+    for centre, heading in zip(STAT_CENTRES, ("K / D / A", "PS", "K/D", "HS%", "FB / FD")):
         draw.text((centre, header_y + 10), heading, font=heading_font, fill=MUTED, anchor="mm")
 
     lobby_scores = sorted(((p.get("stats") or {}).get("score", 0) for p in detail.get("players") or []), reverse=True)
@@ -594,7 +596,10 @@ def _tile_height(draw, tracked, tag_font):
 
 
 def _draw_player_tile(image, item, x, y, tile_w, tile_h, round_count, tag_font):
-    """The two-column player tile: icon, name, tags, then KDA / ACS / KD with HS, FB and FD underneath."""
+    """The two-column player tile: icon, name, tags, then KDA / PS / ACS / KD with HS, FB and FD underneath.
+
+    PS is Riot's Performance Score, coloured by its grade; it's left out when the match data has none.
+    """
     p, st = item["p"], item["st"]
     right = x + tile_w
     draw = ImageDraw.Draw(image)
@@ -619,13 +624,16 @@ def _draw_player_tile(image, item, x, y, tile_w, tile_h, round_count, tag_font):
     draw = ImageDraw.Draw(image)
     label_y = y + 118 + tag_row * 32
     kills, deaths, assists = st.get("kills", 0), st.get("deaths", 0), st.get("assists", 0)
-    cells = [("KDA", f"{kills}/{deaths}/{assists}"), ("ACS", str(round(st.get("score", 0) / round_count))),
-             ("KD", f"{kills / max(deaths, 1):.2f}")]
-    cell_w = (tile_w - 44) // 3
-    for index, (label, value) in enumerate(cells):
+    cells = [("KDA", f"{kills}/{deaths}/{assists}", TEXT)]
+    performance = riot_performance(p)
+    if performance:
+        cells.append(("PS", str(performance[0]), PS_GRADE_COLOURS.get(performance[1], TEXT)))
+    cells += [("ACS", str(round(st.get("score", 0) / round_count)), TEXT), ("KD", f"{kills / max(deaths, 1):.2f}", TEXT)]
+    cell_w = (tile_w - 44) // len(cells)
+    for index, (label, value, colour) in enumerate(cells):
         cx = x + 22 + index * cell_w + cell_w // 2
         draw.text((cx, label_y), label, font=match_font(16), fill=(154, 151, 160), anchor="mm")
-        draw.text((cx, label_y + 31), value, font=match_font(24, True), fill=TEXT, anchor="mm")
+        draw.text((cx, label_y + 31), value, font=match_font(24, True), fill=colour, anchor="mm")
     draw.text(((x + right) // 2, label_y + 64), f"HS {item['hs']}% | FB {item['fb']} | FD {item['fd']}",
               font=match_font(15), fill=(155, 152, 161), anchor="mm")
     return draw
@@ -676,9 +684,15 @@ def _draw_player_row(image, item, y, row_h, round_count, lobby_scores, top_lobby
     kd_colour = GREEN if kd >= 1.1 else RED if kd < 0.9 else TEXT
     value_font, slash_font = match_font(22, True), match_font(22)
     _draw_split(draw, STAT_CENTRES[0], centre_y, [str(kills), str(deaths), str(assists)], "/", value_font, slash_font)
-    draw.text((STAT_CENTRES[1], centre_y), f"{kd:.2f}", font=value_font, fill=kd_colour, anchor="mm")
-    draw.text((STAT_CENTRES[2], centre_y), f"{item['hs']}%", font=value_font, fill=TEXT, anchor="mm")
-    _draw_split(draw, STAT_CENTRES[3], centre_y, [str(item["fb"]), str(item["fd"])], " / ", value_font, slash_font)
+    performance = riot_performance(p)
+    if performance:
+        draw.text((STAT_CENTRES[1], centre_y), str(performance[0]), font=value_font,
+                  fill=PS_GRADE_COLOURS.get(performance[1], TEXT), anchor="mm")
+    else:
+        draw.text((STAT_CENTRES[1], centre_y), "—", font=value_font, fill=DIM, anchor="mm")
+    draw.text((STAT_CENTRES[2], centre_y), f"{kd:.2f}", font=value_font, fill=kd_colour, anchor="mm")
+    draw.text((STAT_CENTRES[3], centre_y), f"{item['hs']}%", font=value_font, fill=TEXT, anchor="mm")
+    _draw_split(draw, STAT_CENTRES[4], centre_y, [str(item["fb"]), str(item["fd"])], " / ", value_font, slash_font)
     return draw
 
 

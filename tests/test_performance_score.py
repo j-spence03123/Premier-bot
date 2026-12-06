@@ -140,3 +140,33 @@ def test_short_games_are_pulled_towards_average(monkeypatch):
     unpulled = performance_scores(detail)
     assert all(abs(pulled[p] - 500) <= abs(unpulled[p] - 500) for p in pulled)
     assert sum(abs(pulled[p] - 500) for p in pulled) < sum(abs(unpulled[p] - 500) for p in pulled)
+
+
+def test_riot_performance_reads_score_and_grade():
+    from utils.performance_score import riot_performance
+
+    player = {"performance": {"score": 344.8, "ratings": {"grade": "merit"}}}
+    assert riot_performance(player) == (345, "merit")
+    assert riot_performance({"performance": {"score": 425.0}}) == (425, "distinction")  # grade from Riot's bands
+    assert riot_performance({"performance": {"score": 120}}) == (120, "pass")
+    assert riot_performance({"performance": {"score": None}}) is None
+    assert riot_performance({}) is None
+
+
+def test_scoreboard_shows_riot_performance_for_the_full_match_only(monkeypatch):
+    from graphics import recent_scoreboard
+
+    detail = simulated_match()
+    for index, player in enumerate(detail["players"]):
+        player["performance"] = {"score": 100 + 40 * index, "ratings": {"grade": "pass"}}
+    seen = {}
+
+    def capture(image, y, teams):
+        seen["ps"] = [row.get("ps") for *_, rows in teams for row in rows]
+        return y
+
+    monkeypatch.setattr(recent_scoreboard, "draw_team_tables", capture)
+    render_recent_scoreboard(detail, detail["players"][0], "full", None, {}, {})
+    assert all(seen["ps"]) and (100, "pass") in seen["ps"]
+    render_recent_scoreboard(detail, detail["players"][0], "first", None, {}, {})
+    assert not any(seen["ps"])

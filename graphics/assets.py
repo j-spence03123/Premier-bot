@@ -263,6 +263,8 @@ GREEN = (102, 207, 147)
 RED = (240, 99, 106)
 BLUE = (164, 194, 245)
 GOLD = (255, 205, 90)
+# Riot Performance Score grades; a plain pass stays white.
+PS_GRADE_COLOURS = {"merit": (110, 214, 160), "distinction": (200, 160, 255)}
 AMBER = (242, 180, 92)
 PURPLE = (196, 120, 240)
 LOSS_TEXT = (244, 151, 158)
