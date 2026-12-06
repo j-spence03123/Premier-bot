@@ -129,3 +129,14 @@ def test_a_better_game_scores_higher_on_every_part():
         if event["player"]["puuid"] == "r2":
             event["damage_events"].append({"player": {"puuid": "b0"}, "damage": 500})  # more damage dealt
     assert performance_scores(detail)["r2"] > base
+
+
+def test_short_games_are_pulled_towards_average(monkeypatch):
+    from utils import performance_score
+
+    detail = simulated_match(rounds=14)
+    pulled = performance_scores(detail)
+    monkeypatch.setattr(performance_score, "SHORT_GAME_ROUNDS", 0)
+    unpulled = performance_scores(detail)
+    assert all(abs(pulled[p] - 500) <= abs(unpulled[p] - 500) for p in pulled)
+    assert sum(abs(pulled[p] - 500) for p in pulled) < sum(abs(unpulled[p] - 500) for p in pulled)

@@ -1,15 +1,19 @@
 """A 0-1000 performance score for each player in a match, where 500 is an average game.
 
-Four parts, each worked out per round and measured against a fixed benchmark rather than the rest of the lobby,
+Five parts, each worked out per round and measured against a fixed benchmark rather than the rest of the lobby,
 so a close game stays close and a stomp spreads out. The parts, weights, benchmarks and curve were fitted against
-tracker.gg's Tracker Score on 80 players across eight real matches, and checked by scoring each match with a fit
-made from the other seven (about 33 points off Tracker on average). Kills minus deaths, multikills, clutches,
-opening duels and assists were tried too and added nothing on top of these:
+tracker.gg's Tracker Score on 200 players across twenty real matches, and checked by scoring each match with a fit
+made from the other nineteen (about 29 points off Tracker on average, with 88% of players in the same colour tier).
+Multikills, clutches, opening duels, assists and deaths were tried too and added nothing on top of these:
 
-- ADR (33%): damage dealt per round, against a typical 141
-- KAST (30%): rounds with a kill, an assist, a survival or a death traded within 3 seconds, against a typical 71%
-- damage delta (24%): damage dealt minus damage taken per round, against an even 0
-- round wins (13%): the share of rounds the player's team won
+- KAST (29%): rounds with a kill, an assist, a survival or a death traded within 3 seconds, against a typical 69%
+- ADR (21%): damage dealt per round, against a typical 140
+- damage delta (20%): damage dealt minus damage taken per round, against an even 0
+- round wins (17%): the share of rounds the player's team won
+- kills (13%): kills per round, against a typical 0.74
+
+A short game says less than a long one, so the result is pulled towards average by the number of rounds played:
+a 13-1 stomp spreads out less than a 13-11 grind with the same per-round numbers.
 """
 
 from math import tanh
@@ -18,15 +22,18 @@ from utils.recent_scoreboard import _period_of, _round_number, has_half_data
 
 # part: (weight, benchmark, spread). Each part adds weight * (value - benchmark) / spread to the combined value.
 PARTS = {
-    "adr": (0.272, 140.9, 43.8),
-    "kast": (0.252, 0.710, 0.127),
-    "damage": (0.201, 0.0, 53.8),
-    "round_wins": (0.112, 0.5, 0.131),
+    "kast": (0.414, 0.691, 0.123),
+    "adr": (0.292, 140.0, 44.4),
+    "damage": (0.281, 0.0, 50.6),
+    "round_wins": (0.240, 0.5, 0.156),
+    "kills": (0.178, 0.742, 0.273),
 }
-BIAS = 0.098  # Tracker's average game lands a little above 500
+BIAS = 0.100  # Tracker's average game lands a little above 500
+# The combined value is scaled by rounds / (rounds + SHORT_GAME_ROUNDS), so fewer rounds sit closer to 500.
+SHORT_GAME_ROUNDS = 16
 # 500 + 500 * tanh(combined): close to linear in the middle and easing off before 0 and 1000 so nobody pins at
 # the ends. Below average the combined value is scaled down first, so poor games fall a little more gently.
-AVERAGE, BELOW_AVERAGE = 500, 0.85
+AVERAGE, BELOW_AVERAGE = 500, 0.906
 TRADE_WINDOW_MS = 3000  # matches tracker.gg's KAST exactly on real matches
 # Tiers for the emblem colour, matching where Tracker Score changes colour.
 ELITE, GREAT, GOOD, POOR = 850, 650, 470, 290
@@ -118,13 +125,17 @@ def performance_scores(detail, period="full"):
         by_round.setdefault(event.get("round"), []).append(event)
 
     kast = dict.fromkeys(teams, 0)
+    kills = dict.fromkeys(teams, 0)
     rounds_won = {}
     for number, round_data in rounds:
         winner = str(round_data.get("winning_team") or "").casefold()
         if winner:
             rounds_won[winner] = rounds_won.get(winner, 0) + 1
-        for player in _round_parts(by_round.get(number, []), teams)["kast"]:
+        parts = _round_parts(by_round.get(number, []), teams)
+        for player in parts["kast"]:
             kast[player] += 1
+        for player, round_kills in parts["kills"].items():
+            kills[player] += round_kills
 
     count = len(rounds)
     scores = {}
@@ -134,9 +145,11 @@ def performance_scores(detail, period="full"):
             "kast": kast[player] / count,
             "damage": (dealt[player] - taken[player]) / count,
             "round_wins": rounds_won.get(teams[player], 0) / count,
+            "kills": kills[player] / count,
         }
         combined = BIAS + sum(weight * (values[part] - benchmark) / spread
                               for part, (weight, benchmark, spread) in PARTS.items())
+        combined *= count / (count + SHORT_GAME_ROUNDS)
         if combined < 0:
             combined *= BELOW_AVERAGE
         scores[player] = round(AVERAGE + AVERAGE * tanh(combined))
