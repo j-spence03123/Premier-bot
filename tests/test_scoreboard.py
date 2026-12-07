@@ -6,7 +6,6 @@ from PIL import Image
 from test_statistics import _match_detail
 
 from commands.scoreboard_view import ScoreboardView
-from graphics.recent_scoreboard import ROW, TEAM_HEADER
 from graphics.scoreboard import draw_scoreboard
 from utils.statistics import summarise_match
 
@@ -14,7 +13,7 @@ from utils.statistics import summarise_match
 def test_scoreboard_renders_both_teams_with_or_without_icons():
     summary = summarise_match(_match_detail(), {"red-3"})
     plain = Image.open(draw_scoreboard(summary, {}))
-    tables = sum(TEAM_HEADER + len(rows) * ROW + 22 for rows in (summary["rows"], summary["enemy_rows"]))
+    tables = sum(46 + len(rows) * 58 + 22 for rows in (summary["rows"], summary["enemy_rows"]))
     strip = 78 if summary["round_results"] else 0
     assert plain.width == 1400 and plain.height == 214 + strip + 26 + tables + 8
     assert all("fd" in row for row in summary["rows"] + summary["enemy_rows"])
