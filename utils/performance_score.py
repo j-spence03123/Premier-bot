@@ -19,7 +19,7 @@ On top of that formula sits a small learned correction (kernel ridge regression)
 the Tracker sample it nudges the score the way Tracker scored those players, and far from them it fades to
 nothing, so unusual games still get the formula's score. It was the closest of 22 methods tried, cutting the
 error on unseen matches from about 29 points to about 22, with 91% of players in Tracker's colour tier. Its
-points and weights, fitted on the same 200 players, are in performance_score_correction.json.
+points and weights, fitted on 210 players across 21 matches, are in performance_score_correction.json.
 """
 
 import json
