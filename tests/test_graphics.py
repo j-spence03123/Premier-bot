@@ -191,24 +191,49 @@ def test_knife_tag_is_shared_and_counts_multiple_knife_kills():
     assert "KNIFED" in tags["Red-4"]  # knifed by Blue-0
 
 
-def test_exit_farmer_goes_to_most_kills_in_lost_rounds():
+def test_exit_farmer_counts_kills_after_the_round_was_decided():
     players = [_tag_player(i) for i in range(5)]
     enemies = [_tag_player(i, team="Blue") for i in range(5)]
-    rounds = [{"id": r, "winning_team": "Blue" if r < 6 else "Red"} for r in range(10)]
-    kills = [_kill(r, "Red-2", f"Blue-{r % 5}") for r in range(6)]
-    kills += [_kill(r, "Red-1", f"Blue-{r % 5}") for r in range(6, 10) for _ in range(2)]
+    rounds = [{"id": 0, "result": "Defuse", "winning_team": "Blue", "plant": {"round_time_in_ms": 40_000},
+               "defuse": {"round_time_in_ms": 80_000}},
+              {"id": 1, "result": "Detonate", "winning_team": "Red", "plant": {"round_time_in_ms": 30_000}}]
+    kills = [_kill(0, "Blue-0", "Red-2", time=85_000),  # Red-2 dies after the defuse, still farming
+             _kill(0, "Red-2", "Blue-1", time=82_000),  # after the defuse
+             _kill(0, "Red-2", "Blue-2", time=84_000),  # after the defuse
+             _kill(0, "Red-3", "Blue-3", time=20_000)]  # before the plant, a real kill
+    kills += [_kill(1, "Blue-4", f"Red-{i}", time=76_000 + i) for i in range(2)]  # spike blew at 75s
 
     tags = _tags_for(players, enemies, kills, rounds)
 
     assert "EXIT FARMER" in tags["Red-2"]
-    assert "EXIT FARMER" not in tags["Red-1"]
+    assert not any("EXIT FARMER" in tags[f"Red-{i}"] for i in (0, 1, 3, 4))  # Red won round 1
 
 
-def test_exit_farmer_needs_enough_lost_round_kills():
+def test_exit_farmer_counts_post_plant_kills_by_a_player_who_saved():
     players = [_tag_player(i) for i in range(5)]
     enemies = [_tag_player(i, team="Blue") for i in range(5)]
-    rounds = [{"id": r, "winning_team": "Blue"} for r in range(5)]
-    kills = [_kill(r, "Red-2", f"Blue-{r}") for r in range(5)]
+    rounds = [{"id": r, "result": "Detonate", "winning_team": "Blue", "plant": {"round_time_in_ms": 30_000}}
+              for r in range(2)]
+    kills = [_kill(r, "Red-1", f"Blue-{r}", time=60_000) for r in range(2)]  # saved, picked off a hunter
+    kills += [_kill(r, "Red-4", f"Blue-{r + 2}", time=50_000) for r in range(2)]  # died later on a retake
+    kills += [_kill(r, "Blue-4", "Red-4", time=55_000) for r in range(2)]
+    kills += [_kill(r, "Red-3", f"Blue-{r}", time=10_000) for r in range(2)]  # survived, but before the plant
+
+    tags = _tags_for(players, enemies, kills, rounds)
+
+    assert "EXIT FARMER" in tags["Red-1"]
+    assert "EXIT FARMER" not in tags["Red-4"]
+    assert "EXIT FARMER" not in tags["Red-3"]
+
+
+def test_exit_farmer_needs_two_exit_kills():
+    players = [_tag_player(i) for i in range(5)]
+    enemies = [_tag_player(i, team="Blue") for i in range(5)]
+    rounds = [{"id": r, "result": "Elimination" if r else "Detonate", "winning_team": "Blue",
+               "plant": {"round_time_in_ms": 30_000}} for r in range(5)]
+    kills = [_kill(0, "Red-2", "Blue-0", time=60_000)]  # one save kill
+    kills += [_kill(r, "Red-2", f"Blue-{r}", time=40_000) for r in range(1, 5)]  # lost-round kills that mattered
+    kills += [_kill(r, "Blue-0", "Red-2", time=41_000) for r in range(1, 5)]
 
     tags = _tags_for(players, enemies, kills, rounds)
 

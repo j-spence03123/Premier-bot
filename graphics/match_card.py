@@ -59,7 +59,8 @@ def _report_missing_fields(detail):
 # Tags every eligible player keeps, even when a teammate earned the same one.
 SHARED_TAGS = {"ACE", "4K", "3K", "CLUTCH", "VICTIM", "KNIFE", "KNIFED", "AFK"}
 OPERATOR_MIN_KILLS = 6
-EXIT_FARMER_MIN_KILLS = 6
+EXIT_FARMER_MIN_KILLS = 2
+SPIKE_TIMER_MS = 45_000
 KNIFE_WEAPONS = {"knife", "melee"}
 KNIFE_WEAPON_ID = "2f59173c-4bed-b6c3-2191-dea9b58be9c7"  # valorant-api.com "Melee"
 ECO_LOADOUT_RATIO = 0.5
@@ -145,11 +146,10 @@ def _round_winners(detail):
 
 
 def _kill_events(detail):
-    """Count Operator, eco, team, knife and lost-round kills per player."""
+    """Count Operator, eco, team and knife kills per player."""
     team_by_puuid = {p.get("puuid"): p.get("team_id") for p in detail.get("players") or [] if p.get("puuid")}
     loadouts = _loadouts(detail)
-    winners = _round_winners(detail)
-    operator, eco, team_kills, knife, lost_round = {}, {}, {}, {}, {}
+    operator, eco, team_kills, knife = {}, {}, {}, {}
     for event in detail.get("kills") or []:
         killer = (event.get("killer") or {}).get("puuid")
         victim = (event.get("victim") or {}).get("puuid")
@@ -167,16 +167,62 @@ def _kill_events(detail):
         if _is_knife(weapon):
             knife[killer] = knife.get(killer, 0) + 1
         round_number = event.get("round", 0) or 0
-        winner = winners.get(round_number)
-        if winner and killer_team and str(killer_team).casefold() != winner:
-            lost_round[killer] = lost_round.get(killer, 0) + 1
         values = loadouts.get(round_number, {})
         mine, theirs = values.get(killer), values.get(victim)
         # Eco kill: the killer is on a full buy and the victim is on a much cheaper loadout.
         if mine is not None and theirs is not None and mine >= ECO_MIN_KILLER_LOADOUT \
                 and theirs <= mine * ECO_LOADOUT_RATIO:
             eco[killer] = eco.get(killer, 0) + 1
-    return operator, eco, team_kills, knife, lost_round
+    return operator, eco, team_kills, knife
+
+
+def _round_decided_at(round_data):
+    """Time in the round the result was settled: the defuse, or the plant plus the spike timer. None otherwise."""
+    result = str(round_data.get("result") or round_data.get("end_type") or "").casefold()
+    if "defus" in result:
+        moment = (round_data.get("defuse") or {}).get("round_time_in_ms")
+    elif "detonat" in result or "exploded" in result:
+        moment = (round_data.get("plant") or {}).get("round_time_in_ms")
+        moment = moment + SPIKE_TIMER_MS if isinstance(moment, (int, float)) else None
+    else:
+        moment = None
+    return moment if isinstance(moment, (int, float)) else None
+
+
+def _exit_kills(detail):
+    """Count kills per player that had no bearing on a round their team lost.
+
+    That is a kill after the round was already decided (after the defuse or the detonation), or a kill after the
+    plant by a player who was still alive when the round ended, i.e. saving and picking off someone who came for them.
+    """
+    team_by_puuid = {p.get("puuid"): p.get("team_id") for p in detail.get("players") or [] if p.get("puuid")}
+    by_round = {}
+    for event in detail.get("kills") or []:
+        by_round.setdefault(event.get("round", 0) or 0, []).append(event)
+    exits = {}
+    for index, round_data in enumerate(detail.get("rounds") or []):
+        number = _round_number(round_data, index)
+        winner = str(round_data.get("winning_team") or "").casefold()
+        if not winner:
+            continue
+        decided = _round_decided_at(round_data)
+        planted = (round_data.get("plant") or {}).get("round_time_in_ms")
+        events = by_round.get(number, [])
+        died = {(event.get("victim") or {}).get("puuid") for event in events}
+        for event in events:
+            killer = (event.get("killer") or {}).get("puuid")
+            victim = (event.get("victim") or {}).get("puuid")
+            moment = event.get("time_in_round_in_ms")
+            killer_team = team_by_puuid.get(killer) or (event.get("killer") or {}).get("team")
+            victim_team = team_by_puuid.get(victim) or (event.get("victim") or {}).get("team")
+            if (not killer or not victim or not killer_team or killer_team == victim_team
+                    or str(killer_team).casefold() == winner or not isinstance(moment, (int, float))):
+                continue
+            after_round = decided is not None and moment > decided
+            saving = killer not in died and isinstance(planted, (int, float)) and moment > planted
+            if after_round or saving:
+                exits[killer] = exits.get(killer, 0) + 1
+    return exits
 
 
 def _roast_events(detail, teammate_ids):
@@ -226,7 +272,8 @@ def _build_tracked(detail, queued_players, all_teammates, round_count, kills_per
     deaths_by_round = _deaths_by_round(detail)
     clutch_wins, clutch_losses = _clutch_rounds(detail, all_teammates)
     plants = _plants(detail)
-    operator_kills, eco_kills, team_kills, knife_kills, lost_round_kills = _kill_events(detail)
+    operator_kills, eco_kills, team_kills, knife_kills = _kill_events(detail)
+    exit_kills = _exit_kills(detail)
     teammate_ids = {p.get("puuid") for p in all_teammates}
 
     def team_max(counts):
@@ -259,7 +306,7 @@ def _build_tracked(detail, queued_players, all_teammates, round_count, kills_per
             eco_qualified[puuid] = count
     most_eco_kills = max(eco_qualified.values(), default=0)
     most_team_kills = team_max(team_kills)
-    most_lost_round_kills = team_max(lost_round_kills)
+    most_exit_kills = team_max(exit_kills)
     most_friendly_fire = max((_friendly_fire(p) for p in all_teammates), default=0)
     operator_share = {}
     for player in all_teammates:
@@ -306,7 +353,7 @@ def _build_tracked(detail, queued_players, all_teammates, round_count, kills_per
         if most_assists >= 8 and assists_by_id.get(puuid, 0) == most_assists: tags.append("ASSIST KING")
         if knife_kills.get(puuid, 0):
             tags.append("KNIFE" if knife_kills[puuid] == 1 else f"KNIFE x{knife_kills[puuid]}")
-        if most_lost_round_kills >= EXIT_FARMER_MIN_KILLS and lost_round_kills.get(puuid, 0) == most_lost_round_kills:
+        if most_exit_kills >= EXIT_FARMER_MIN_KILLS and exit_kills.get(puuid, 0) == most_exit_kills:
             tags.append("EXIT FARMER")
         if highest_adr >= 160 and damage_by_id.get(puuid, 0) == highest_adr: tags.append("DAMAGE DEALER")
         if round_count >= 10 and ((st.get("deaths", 0) / round_count) <= 0.45) and st.get("deaths", 0) == lowest_deaths:
