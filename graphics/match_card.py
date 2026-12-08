@@ -64,6 +64,8 @@ KNIFE_WEAPONS = {"knife", "melee"}
 KNIFE_WEAPON_ID = "2f59173c-4bed-b6c3-2191-dea9b58be9c7"  # valorant-api.com "Melee"
 ECO_LOADOUT_RATIO = 0.5
 ECO_MIN_KILLER_LOADOUT = 2500
+ECO_FRAUD_MIN_KILLS = 3
+ECO_FRAUD_MIN_SHARE = 0.3  # eco kills as a share of the player's total kills
 PASSENGER_SCORE_RATIO = 0.8
 CHOKER_MIN_LOSSES = 4
 KILL_STEALER_MIN_KILLS = 4
@@ -247,7 +249,15 @@ def _build_tracked(detail, queued_players, all_teammates, round_count, kills_per
     most_first_bloods = team_max(first_bloods)
     most_first_deaths = team_max(first_deaths)
     most_plants = team_max(plants)
-    most_eco_kills = team_max(eco_kills)
+    # Only players whose eco kills are a big enough share of their own kills are in the running.
+    eco_qualified = {}
+    for player in all_teammates:
+        puuid = player.get("puuid")
+        kills = (player.get("stats") or {}).get("kills", 0)
+        count = eco_kills.get(puuid, 0)
+        if count >= ECO_FRAUD_MIN_KILLS and kills and count / kills >= ECO_FRAUD_MIN_SHARE:
+            eco_qualified[puuid] = count
+    most_eco_kills = max(eco_qualified.values(), default=0)
     most_team_kills = team_max(team_kills)
     most_lost_round_kills = team_max(lost_round_kills)
     most_friendly_fire = max((_friendly_fire(p) for p in all_teammates), default=0)
@@ -286,7 +296,7 @@ def _build_tracked(detail, queued_players, all_teammates, round_count, kills_per
         if most_first_deaths >= 4 and first_deaths.get(puuid, 0) == most_first_deaths: tags.append("BAITED")
         if best_operator and operator_share.get(puuid) == best_operator: tags.append("OPERATOR")
         if most_plants >= 4 and plants.get(puuid, 0) == most_plants: tags.append("PLANTER")
-        if most_eco_kills >= 3 and eco_kills.get(puuid, 0) == most_eco_kills: tags.append("ECO FRAUD")
+        if most_eco_kills and eco_qualified.get(puuid) == most_eco_kills: tags.append("ECO FRAUD")
         if most_team_kills and team_kills.get(puuid, 0) == most_team_kills:
             tags.append("TEAM KILLER")
         elif not most_team_kills and most_friendly_fire >= 100 and _friendly_fire(p) == most_friendly_fire:

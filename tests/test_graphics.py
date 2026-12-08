@@ -120,18 +120,47 @@ def test_operator_needs_enough_operator_kills():
     assert not any("OPERATOR" in player_tags for player_tags in tags.values())
 
 
+def _eco_rounds(killer, count, start=0):
+    """Rounds where ``killer`` is on a full buy against an enemy on a pistol."""
+    return [{"id": r, "stats": [
+        {"player": {"puuid": killer}, "economy": {"loadout_value": 4700}},
+        {"player": {"puuid": f"Blue-{r % 5}"}, "economy": {"loadout_value": 800}},
+    ]} for r in range(start, start + count)]
+
+
 def test_eco_fraud_counts_kills_against_a_much_cheaper_loadout():
-    players = [_tag_player(i) for i in range(5)]
+    players = [_tag_player(i, kills=10 if i == 4 else 16) for i in range(5)]
     enemies = [_tag_player(i, team="Blue") for i in range(5)]
-    rounds = [{"id": r, "stats": [
-        {"player": {"puuid": "Red-4"}, "economy": {"loadout_value": 4700}},
-        {"player": {"puuid": f"Blue-{r}"}, "economy": {"loadout_value": 800}},
-    ]} for r in range(3)]
+    rounds = _eco_rounds("Red-4", 3)
     kills = [_kill(r, "Red-4", f"Blue-{r}") for r in range(3)]
 
     tags = _tags_for(players, enemies, kills, rounds)
 
-    assert "ECO FRAUD" in tags["Red-4"]
+    assert "ECO FRAUD" in tags["Red-4"]  # 3 of 10 kills: exactly 30%
+
+
+def test_eco_fraud_needs_eco_kills_to_be_30_percent_of_total_kills():
+    players = [_tag_player(i, kills=11 if i == 4 else 16) for i in range(5)]
+    enemies = [_tag_player(i, team="Blue") for i in range(5)]
+    rounds = _eco_rounds("Red-4", 3)
+    kills = [_kill(r, "Red-4", f"Blue-{r}") for r in range(3)]
+
+    tags = _tags_for(players, enemies, kills, rounds)
+
+    assert not any("ECO FRAUD" in player_tags for player_tags in tags.values())  # 3 of 11 is under 30%
+
+
+def test_eco_fraud_skips_a_leader_under_30_percent_for_a_teammate_over_it():
+    players = [_tag_player(i, kills={1: 20, 2: 10}.get(i, 16)) for i in range(5)]
+    enemies = [_tag_player(i, team="Blue") for i in range(5)]
+    rounds = _eco_rounds("Red-1", 5) + _eco_rounds("Red-2", 4, start=5)
+    kills = [_kill(r, "Red-1", f"Blue-{r % 5}") for r in range(5)]
+    kills += [_kill(r, "Red-2", f"Blue-{r % 5}") for r in range(5, 9)]
+
+    tags = _tags_for(players, enemies, kills, rounds)
+
+    assert "ECO FRAUD" not in tags["Red-1"]  # most eco kills, but 5 of 20 is 25%
+    assert "ECO FRAUD" in tags["Red-2"]  # 4 of 10 is 40%
 
 
 def test_eco_fraud_ignores_kills_made_on_a_cheap_buy():
