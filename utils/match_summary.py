@@ -198,7 +198,10 @@ def _clutch_wins(detail, players):
 
 
 def _clutch_rounds(detail, players):
-    """Per player, (rounds won, rounds lost) after being left alone against at least two opponents."""
+    """Per player, (rounds won, rounds lost) after being left alone against at least two opponents.
+
+    A won round counts as a clutch win even if the clutcher died, e.g. killed after planting and the spike still blew.
+    """
     roster = detail.get("players") or players
     team_by_puuid = {p.get("puuid"): p.get("team_id") for p in roster if p.get("puuid") and p.get("team_id")}
     members_by_team = {}
@@ -229,8 +232,8 @@ def _clutch_rounds(detail, players):
                 if len(team_players) == 1 and opponents_alive >= 2:
                     possible_clutchers.update(team_players)
         for puuid in possible_clutchers:
-            if team_by_puuid.get(puuid) == winner and puuid in alive.get(winner, set()):
+            if team_by_puuid.get(puuid) == winner:
                 clutch_counts[puuid] = clutch_counts.get(puuid, 0) + 1
-            elif team_by_puuid.get(puuid) != winner:
+            else:
                 clutch_losses[puuid] = clutch_losses.get(puuid, 0) + 1
     return clutch_counts, clutch_losses

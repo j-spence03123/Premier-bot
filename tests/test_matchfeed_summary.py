@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from utils.match_summary import _play_headline, _play_recap
+from utils.match_summary import _clutch_rounds, _play_headline, _play_recap
 from utils.recap_tones import DEFAULT_TONE
 
 
@@ -207,3 +207,34 @@ async def test_rank_change_card_loads_both_tier_icons_and_survives_a_missing_cat
     assets.icon_maps.side_effect = RuntimeError("down")
     (await images.rank_change_image("Friend", 20, "Platinum 3", 21, "Diamond 1", "up")).close()
     assert draw.call_args.args[4:6] == (None, None)
+
+
+def _clutch_detail(winner, extra_kills=()):
+    """Red-0 is left alone against Blue-0 and Blue-1 after both teams trade down."""
+    players = [{"puuid": f"{team}-{i}", "team_id": team} for team in ("Red", "Blue") for i in range(5)]
+    kills = [{"round": 0, "time_in_round_in_ms": 1000 * (i + 1), "killer": {"puuid": "Blue-0"},
+              "victim": {"puuid": f"Red-{i}"}} for i in range(1, 5)]
+    kills += [{"round": 0, "time_in_round_in_ms": 10_000 + i, "killer": {"puuid": "Red-0"},
+               "victim": {"puuid": f"Blue-{i}"}} for i in (2, 3, 4)]
+    kills += list(extra_kills)
+    return {"players": players, "kills": kills, "rounds": [{"id": 0, "winning_team": winner}]}
+
+
+def test_clutch_win_counts_when_the_clutcher_survives():
+    won, lost = _clutch_rounds(_clutch_detail("Red"), [])
+
+    assert won == {"Red-0": 1} and lost == {}
+
+
+def test_clutch_win_counts_when_the_clutcher_dies_but_the_team_still_wins():
+    died = {"round": 0, "time_in_round_in_ms": 20_000, "killer": {"puuid": "Blue-1"}, "victim": {"puuid": "Red-0"}}
+
+    won, lost = _clutch_rounds(_clutch_detail("Red", [died]), [])
+
+    assert won == {"Red-0": 1} and lost == {}
+
+
+def test_clutch_loss_counts_when_the_team_loses():
+    won, lost = _clutch_rounds(_clutch_detail("Blue"), [])
+
+    assert won == {} and lost == {"Red-0": 1}
