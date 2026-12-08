@@ -60,6 +60,7 @@ def _report_missing_fields(detail):
 SHARED_TAGS = {"ACE", "4K", "3K", "CLUTCH", "VICTIM", "KNIFE", "KNIFED", "AFK"}
 OPERATOR_MIN_KILLS = 6
 EXIT_FARMER_MIN_KILLS = 2
+EXIT_FARMER_MIN_SHARE = 0.1  # exit kills as a share of the player's total kills
 SPIKE_TIMER_MS = 45_000
 KNIFE_WEAPONS = {"knife", "melee"}
 KNIFE_WEAPON_ID = "2f59173c-4bed-b6c3-2191-dea9b58be9c7"  # valorant-api.com "Melee"
@@ -261,6 +262,18 @@ def _roast_events(detail, teammate_ids):
     return counts
 
 
+def _share_qualified(counts, players, min_count, min_share):
+    """``{puuid: count}`` for players with at least ``min_count`` of these kills, making up ``min_share`` of their kills."""
+    qualified = {}
+    for player in players:
+        puuid = player.get("puuid")
+        kills = (player.get("stats") or {}).get("kills", 0)
+        count = counts.get(puuid, 0)
+        if count >= min_count and kills and count / kills >= min_share:
+            qualified[puuid] = count
+    return qualified
+
+
 def _friendly_fire(player):
     return ((player.get("behavior") or {}).get("friendly_fire") or {}).get("outgoing") or 0
 
@@ -296,17 +309,11 @@ def _build_tracked(detail, queued_players, all_teammates, round_count, kills_per
     most_first_bloods = team_max(first_bloods)
     most_first_deaths = team_max(first_deaths)
     most_plants = team_max(plants)
-    # Only players whose eco kills are a big enough share of their own kills are in the running.
-    eco_qualified = {}
-    for player in all_teammates:
-        puuid = player.get("puuid")
-        kills = (player.get("stats") or {}).get("kills", 0)
-        count = eco_kills.get(puuid, 0)
-        if count >= ECO_FRAUD_MIN_KILLS and kills and count / kills >= ECO_FRAUD_MIN_SHARE:
-            eco_qualified[puuid] = count
+    eco_qualified = _share_qualified(eco_kills, all_teammates, ECO_FRAUD_MIN_KILLS, ECO_FRAUD_MIN_SHARE)
     most_eco_kills = max(eco_qualified.values(), default=0)
     most_team_kills = team_max(team_kills)
-    most_exit_kills = team_max(exit_kills)
+    exit_qualified = _share_qualified(exit_kills, all_teammates, EXIT_FARMER_MIN_KILLS, EXIT_FARMER_MIN_SHARE)
+    most_exit_kills = max(exit_qualified.values(), default=0)
     most_friendly_fire = max((_friendly_fire(p) for p in all_teammates), default=0)
     operator_share = {}
     for player in all_teammates:
@@ -353,7 +360,7 @@ def _build_tracked(detail, queued_players, all_teammates, round_count, kills_per
         if most_assists >= 8 and assists_by_id.get(puuid, 0) == most_assists: tags.append("ASSIST KING")
         if knife_kills.get(puuid, 0):
             tags.append("KNIFE" if knife_kills[puuid] == 1 else f"KNIFE x{knife_kills[puuid]}")
-        if most_exit_kills >= EXIT_FARMER_MIN_KILLS and exit_kills.get(puuid, 0) == most_exit_kills:
+        if most_exit_kills and exit_qualified.get(puuid) == most_exit_kills:
             tags.append("EXIT FARMER")
         if highest_adr >= 160 and damage_by_id.get(puuid, 0) == highest_adr: tags.append("DAMAGE DEALER")
         if round_count >= 10 and ((st.get("deaths", 0) / round_count) <= 0.45) and st.get("deaths", 0) == lowest_deaths:

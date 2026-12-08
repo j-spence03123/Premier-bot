@@ -226,6 +226,20 @@ def test_exit_farmer_counts_post_plant_kills_by_a_player_who_saved():
     assert "EXIT FARMER" not in tags["Red-3"]
 
 
+def test_exit_farmer_needs_exit_kills_to_be_10_percent_of_total_kills():
+    players = [_tag_player(i, kills={1: 21, 2: 20}.get(i, 16)) for i in range(5)]
+    enemies = [_tag_player(i, team="Blue") for i in range(5)]
+    rounds = [{"id": r, "result": "Detonate", "winning_team": "Blue", "plant": {"round_time_in_ms": 30_000}}
+              for r in range(3)]
+    kills = [_kill(r, "Red-1", f"Blue-{r}", time=60_000) for r in range(2)]  # 2 of 21: under 10%
+    kills += [_kill(r, "Red-2", f"Blue-{r + 2}", time=60_000) for r in range(2)]  # 2 of 20: exactly 10%
+
+    tags = _tags_for(players, enemies, kills, rounds)
+
+    assert "EXIT FARMER" not in tags["Red-1"]
+    assert "EXIT FARMER" in tags["Red-2"]
+
+
 def test_exit_farmer_needs_two_exit_kills():
     players = [_tag_player(i) for i in range(5)]
     enemies = [_tag_player(i, team="Blue") for i in range(5)]
