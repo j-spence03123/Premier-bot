@@ -77,6 +77,8 @@ the lead, where it fell apart, who closed it. It should be dense with evidence, 
 - Back every point with numbers from FACTS: half splits, a multikill's round and weapon, first bloods, a clutch
   record, ACS, ADR (write it as "damage per round"), KD. Most sentences should carry a number or a specific
   round, and every number should set up or land a joke.
+- "clutches" are rounds a player was left alone against two or more enemies; "1v1s" are rounds left alone
+  against exactly one. They are separate records: never call a 1v1 a clutch, and never add the two together.
 - Use up to two context items (SECOND_ANGLE, RANK, LORE, TOGETHER, TOP_ENEMY) on top of STORY_ANGLE. Weave
   them in; never list them. Use the LORE label at most once, and only if LORE is provided.
 - TOP_ENEMY is only sent when one enemy had an exceptional game. Give it one sentence at most, call them

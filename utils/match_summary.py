@@ -202,17 +202,29 @@ def _clutch_rounds(detail, players):
 
     A won round counts as a clutch win even if the clutcher died, e.g. killed after planting and the spike still blew.
     """
+    records = clutch_records(detail, players)
+    return ({puuid: row[0] for puuid, row in records.items() if row[0]},
+            {puuid: row[1] for puuid, row in records.items() if row[1]})
+
+
+def clutch_records(detail, players):
+    """Per player, ``[clutches won, clutches lost, 1v1s won, 1v1s lost]``.
+
+    A clutch is being left alone against at least two opponents. A 1v1 is being left alone against exactly one,
+    and only counts when the player wasn't already in a clutch that round, so a 1v2 that becomes a 1v1 is one
+    clutch, not a clutch and a 1v1. Either is won when the player's team wins the round, alive or not.
+    """
     roster = detail.get("players") or players
     team_by_puuid = {p.get("puuid"): p.get("team_id") for p in roster if p.get("puuid") and p.get("team_id")}
     members_by_team = {}
     for puuid, team_id in team_by_puuid.items():
         members_by_team.setdefault(team_id, set()).add(puuid)
     if len(members_by_team) < 2:
-        return {}, {}
+        return {}
     kills_by_round = {}
     for event in detail.get("kills") or []:
         kills_by_round.setdefault(event.get("round", 0) or 0, []).append(event)
-    clutch_counts, clutch_losses = {}, {}
+    records = {}
     for index, round_data in enumerate(detail.get("rounds") or []):
         round_number = round_data.get("id", index)
         winner_text = str(round_data.get("winning_team") or "").casefold()
@@ -220,7 +232,7 @@ def _clutch_rounds(detail, players):
         if winner is None:
             continue
         alive = {team: set(puuids) for team, puuids in members_by_team.items()}
-        possible_clutchers = set()
+        clutchers, duelists = set(), set()
         events = sorted(kills_by_round.get(round_number, []), key=lambda event: event.get("time_in_round_in_ms", 0))
         for event in events:
             victim = (event.get("victim") or {}).get("puuid")
@@ -230,10 +242,11 @@ def _clutch_rounds(detail, players):
             for team, team_players in alive.items():
                 opponents_alive = sum(len(other) for other_id, other in alive.items() if other_id != team)
                 if len(team_players) == 1 and opponents_alive >= 2:
-                    possible_clutchers.update(team_players)
-        for puuid in possible_clutchers:
-            if team_by_puuid.get(puuid) == winner:
-                clutch_counts[puuid] = clutch_counts.get(puuid, 0) + 1
-            else:
-                clutch_losses[puuid] = clutch_losses.get(puuid, 0) + 1
-    return clutch_counts, clutch_losses
+                    clutchers.update(team_players)
+                elif len(team_players) == 1 and opponents_alive == 1:
+                    duelists.update(team_players)
+        for offset, group in ((0, clutchers), (2, duelists - clutchers)):
+            for puuid in group:
+                row = records.setdefault(puuid, [0, 0, 0, 0])
+                row[offset + (team_by_puuid.get(puuid) != winner)] += 1
+    return records

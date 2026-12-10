@@ -43,18 +43,37 @@ def packet_for(detail, recap_context=None, squad_context=None):
 
 
 def test_round_stats_count_first_bloods_weapons_and_clutches():
-    stats = player_round_stats(haven_collapse(), [PLAYER, PLAYER2], "Red")
+    stats = player_round_stats(haven_collapse(), [PLAYER, PLAYER2])
     assert stats["p1"]["first_bloods"] == 1
     assert stats["p1"]["weapons"]["Sheriff"] == 5
     assert stats["p1"]["clutches"] == [0, 1]
     assert stats["p2"]["clutches"] == [0, 0]
+    assert stats["p1"]["duels"] == stats["p2"]["duels"] == [0, 0]
     assert stats["p2"]["round_kills"][12] == 3
 
 
-def test_clutches_are_skipped_without_full_rosters():
-    detail = haven_collapse()
-    detail["players"] = [PLAYER, PLAYER2, *ENEMIES]
-    assert player_round_stats(detail, [PLAYER, PLAYER2], "Red")["p1"]["clutches"] == [0, 0]
+def _duel_rounds(detail, results):
+    """Add one round per result where Player is left in a 1v1 with Enemy0 after the rest trade off."""
+    for result in results:
+        index = len(detail["rounds"])
+        detail["rounds"].append({"id": index, "winning_team": result})
+        detail["kills"] += [_kill(index, 1000 + i, PLAYER, enemy) for i, enemy in enumerate(ENEMIES[1:])]
+        detail["kills"] += [_kill(index, 2000 + i, ENEMIES[0], mate) for i, mate in enumerate([*RANDOS, PLAYER2])]
+    return detail
+
+
+def test_1v1s_are_counted_apart_from_clutches():
+    stats = player_round_stats(_duel_rounds(haven_collapse(), ["Red", "Red", "Blue"]), [PLAYER, PLAYER2])
+    assert stats["p1"]["clutches"] == [0, 1]
+    assert stats["p1"]["duels"] == [2, 3]
+
+
+def test_1v1s_get_their_own_packet_entry_and_angle():
+    packet, players = packet_for(_duel_rounds(haven_collapse(), ["Red", "Red", "Red", "Blue"]))
+    line = next(row for row in packet.splitlines() if row.startswith("- Player (Jett):"))
+    assert "1v1s 3/4" in line and "clutches" not in line
+    assert players["Player"]["duels"] == (3, 4)
+    assert "Player won 3/4 1v1s" in pick_story_angles({}, players, limit=10)
 
 
 def test_facts_packet_precomputes_every_number():

@@ -8,6 +8,7 @@ import re
 from collections import Counter
 
 from services.recap_facts import kill_weapon
+from utils.match_summary import clutch_records
 
 HEADLINE_MAX_WORDS = 8
 BODY_MIN_WORDS = 70
@@ -122,35 +123,25 @@ def _round_events(detail):
     return by_round
 
 
-def _round_winners(detail):
-    rounds = detail.get("rounds") or []
-    round_ids = [row.get("id", index) for index, row in enumerate(rounds)]
-    offset = int(0 in round_ids)
-    return {rid + offset: str(row.get("winning_team")).casefold()
-            for rid, row in zip(round_ids, rounds) if isinstance(rid, int) and row.get("winning_team")}
+def player_round_stats(detail, teammates):
+    """Per-player first bloods, weapon kills, per-round K/D, and clutch and 1v1 records.
 
-
-def player_round_stats(detail, teammates, team_id):
-    """Per-player first bloods, weapon kills, per-round K/D and clutch record from kill events."""
+    Clutches (alone against two or more) and 1v1s use the same rules as the match card's CLUTCH tag, each as
+    ``[won, tried]``.
+    """
     ids = {p.get("puuid") for p in teammates if p.get("puuid")}
-    stats = {pid: {"first_bloods": 0, "weapons": Counter(), "round_kills": Counter(), "round_deaths": Counter(),
-                   "clutches": [0, 0]} for pid in ids}
-    side = str(team_id or "").casefold()
-    rosters = {}
-    for player in detail.get("players") or []:
-        if player.get("puuid") and player.get("team_id"):
-            rosters.setdefault(str(player["team_id"]).casefold(), set()).add(player["puuid"])
-    full_rosters = side in rosters and len(rosters) == 2 and all(len(r) == 5 for r in rosters.values())
-    enemy_side = next((team for team in rosters if team != side), None)
-    winners = _round_winners(detail)
+    records = clutch_records(detail, teammates)
+    stats = {}
+    for pid in ids:
+        clutch_won, clutch_lost, duel_won, duel_lost = records.get(pid) or (0, 0, 0, 0)
+        stats[pid] = {"first_bloods": 0, "weapons": Counter(), "round_kills": Counter(), "round_deaths": Counter(),
+                      "clutches": [clutch_won, clutch_won + clutch_lost], "duels": [duel_won, duel_won + duel_lost]}
     for number, events in _round_events(detail).items():
         timed = all(isinstance(e.get("time_in_round_in_ms"), (int, float)) for e in events)
         if events and timed:
             first = (events[0].get("killer") or {}).get("puuid")
             if first in stats:
                 stats[first]["first_bloods"] += 1
-        alive = {team: set(members) for team, members in rosters.items()} if full_rosters and timed else None
-        clutcher = None
         for event in events:
             killer = (event.get("killer") or {}).get("puuid")
             victim = (event.get("victim") or {}).get("puuid")
@@ -161,17 +152,6 @@ def player_round_stats(detail, teammates, team_id):
                     stats[killer]["weapons"][weapon] += 1
             if victim in stats:
                 stats[victim]["round_deaths"][number] += 1
-            if alive is not None:
-                for members in alive.values():
-                    members.discard(victim)
-                ours, theirs = alive[side], alive[enemy_side]
-                if clutcher is None and len(ours) == 1 and theirs:
-                    survivor = next(iter(ours))
-                    if survivor in stats:
-                        clutcher = survivor
-        if clutcher and number in winners:
-            stats[clutcher]["clutches"][1] += 1
-            stats[clutcher]["clutches"][0] += winners[number] == side
     return stats
 
 
@@ -282,6 +262,11 @@ def pick_story_angles(facts, players, recap_context=None, squad_context=None, li
             candidates.append((58, f"{name} went 0/{clutch_tries} in clutches"))
         elif clutch_won >= 2:
             candidates.append((60, f"{name} won {clutch_won}/{clutch_tries} clutches"))
+        duel_won, duel_tries = player.get("duels") or (0, 0)
+        if duel_tries >= 3 and duel_won == 0:
+            candidates.append((50, f"{name} went 0/{duel_tries} in 1v1s"))
+        elif duel_won >= 3:
+            candidates.append((52, f"{name} won {duel_won}/{duel_tries} 1v1s"))
 
     halves = facts.get("half_results")
     if halves and outcome:
@@ -337,7 +322,7 @@ def build_facts_packet(detail, teammates, representative, facts, recap_context=N
     """Return the text packet sent to the model and the derived per-player data."""
     outcome, won, lost = _outcome(facts)
     rounds_total = won + lost if outcome else None
-    stats = player_round_stats(detail, teammates, representative.get("team_id"))
+    stats = player_round_stats(detail, teammates)
     plays = _top_multikills(facts)
     players = {}
     for source, fact in zip(teammates, facts.get("teammates") or []):
@@ -355,6 +340,8 @@ def build_facts_packet(detail, teammates, representative, facts, recap_context=N
             info["first_bloods"] = stat["first_bloods"]
             if stat["clutches"][1]:
                 info["clutches"] = tuple(stat["clutches"])
+            if stat["duels"][1]:
+                info["duels"] = tuple(stat["duels"])
             if stat["weapons"]:
                 weapon, count = stat["weapons"].most_common(1)[0]
                 info["best_weapon"] = (weapon, count)
@@ -404,6 +391,9 @@ def build_facts_packet(detail, teammates, representative, facts, recap_context=N
         won_clutches, tried = info.get("clutches") or (0, 0)
         if tried >= 3 or won_clutches >= 2:
             parts.append(f"clutches {won_clutches}/{tried}")
+        won_duels, dueled = info.get("duels") or (0, 0)
+        if dueled >= 2:
+            parts.append(f"1v1s {won_duels}/{dueled}")
         if info.get("halves"):
             (k1, d1), (k2, d2) = info["halves"]
             parts.append(f"first half {k1}/{d1}, second half {k2}/{d2}")

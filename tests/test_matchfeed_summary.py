@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from utils.match_summary import _clutch_rounds, _play_headline, _play_recap
+from utils.match_summary import _clutch_rounds, _play_headline, _play_recap, clutch_records
 from utils.recap_tones import DEFAULT_TONE
 
 
@@ -238,3 +238,22 @@ def test_clutch_loss_counts_when_the_team_loses():
     won, lost = _clutch_rounds(_clutch_detail("Blue"), [])
 
     assert won == {} and lost == {"Red-0": 1}
+
+
+def test_a_clutch_that_ends_as_a_1v1_is_only_a_clutch():
+    last = {"round": 0, "time_in_round_in_ms": 20_000, "killer": {"puuid": "Red-0"}, "victim": {"puuid": "Blue-1"}}
+
+    assert clutch_records(_clutch_detail("Red", [last]), []) == {"Red-0": [1, 0, 0, 0], "Blue-0": [0, 0, 0, 1]}
+
+
+def test_a_1v1_is_recorded_apart_from_clutches():
+    """Red trades Blue down to Blue-0, who takes four back: Red-0 is left in a 1v1, Blue-0 in a 1v5 clutch."""
+    players = [{"puuid": f"{team}-{i}", "team_id": team} for team in ("Red", "Blue") for i in range(5)]
+    kills = [{"round": 0, "time_in_round_in_ms": 1000 * i, "killer": {"puuid": "Red-0"},
+              "victim": {"puuid": f"Blue-{i}"}} for i in range(1, 5)]
+    kills += [{"round": 0, "time_in_round_in_ms": 10_000 + i, "killer": {"puuid": "Blue-0"},
+               "victim": {"puuid": f"Red-{i}"}} for i in range(1, 5)]
+    detail = {"players": players, "kills": kills, "rounds": [{"id": 0, "winning_team": "Red"}]}
+
+    assert clutch_records(detail, []) == {"Red-0": [0, 0, 1, 0], "Blue-0": [0, 1, 0, 0]}
+    assert _clutch_rounds(detail, []) == ({}, {"Blue-0": 1})
