@@ -185,3 +185,18 @@ def test_rank_parsers_skip_unusable_entries():
 def test_asset_catalog_without_data():
     catalog = asset_catalog(None, None)
     assert isinstance(catalog, dict)
+
+
+def test_peak_rank_is_never_below_the_current_rank():
+    def mmr(current, peak):
+        return {"current": {"tier": {"id": current, "name": "Now"}, "rr": 40},
+                "peak": {"tier": {"id": peak, "name": "Peak"}, "season": {"short": "e11a3"}}}
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    lagging = current_rank(mmr(27, 24), now)
+    assert (lagging["peak_tier"], lagging["peak_tier_name"], lagging["peak_season"]) == (27, "Now", None)
+    higher = current_rank(mmr(20, 23), now)
+    assert (higher["peak_tier"], higher["peak_season"]) == (23, "e11a3")
+    unrated = current_rank(mmr(0, 24), now)
+    assert unrated["peak_tier"] == 24

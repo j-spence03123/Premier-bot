@@ -172,17 +172,21 @@ def current_rank(data: Any, fetched_at: datetime) -> dict[str, Any] | None:
     tier = current.get("tier") or {}
     if not isinstance(tier, dict) or _int(tier.get("id")) is None:
         return None
-    peak = data.get("peak") or {}
-    peak_tier = peak.get("tier") or {} if isinstance(peak, dict) else {}
-    return {
+    peak = data.get("peak") if isinstance(data.get("peak"), dict) else {}
+    peak_tier = peak.get("tier") if isinstance(peak.get("tier"), dict) else {}
+    rank = {
         "tier": tier["id"], "tier_name": tier.get("name") or None, "rr": _int(current.get("rr")),
         "elo": _int(current.get("elo")), "last_change": _int(current.get("last_change")),
         "games_needed": _int(current.get("games_needed_for_rating")),
         "peak_tier": _int(peak_tier.get("id")) or None, "peak_tier_name": peak_tier.get("name") or None,
-        "peak_rr": _int(peak.get("rr")) if isinstance(peak, dict) else None,
-        "peak_season": ((peak.get("season") or {}).get("short") if isinstance(peak, dict) else None) or None,
+        "peak_rr": _int(peak.get("rr")),
+        "peak_season": (peak.get("season") or {}).get("short") if isinstance(peak.get("season"), dict) else None,
         "updated_at": _iso(fetched_at),
     }
+    # HenrikDev's peak can lag behind the current act, so a peak is never shown below the current rank.
+    if tier["id"] >= 3 and tier["id"] > (rank["peak_tier"] or 0):
+        rank.update(peak_tier=tier["id"], peak_tier_name=rank["tier_name"], peak_rr=rank["rr"], peak_season=None)
+    return rank
 
 
 def asset_catalog(icon_maps: Any, maps: Any) -> dict[str, Any]:
