@@ -9,6 +9,9 @@ The bot posts new entries here to every match feed channel the next time it star
 - On its very first run the bot posts only the newest entry, so older history is never spammed.
 -->
 
+## 2026-12-10
+Updated clutch logic.
+
 ## 2026-12-08
 ECO FRAUD now needs eco kills to be at least 30% of your kills. A clutch now counts if your team wins the round, even if you died. EXIT FARMER now only counts kills after the round is lost or while saving, and they need to be at least 10% of your kills.
 
