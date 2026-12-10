@@ -14,8 +14,10 @@ import discord
 from services.discord_helpers import get_or_fetch_channel
 from services.json_store import JsonStoreError
 from services.matchfeed_cycle import MatchFeedCycle
+from services.site_sync import RequestBudget, SiteSync
 from services.valorant_api import background_requests
 from utils.queue_schedule import next_queue_start
+from website.store import SiteStore
 
 if TYPE_CHECKING:
     from app import App
@@ -144,4 +146,28 @@ class WeeklyRecapWorker(Worker):
         await recap.post_due(self.client, datetime.now(timezone.utc))
 
 
-WORKERS = (QueueReminderWorker, MatchFeedWorker, WeeklyRecapWorker)
+class SiteSyncWorker(Worker):
+    """Publishes the squad website's data every SITE_SYNC_SECONDS, when SITE_GUILD_ID is set."""
+    name = "site-sync"
+    subtract_runtime = True
+
+    def __init__(self, client: BotClient, app: App):
+        super().__init__(client, app)
+        settings = app.settings
+        self.interval = settings.site_sync_seconds
+        self.store = SiteStore(settings.site_db_file) if settings.site_guild_id else None
+
+    async def _run(self) -> None:
+        if self.store is None:
+            logger.info("Website sync is off; set SITE_GUILD_ID to publish website data")
+            return
+        await super()._run()
+
+    async def run_once(self) -> None:
+        settings = self.app.settings
+        assert self.store is not None and settings.site_guild_id
+        await SiteSync(self.client, self.app, self.store, settings.site_guild_id,
+                       budget=RequestBudget(settings.site_request_budget)).run()
+
+
+WORKERS = (QueueReminderWorker, MatchFeedWorker, WeeklyRecapWorker, SiteSyncWorker)

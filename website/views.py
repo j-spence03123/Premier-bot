@@ -1,0 +1,304 @@
+"""JSON for the website's pages, built from one read of the site store.
+
+Nothing here leaves the server with a PUUID or a Discord ID in it: squad players are referred to by their
+member and account slugs, and everyone else only by the Riot ID the match itself shows.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Sequence
+from typing import Any
+
+from website.store import SiteReader
+
+RANK_GROUPS = ("Iron", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Ascendant", "Immortal", "Radiant")
+OVERVIEW_MATCHES = 20
+FORM_SAMPLE = 10
+HISTORY_LIMIT = 500
+RANK_CHANGES = 8
+TOP_PERFORMER_MIN_GAMES = 3
+
+
+class NotFound(LookupError):
+    """The page asked for doesn't exist, or isn't part of the squad's data."""
+
+
+def tier_name(tier: Any) -> str | None:
+    if type(tier) is not int:
+        return None
+    if tier < 3:
+        return "Unrated"
+    if tier >= 27:
+        return "Radiant"
+    group = (tier - 3) // 3
+    return f"{RANK_GROUPS[group]} {(tier - 3) % 3 + 1}" if group < len(RANK_GROUPS) else None
+
+
+def _ratio(top: float, bottom: float) -> float | None:
+    return round(top / bottom, 2) if bottom else None
+
+
+def _mean(values: Sequence[float]) -> float | None:
+    return round(sum(values) / len(values)) if values else None
+
+
+def _result(won: Any) -> str | None:
+    return "win" if won is True else "loss" if won is False else None
+
+
+class SiteView:
+    """Page builders over one consistent snapshot of the store."""
+
+    def __init__(self, reader: SiteReader):
+        self.reader = reader
+        self.catalog = reader.catalog() or {}
+        self.members = {member["slug"]: member for member in reader.members()}
+        self.accounts = [account for account in reader.accounts() if account["member_slug"] in self.members]
+        self.by_puuid = {account["puuid"]: account for account in self.accounts if account["puuid"]}
+
+    # ---------- Small pieces ----------
+    def tier(self, tier: Any, name: str | None = None) -> dict[str, Any] | None:
+        if type(tier) is not int:
+            return None
+        icon = (self.catalog.get("tiers") or {}).get(str(tier)) if tier >= 3 else None
+        return {"id": tier, "name": tier_name(tier) or name, "icon": icon}
+
+    def agent(self, agent_id: Any, name: Any) -> dict[str, Any] | None:
+        known = (self.catalog.get("agents") or {}).get(str(agent_id or "").lower()) or {}
+        label = name or known.get("name")
+        icon = known.get("icon") or (f"https://media.valorant-api.com/agents/{agent_id}/displayicon.png"
+                                     if agent_id else None)
+        return {"name": label, "icon": icon} if label or icon else None
+
+    def map(self, map_id: Any, name: Any) -> dict[str, Any]:
+        art = (self.catalog.get("maps") or {}).get(str(map_id or "").lower()) or {}
+        return {"name": name or art.get("name") or "Unknown map", "splash": art.get("splash"), "list": art.get("list")}
+
+    def player_ref(self, account: dict[str, Any]) -> dict[str, Any]:
+        member = self.members[account["member_slug"]]
+        return {"member": account["member_slug"], "account": account["slug"], "display_name": member["display_name"],
+                "riot_id": f"{account['name']}#{account['tag']}", "slot": account["slot"]}
+
+    def rank(self, rank: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not rank:
+            return None
+        peak = self.tier(rank.get("peak_tier"), rank.get("peak_tier_name"))
+        return {
+            "tier": self.tier(rank.get("tier"), rank.get("tier_name")), "rr": rank.get("rr"), "elo": rank.get("elo"),
+            "last_change": rank.get("last_change"), "games_needed": rank.get("games_needed"),
+            "peak": {**peak, "rr": rank.get("peak_rr"), "season": rank.get("peak_season")} if peak else None,
+            "updated_at": rank.get("updated_at"),
+        }
+
+    def squad_line(self, item: dict[str, Any]) -> dict[str, Any]:
+        """One squad player's line in a match, for feeds and match pages."""
+        row = item["row"]
+        return {
+            "player": self.player_ref(self.by_puuid[item["puuid"]]), "agent": self.agent(row.get("agent_id"), row.get("agent")),
+            "k": row.get("k"), "d": row.get("d"), "a": row.get("a"), "acs": row.get("acs"), "adr": row.get("adr"),
+            "hs": row.get("hs"), "result": _result(row.get("won")), "team": row.get("team"),
+            "rr_change": item.get("rr_change"),
+        }
+
+    @staticmethod
+    def _squad_side(lines: list[dict[str, Any]]) -> str | None:
+        """The team most of the squad played on (the winners on a tie), which the match is told from."""
+        teams = Counter(line["team"] for line in lines if line["team"])
+        if not teams:
+            return None
+        return max(teams, key=lambda team: (teams[team], any(
+            line["team"] == team and line["result"] == "win" for line in lines)))
+
+    def match_summary(self, match: dict[str, Any], lines: list[dict[str, Any]]) -> dict[str, Any]:
+        side = self._squad_side(lines)
+        ours = [line for line in lines if line["team"] == side] or lines
+        lead = ours[0] if ours else {}
+        us = match.get("red") if side == "Red" else match.get("blue") if side == "Blue" else None
+        them = match.get("blue") if side == "Red" else match.get("red") if side == "Blue" else None
+        return {
+            "id": match["match_id"], "started_at": match["started_at"], "map": self.map(match.get("map_id"), match.get("map_name")),
+            "mode": match.get("mode"), "has_detail": bool(match.get("has_detail", match.get("detail"))),
+            "result": lead.get("result"),
+            "score": {"us": us, "them": them} if type(us) is int and type(them) is int else None,
+            "squad": sorted(lines, key=lambda line: (line["team"] != side, -(line["acs"] or 0))),
+            "split": len({line["team"] for line in lines if line["team"]}) > 1,
+        }
+
+    # ---------- Pages ----------
+    def status(self) -> dict[str, Any]:
+        meta = self.reader.meta()
+        return {
+            "guild": meta.get("guild_name") or None,
+            "last_success_at": meta.get("last_success_at") or None,
+            "last_attempt_at": meta.get("last_attempt_at") or None,
+            "last_sync_failed": bool(meta.get("last_error")),
+        }
+
+    def overview(self) -> dict[str, Any]:
+        match_ids = self.reader.recent_match_ids(OVERVIEW_MATCHES)
+        lines: dict[str, list[dict[str, Any]]] = {}
+        for item in self.reader.match_rows(match_ids):
+            if item["puuid"] in self.by_puuid:
+                lines.setdefault(item["match_id"], []).append(self.squad_line(item))
+        matches = []
+        for match_id in match_ids:
+            match = self.reader.match(match_id)
+            if match and lines.get(match_id):
+                matches.append(self.match_summary(match, lines[match_id]))
+        return {"matches": matches, "form": self.squad_form(matches), "rank_changes": self.rank_changes()}
+
+    def squad_form(self, matches: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """W-L, streak, average ACS and top performer over the matches shown, with their date range."""
+        if not matches:
+            return None
+        results = [match["result"] for match in matches]
+        streak_kind, streak = results[0], 0
+        for result in results:
+            if result != streak_kind or result is None:
+                break
+            streak += 1
+        acs_by_player: dict[str, list[int]] = {}
+        refs = {}
+        maps = Counter(match["map"]["name"] for match in matches)
+        for match in matches:
+            for line in match["squad"]:
+                if line["acs"] is not None:
+                    acs_by_player.setdefault(line["player"]["account"], []).append(line["acs"])
+                    refs[line["player"]["account"]] = line["player"]
+        qualified = {key: values for key, values in acs_by_player.items() if len(values) >= TOP_PERFORMER_MIN_GAMES}
+        top = max(qualified, key=lambda key: sum(qualified[key]) / len(qualified[key])) if qualified else None
+        map_name, map_games = maps.most_common(1)[0]
+        return {
+            "sample": len(matches), "from": matches[-1]["started_at"], "to": matches[0]["started_at"],
+            "wins": results.count("win"), "losses": results.count("loss"),
+            "other": len(results) - results.count("win") - results.count("loss"),
+            "streak": {"result": streak_kind, "count": streak} if streak_kind else None,
+            "avg_acs": _mean([value for values in acs_by_player.values() for value in values]),
+            "top": {"player": refs[top], "acs": _mean(qualified[top]), "games": len(qualified[top])} if top else None,
+            "top_map": {"name": map_name, "games": map_games},
+        }
+
+    def rank_changes(self) -> list[dict[str, Any]]:
+        """The latest tier changes across the squad's stored RR history."""
+        by_player: dict[str, list[dict[str, Any]]] = {}
+        for point in self.reader.rank_history(self.by_puuid):
+            by_player.setdefault(point["puuid"], []).append(point)
+        changes = []
+        for puuid, points in by_player.items():
+            previous = None
+            for point in points:
+                if type(point["tier"]) is int and previous is not None and point["tier"] != previous["tier"] \
+                        and point["tier"] >= 3:
+                    changes.append({
+                        "player": self.player_ref(self.by_puuid[puuid]), "date": point["date"],
+                        "match_id": point["match_id"], "from": self.tier(previous["tier"], previous["tier_name"]),
+                        "to": self.tier(point["tier"], point["tier_name"]),
+                        "direction": "up" if point["tier"] > previous["tier"] else "down",
+                    })
+                if type(point["tier"]) is int:
+                    previous = point
+        changes.sort(key=lambda change: change["date"], reverse=True)
+        return changes[:RANK_CHANGES]
+
+    def players(self) -> list[dict[str, Any]]:
+        last_played = self.reader.last_played()
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for account in self.accounts:
+            grouped.setdefault(account["member_slug"], []).append(self.account_summary(account, last_played))
+        return [{"member": slug, "display_name": member["display_name"], "accounts": grouped[slug]}
+                for slug, member in self.members.items() if slug in grouped]
+
+    def account_summary(self, account: dict[str, Any], last_played: dict[str, str]) -> dict[str, Any]:
+        return {"account": account["slug"], "slot": account["slot"], "riot_id": f"{account['name']}#{account['tag']}",
+                "region": account.get("region"), "rank": self.rank(account["rank"]),
+                "last_played": last_played.get(account["puuid"]) if account["puuid"] else None}
+
+    def profile(self, member_slug: str, account_slug: str | None = None) -> dict[str, Any]:
+        member = self.members.get(member_slug)
+        accounts = [account for account in self.accounts if account["member_slug"] == member_slug]
+        if not member or not accounts:
+            raise NotFound("No such squad member")
+        account = next((item for item in accounts if item["slug"] == account_slug), None) if account_slug else accounts[0]
+        if account is None:
+            raise NotFound("That account isn't linked to this member")
+        last_played = self.reader.last_played()
+        rows = self.reader.player_rows([account["puuid"]], limit=HISTORY_LIMIT) if account["puuid"] else []
+        history = []
+        for item in rows:
+            row = item["row"]
+            history.append({
+                "id": item["match_id"], "started_at": item["started_at"],
+                "map": self.map(item["map_id"], item["map_name"]), "mode": item["mode"],
+                "agent": self.agent(row.get("agent_id"), row.get("agent")), "result": _result(row.get("won")),
+                "score": {"us": row.get("rounds_won"), "them": row.get("rounds_lost")}
+                if type(row.get("rounds_won")) is int and type(row.get("rounds_lost")) is int else None,
+                "k": row.get("k"), "d": row.get("d"), "a": row.get("a"), "acs": row.get("acs"), "adr": row.get("adr"),
+                "hs": row.get("hs"), "rr_change": item["rr_change"], "tier": self.tier(item["tier_after"] or row.get("tier")),
+                "has_detail": item["has_detail"],
+            })
+        points = self.reader.rank_history([account["puuid"]]) if account["puuid"] else []
+        return {
+            "member": {"slug": member_slug, "display_name": member["display_name"]},
+            "accounts": [self.account_summary(item, last_played) for item in accounts],
+            "selected": account["slug"],
+            "rank": self.rank(account["rank"]),
+            "form": self.player_form(history[:FORM_SAMPLE]),
+            "totals": {"matches": len(history), "from": history[-1]["started_at"] if history else None,
+                       "to": history[0]["started_at"] if history else None, "limit": HISTORY_LIMIT},
+            "rank_history": [{"date": point["date"], "match_id": point["match_id"],
+                              "tier": self.tier(point["tier"], point["tier_name"]), "rr": point["rr"],
+                              "elo": point["elo"], "change": point["change"]} for point in points],
+            "matches": history,
+        }
+
+    @staticmethod
+    def player_form(matches: list[dict[str, Any]]) -> dict[str, Any] | None:
+        if not matches:
+            return None
+        kills = sum(match["k"] or 0 for match in matches)
+        deaths = sum(match["d"] or 0 for match in matches)
+        rr = [match["rr_change"] for match in matches if type(match["rr_change"]) is int]
+        return {
+            "sample": len(matches), "from": matches[-1]["started_at"], "to": matches[0]["started_at"],
+            "results": [match["result"] for match in matches],
+            "wins": sum(match["result"] == "win" for match in matches),
+            "losses": sum(match["result"] == "loss" for match in matches),
+            "kd": _ratio(kills, deaths), "kills": kills, "deaths": deaths,
+            "assists": sum(match["a"] or 0 for match in matches),
+            "acs": _mean([match["acs"] for match in matches if match["acs"] is not None]),
+            "adr": _mean([match["adr"] for match in matches if match["adr"] is not None]),
+            "hs": _mean([match["hs"] for match in matches if match["hs"] is not None]),
+            "rr_net": sum(rr) if rr else None, "rr_games": len(rr),
+        }
+
+    def match(self, match_id: str) -> dict[str, Any]:
+        match = self.reader.match(match_id)
+        items = [item for item in self.reader.match_rows([match_id]) if item["puuid"] in self.by_puuid]
+        if not match or not items:
+            raise NotFound("No such squad match")
+        lines = [self.squad_line(item) for item in items]
+        summary = self.match_summary(match, lines)
+        side = self._squad_side(lines)
+        squad_by_puuid = {item["puuid"]: line for item, line in zip(items, lines)}
+        detail = match.get("detail")
+        teams, rounds, duration = [], [], None
+        if detail:
+            duration = detail.get("duration_ms")
+            for team in sorted(detail.get("teams") or [], key=lambda team: team["team"] != side):
+                players = []
+                for player in team["players"]:
+                    squad = squad_by_puuid.get(player.get("puuid"))
+                    players.append({
+                        "name": player["name"], "tag": player["tag"], "agent": self.agent(player.get("agent_id"), player.get("agent")),
+                        "tier": self.tier(player.get("tier"), player.get("tier_name")),
+                        **{key: player.get(key) for key in ("k", "d", "a", "acs", "adr", "hs", "fb", "fd")},
+                        "squad": squad["player"] if squad else None, "rr_change": squad["rr_change"] if squad else None,
+                    })
+                teams.append({"team": team["team"], "won": team.get("won"), "rounds_won": team.get("rounds_won"),
+                              "rounds_lost": team.get("rounds_lost"), "squad_side": team["team"] == side,
+                              "players": players})
+            rounds = [{"n": item["n"], "winner": item["winner"], "squad_won": item["winner"] == side if side else None,
+                       "end": item.get("end")} for item in detail.get("rounds") or []]
+        return {**summary, "region": match.get("region"), "duration_ms": duration, "teams": teams, "rounds": rounds}
+

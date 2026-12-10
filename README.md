@@ -14,6 +14,9 @@ A Discord bot that tracks a VALORANT squad: auto-posted match cards, rank change
 - **Recaps and reminders**: weekly recaps and scheduled queue reminders.
 - **Account linking**: link a main account plus up to two smurfs per member.
 - **Update notes**: new entries in `UPDATES.md` are posted to each match feed channel the next time the bot starts.
+- **Squad website** (optional): a members-only site with Discord sign-in, showing the match feed, player directory,
+  profiles with rank history and full scoreboards. The bot publishes its data, so page views never use the
+  HenrikDev API. See [docs/website.md](docs/website.md).
 
 Run `/help` in Discord for the full command list.
 
@@ -72,6 +75,12 @@ Set these in `.env` or the process environment. See `.env.example`.
 | `GROQ_MODEL` | | `qwen/qwen3.8-27b` | Model for weekly summaries |
 | `GROQ_RECAP_MODEL` | | `openai/gpt-oss-120b` | Model for match feed recaps when Groq writes them |
 | `DATA_DIR` | | working directory | Folder for state files, the cache and downloaded icons |
+| `SITE_GUILD_ID` | | | Turns on the squad website's data sync for this Discord server |
+| `SITE_SYNC_SECONDS` | | `300` | How often the bot publishes website data |
+| `SITE_REQUEST_BUDGET` | | `12` | HenrikDev requests one website sync may make for uncached data |
+
+The website server's own settings (`DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `SITE_URL`, …) are in
+[docs/website.md](docs/website.md).
 
 ## Folder structure
 
@@ -84,8 +93,10 @@ services/       HenrikDev API, match feed, recaps, storage, background tasks
 graphics/       Pillow-rendered cards (match, rank, scoreboard, lineup, recaps)
 utils/          Formatting, stats, Riot ID parsing, schedules
 models/         Data models (playbooks)
+website/        Squad website: data store, page JSON, Discord sign-in and web server (python -m website)
+web/            Website frontend (React + TypeScript, built with Vite)
 assets/fonts/   Bundled Roboto, Lora and Noto Sans SC fonts (SIL OFL 1.1)
-docs/images/    README screenshots
+docs/           Website setup guide and README screenshots
 tests/          pytest suite
 pyproject.toml  ruff, pytest, coverage and mypy settings
 ```

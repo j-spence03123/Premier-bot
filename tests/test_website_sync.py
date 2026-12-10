@@ -1,0 +1,303 @@
+"""The website's data path end to end: the bot's sync publishes, the server's views read.
+
+These run the real SiteSync against the synthetic demo world (fake HenrikDev, fake Discord server), so they
+cover the checks the site promises: one feed entry per match, per-account stats, unlinking, and keeping the
+last good data when a sync fails.
+"""
+
+import copy
+import json
+import re
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import discord
+import pytest
+
+from services.site_sync import RequestBudget, SiteSync
+from website.demo import MEMBERS, DemoWorld, demo_sync
+from website.store import SiteStore, StoreUnavailable, open_reader
+from website.views import NotFound, SiteView, tier_name
+
+NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+@pytest.fixture(scope="module")
+def world():
+    return DemoWorld(NOW)
+
+
+@pytest.fixture
+def store(tmp_path):
+    return SiteStore(tmp_path / "site.sqlite3")
+
+
+async def sync(world, store, registry=None, *, guild=None, now=NOW):
+    registry = world.registry() if registry is None else registry
+    return await demo_sync(world, store, registry=lambda: copy.deepcopy(registry), guild=guild).run(now)
+
+
+def read(store, build):
+    with open_reader(store.path) as reader:
+        return build(SiteView(reader))
+
+
+def member_slug(store, name):
+    return next(player for player in read(store, lambda view: view.players()) if player["display_name"] == name)
+
+
+def match_ids_played_together(world, *names):
+    """Matches where every one of these demo accounts played."""
+    sets = [{item["meta"]["id"] for item in world.accounts[name.casefold()]["matches"]} for name in names]
+    return set.intersection(*sets)
+
+
+# ---------- The four promised checks ----------
+async def test_two_linked_accounts_in_one_match_make_one_feed_entry(world, store):
+    assert await sync(world, store)
+    overview = read(store, lambda view: view.overview())
+
+    ids = [match["id"] for match in overview["matches"]]
+    assert len(ids) == len(set(ids))
+    shared = [match for match in overview["matches"] if len(match["squad"]) >= 2]
+    assert shared, "the demo should have squad games with several linked accounts"
+    for match in shared:
+        profiles = {(line["player"]["member"], line["player"]["account"]) for line in match["squad"]}
+        assert len(profiles) == len(match["squad"])  # each linked player once, linked to their own profile
+    # And a match two squad accounts played is stored once, with a row for each of them.
+    with closing(sqlite3.connect(store.path)) as db:
+        rows = db.execute("SELECT match_id, COUNT(*) FROM match_players GROUP BY match_id HAVING COUNT(*) > 1").fetchall()
+        assert rows
+        assert db.execute("SELECT COUNT(*) FROM matches").fetchone()[0] == \
+            db.execute("SELECT COUNT(DISTINCT match_id) FROM match_players").fetchone()[0]
+
+
+async def test_switching_accounts_changes_the_profile_stats(world, store):
+    assert await sync(world, store)
+    ash = member_slug(store, "Ash")
+    main_slug, smurf_slug = [account["account"] for account in ash["accounts"]]
+    assert [account["slot"] for account in ash["accounts"]] == ["main", "smurf"]
+
+    main = read(store, lambda view: view.profile(ash["member"]))
+    smurf = read(store, lambda view: view.profile(ash["member"], smurf_slug))
+
+    assert main["selected"] == main_slug and smurf["selected"] == smurf_slug
+    assert main["rank"]["tier"] != smurf["rank"]["tier"]
+    assert main["form"]["kd"] != smurf["form"]["kd"]
+    main_ids = {match["id"] for match in main["matches"]}
+    smurf_ids = {match["id"] for match in smurf["matches"]}
+    assert main_ids and smurf_ids and not main_ids & smurf_ids
+    expected = {item["meta"]["id"] for item in world.accounts["ashsmurfdemo"]["matches"]}
+    assert smurf_ids == expected
+    assert {point["match_id"] for point in smurf["rank_history"]} <= expected
+    with pytest.raises(NotFound):
+        read(store, lambda view: view.profile(ash["member"], "not-an-account"))
+
+
+async def test_unlinking_removes_the_account_from_the_site_after_the_next_sync(world, store):
+    registry = world.registry()
+    assert await sync(world, store, registry)
+    cinder = member_slug(store, "Cinder")
+    gone_slug = cinder["accounts"][2]["account"]
+    gone_matches = {item["meta"]["id"] for item in world.accounts["cinderthirddemo"]["matches"]}
+    others = {item["meta"]["id"] for name in ("cinderdemo", "cinderaltdemo") + tuple(
+        account[0].casefold() for member in MEMBERS if member["name"] != "Cinder" for account in member["accounts"])
+        for item in world.accounts[name]["matches"]}
+    only_theirs = gone_matches - others
+
+    registry["1003"]["smurfs"].pop()  # /unlink of Cinder's second smurf
+    del registry["1002"]  # Bramble unlinks entirely
+    assert await sync(world, store, registry)
+
+    players = read(store, lambda view: view.players())
+    assert "Bramble" not in {player["display_name"] for player in players}
+    cinder_now = next(player for player in players if player["display_name"] == "Cinder")
+    assert gone_slug not in {account["account"] for account in cinder_now["accounts"]}
+    with pytest.raises(NotFound):
+        read(store, lambda view: view.profile(cinder["member"], gone_slug))
+    feed = read(store, lambda view: view.overview())
+    for match in feed["matches"]:
+        assert all(line["player"]["display_name"] != "Bramble" for line in match["squad"])
+    for match_id in only_theirs:
+        with pytest.raises(NotFound):
+            read(store, lambda view, match_id=match_id: view.match(match_id))
+    with closing(sqlite3.connect(store.path)) as db:
+        puuids = {row[0] for row in db.execute("SELECT DISTINCT puuid FROM match_players")}
+        puuids |= {row[0] for row in db.execute("SELECT DISTINCT puuid FROM rank_history")}
+    assert world.accounts["cinderthirddemo"]["puuid"] not in puuids
+    assert world.accounts["brambledemo"]["puuid"] not in puuids
+
+
+async def test_a_failed_sync_keeps_the_previous_dashboard(world, store):
+    assert await sync(world, store)
+    before = read(store, lambda view: (view.overview(), view.players()))
+    good = read(store, lambda view: view.status())
+
+    broken = SimpleNamespace(get_guild=lambda guild_id: None)  # the bot can't see the server
+    failed = SiteSync(broken, SimpleNamespace(state=SimpleNamespace(load_accounts=lambda: {})), store, "1",
+                      budget=RequestBudget(5))
+    assert not await failed.run(datetime(2026, 12, 10, 12, 5, tzinfo=timezone.utc))
+
+    status = read(store, lambda view: view.status())
+    assert status["last_sync_failed"] is True
+    assert status["last_success_at"] == good["last_success_at"]
+    assert status["last_attempt_at"] == "2026-12-10T12:05:00Z"
+    assert read(store, lambda view: (view.overview(), view.players())) == before
+
+    # The next good sync clears the warning.
+    assert await sync(world, store, now=datetime(2026, 12, 10, 12, 10, tzinfo=timezone.utc))
+    assert read(store, lambda view: view.status())["last_sync_failed"] is False
+
+
+async def test_an_unreadable_registry_or_discord_outage_fails_without_publishing(world, store):
+    assert await sync(world, store)
+    before = read(store, lambda view: view.players())
+
+    def unreadable():
+        raise json.JSONDecodeError("bad", "", 0)
+
+    app = SimpleNamespace(state=SimpleNamespace(load_accounts=unreadable))
+    assert not await SiteSync(SimpleNamespace(), app, store, "1", budget=RequestBudget(5)).run(NOW)
+
+    class Outage:
+        name = "Squad"
+
+        def get_member(self, user_id):
+            return None
+
+        async def fetch_member(self, user_id):
+            raise discord.HTTPException(SimpleNamespace(status=503, reason="Unavailable"), "down")
+
+    assert not await sync(world, store, guild=Outage())
+    assert read(store, lambda view: view.players()) == before  # not "everyone left"
+
+
+# ---------- Directory scope, identity and privacy ----------
+async def test_directory_follows_the_server_and_handles_old_registrations(world, store):
+    assert await sync(world, store)
+    players = read(store, lambda view: view.players())
+    names = [player["display_name"] for player in players]
+    assert names == sorted(names, key=str.casefold)
+    assert "Gone" not in names  # registered, but no longer in the server
+    dusk = next(player for player in players if player["display_name"] == "Dusk")  # no PUUID in accounts.json
+    profile = read(store, lambda view: view.profile(dusk["member"]))
+    assert profile["matches"] and profile["rank"]["tier"]["name"]
+    ember = next(player for player in players if player["display_name"] == "Ember")
+    assert ember["accounts"][0]["rank"] is None  # shown as unavailable, not as Unrated
+
+
+async def test_profile_urls_survive_a_riot_id_change(store):
+    world = DemoWorld(NOW)  # this test renames an account, so it gets its own world
+    registry = world.registry()
+    assert await sync(world, store, registry)
+    flint = member_slug(store, "Flint")
+
+    account = world.accounts.pop("flintdemo")
+    account["name"] = "FlintRenamed"
+    world.accounts["flintrenamed"] = account
+    registry["1006"]["name"] = "FlintRenamed"
+    assert await sync(world, store, registry)
+
+    again = member_slug(store, "Flint")
+    assert again["member"] == flint["member"]
+    assert again["accounts"][0]["account"] == flint["accounts"][0]["account"]
+    assert again["accounts"][0]["riot_id"] == "FlintRenamed#DEMO"
+
+
+async def test_pages_never_contain_puuids_or_discord_ids(world, store):
+    assert await sync(world, store)
+
+    def everything(view):
+        pages = [view.status(), view.overview(), view.players()]
+        for player in view.players():
+            for account in player["accounts"]:
+                pages.append(view.profile(player["member"], account["account"]))
+        for match in view.overview()["matches"]:
+            pages.append(view.match(match["id"]))
+        return json.dumps(pages)
+
+    text = read(store, everything)
+    puuids = {account["puuid"] for account in world.accounts.values()}
+    assert not puuids & set(UUID.findall(text))
+    for member in MEMBERS:
+        assert f'"{member["id"]}"' not in text
+
+
+async def test_match_page_has_both_teams_rounds_and_squad_links(world, store):
+    assert await sync(world, store)
+    overview = read(store, lambda view: view.overview())
+    detailed = next(match for match in overview["matches"] if match["has_detail"])
+    page = read(store, lambda view: view.match(detailed["id"]))
+
+    assert [team["squad_side"] for team in page["teams"]] == [True, False]
+    assert sum(len(team["players"]) for team in page["teams"]) == 10
+    squad = [player for team in page["teams"] for player in team["players"] if player["squad"]]
+    assert {player["squad"]["account"] for player in squad} == {line["player"]["account"] for line in detailed["squad"]}
+    assert len(page["rounds"]) == page["score"]["us"] + page["score"]["them"]
+    assert sum(item["squad_won"] for item in page["rounds"]) == page["score"]["us"]
+
+    bare = next(match for match in read(store, lambda view: view.overview())["matches"] if not match["has_detail"])
+    bare_page = read(store, lambda view: view.match(bare["id"]))
+    assert bare_page["teams"] == [] and bare_page["rounds"] == [] and bare_page["squad"]
+    with pytest.raises(NotFound):
+        read(store, lambda view: view.match("00000000-0000-0000-0000-000000000000"))
+
+
+async def test_overview_form_and_rank_changes_give_their_sample(world, store):
+    assert await sync(world, store)
+    overview = read(store, lambda view: view.overview())
+    form = overview["form"]
+    assert form["sample"] == len(overview["matches"])
+    assert form["from"] <= form["to"]
+    assert form["wins"] + form["losses"] + form["other"] == form["sample"]
+    for change in overview["rank_changes"]:
+        assert change["direction"] == ("up" if change["to"]["id"] > change["from"]["id"] else "down")
+
+
+async def test_backfill_runs_once_and_history_is_kept(world, store):
+    assert await sync(world, store)
+    state = store.sync_state()
+    assert len(state["backfilled"]) == 9
+    with closing(sqlite3.connect(store.path)) as db:
+        before = db.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
+    # A later sync with no budget at all still publishes, and keeps what it can't refetch.
+    app_sync = demo_sync(world, store)
+    app_sync.budget = RequestBudget(0)
+    assert await app_sync.run(NOW)
+    with closing(sqlite3.connect(store.path)) as db:
+        assert db.execute("SELECT COUNT(*) FROM matches").fetchone()[0] == before
+    ash = member_slug(store, "Ash")
+    assert read(store, lambda view: view.profile(ash["member"]))["rank"] is not None  # carried forward
+
+
+# ---------- Request budget ----------
+async def test_sync_requests_stay_within_the_budget_and_reuse_saved_responses():
+    api = SimpleNamespace(recent=lambda path, max_age, **params: (True, {"saved": True}) if path == "/saved" else (False, None),
+                          is_cached=lambda path, **params: False, cached=AsyncMock(return_value={"new": True}))
+    pacer = SimpleNamespace(wait=AsyncMock())
+    sync_ = SiteSync(SimpleNamespace(), SimpleNamespace(api=api), None, "1", budget=RequestBudget(1), pacer=pacer)
+
+    assert await sync_.get("/saved", 60) == {"saved": True}
+    assert await sync_.get("/v3/mmr/a", 60) == {"new": True}
+    assert await sync_.get("/v3/mmr/b", 60) is None  # out of budget, nothing saved
+    assert api.cached.await_count == 1 and pacer.wait.await_count == 1
+    assert sync_.budget.skipped == 1
+
+    api.cached = AsyncMock(side_effect=RuntimeError("boom"))
+    sync_.budget = RequestBudget(1)
+    assert await sync_.get("/v3/mmr/c", 60) is None
+
+
+def test_store_reader_reports_a_missing_store(tmp_path):
+    with pytest.raises(StoreUnavailable):
+        with open_reader(tmp_path / "nope.sqlite3"):
+            pass
+
+
+def test_tier_names():
+    assert [tier_name(tier) for tier in (0, 3, 5, 6, 24, 26, 27, None)] == [
+        "Unrated", "Iron 1", "Iron 3", "Bronze 1", "Immortal 1", "Immortal 3", "Radiant", None]

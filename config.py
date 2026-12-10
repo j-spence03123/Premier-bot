@@ -7,6 +7,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from website.store import SITE_DB_NAME
+
 REGIONS = ("eu", "na", "ap", "kr", "latam", "br")
 RECAP_PROVIDERS = ("claude", "groq")
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -47,6 +49,10 @@ class Settings:
     claude_recap_model: str
     claude_recap_effort: str
     competitive_maps: tuple[str, ...]
+    site_guild_id: str | None = None   # the Discord server whose members the website lists; None turns syncing off
+    site_db_file: Path = Path(SITE_DB_NAME)
+    site_sync_seconds: int = 300
+    site_request_budget: int = 12      # HenrikDev requests one website sync may make for data the bot lacks
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -81,6 +87,16 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     ]
     if guild_id and not guild_id.isdigit():
         invalid.append(f"GUILD_ID={guild_id!r} (use the server's numeric ID)")
+    site_guild_id = value("SITE_GUILD_ID") or None
+    if site_guild_id and not site_guild_id.isdigit():
+        invalid.append(f"SITE_GUILD_ID={site_guild_id!r} (use the server's numeric ID)")
+    numbers = {}
+    for name, default, minimum in (("SITE_SYNC_SECONDS", 300, 60), ("SITE_REQUEST_BUDGET", 12, 0)):
+        text = value(name, str(default))
+        if not text.isdigit() or int(text) < minimum:
+            invalid.append(f"{name}={text!r} (use a whole number of at least {minimum})")
+        else:
+            numbers[name] = int(text)
     if invalid:
         raise RuntimeError("Invalid configuration: " + "; ".join(invalid) + ".")
 
@@ -121,4 +137,8 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         claude_recap_effort=claude_effort,
         competitive_maps=tuple(name.strip() for name in value("COMPETITIVE_MAPS").split(",")
                                if name.strip()) or DEFAULT_COMPETITIVE_MAPS,
+        site_guild_id=site_guild_id,
+        site_db_file=data_dir / SITE_DB_NAME,
+        site_sync_seconds=numbers["SITE_SYNC_SECONDS"],
+        site_request_budget=numbers["SITE_REQUEST_BUDGET"],
     )

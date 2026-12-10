@@ -1,5 +1,6 @@
 """Discord member names, channel lookups and the queue reminder embed."""
-from collections.abc import Awaitable, Callable
+import asyncio
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 import discord
@@ -11,6 +12,30 @@ from utils.formatting import fmt_range
 async def get_or_fetch_channel(client: discord.Client, channel_id: int) -> Any:
     """A channel from the client's cache, or fetched from Discord (which raises discord.HTTPException on failure)."""
     return client.get_channel(channel_id) or await client.fetch_channel(channel_id)
+
+
+async def find_guild_members(guild: discord.Guild, user_ids: Iterable[int], *,
+                             concurrency: int = 5) -> dict[int, discord.Member]:
+    """The members of ``guild`` among ``user_ids``, by ID. Users who aren't in the server are left out.
+
+    Used by /registeredusers and the website sync so both list the same people. Raises discord.HTTPException
+    when Discord can't be asked, so a caller never mistakes an outage for everyone having left.
+    """
+    slots = asyncio.Semaphore(concurrency)
+
+    async def find(user_id: int) -> discord.Member | None:
+        cached = guild.get_member(user_id)
+        if cached is not None:
+            return cached
+        async with slots:
+            try:
+                return await guild.fetch_member(user_id)
+            except discord.NotFound:
+                return None
+
+    ids = list(dict.fromkeys(user_ids))
+    found = await asyncio.gather(*(find(user_id) for user_id in ids))
+    return {user_id: member for user_id, member in zip(ids, found) if member is not None}
 
 
 async def discord_display_name(guild: discord.Guild | None, user_id: int, *, client: discord.Client) -> str:

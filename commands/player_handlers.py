@@ -13,6 +13,7 @@ from config import REGIONS
 from graphics.player_history import render_player_history
 from graphics.rank_profile import draw_rank_profile
 from services.account_registry import MAX_SMURFS, iter_linked_accounts, matching_account, select_linked_account
+from services.discord_helpers import find_guild_members
 from services.errors import is_unexpected
 from services.valorant_api import is_not_found, mmr_history_path, mmr_path, stored_matches_path
 from utils.riot_id import riot_key, split_riot_id
@@ -153,20 +154,8 @@ async def registered_users(ctx, interaction, member=None):
         if uid.isdecimal() and (member is None or uid == str(member.id)):
             accounts_by_user.setdefault(int(uid), []).append((account, smurf))
 
-    lookup_slots = asyncio.Semaphore(5)
-
-    async def find_member(user_id):
-        cached = guild.get_member(user_id)
-        if cached is not None:
-            return cached
-        async with lookup_slots:
-            try:
-                return await guild.fetch_member(user_id)
-            except discord.NotFound:
-                return None
-
     try:
-        members = [member] if member else await asyncio.gather(*(find_member(uid) for uid in accounts_by_user))
+        members = [member] if member else list((await find_guild_members(guild, accounts_by_user)).values())
     except discord.HTTPException:
         return await interaction.followup.send("Couldn't check the server member list. Try again in a moment.", ephemeral=True)
     registered = sorted((person for person in members if person and person.id in accounts_by_user),

@@ -8,6 +8,7 @@ import heapq
 import itertools
 import json
 import logging
+import time
 from collections.abc import Awaitable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
@@ -129,6 +130,11 @@ def mmr_history_path(region: str, name: str, tag: str) -> str:
     return f"/valorant/v1/mmr-history/{region}/{quote(name)}/{quote(tag)}"
 
 
+def stored_mmr_history_path(region: str, name: str, tag: str) -> str:
+    """Paged RR history for a PC account (v2), for backfilling more games than mmr_history_path returns."""
+    return f"/valorant/v2/stored-mmr-history/{region}/pc/{quote(name)}/{quote(tag)}"
+
+
 def mmr_path(region: str, name: str, tag: str) -> str:
     """Current rank (v3 MMR) for a PC account."""
     return f"/valorant/v3/mmr/{region}/pc/{quote(name)}/{quote(tag)}"
@@ -237,6 +243,21 @@ class CachedApi:
     def cached(self, path: str, ttl: float | None, **params: Any) -> Awaitable[Any]:
         """Awaitable response, reusing a cached copy younger than ttl seconds (None keeps it forever)."""
         return self.cache.get(self._key(path, params), ttl, lambda: self.get(path, **params))
+
+    def recent(self, path: str, max_age: float, **params: Any) -> tuple[bool, Any]:
+        """(True, data) for a saved response at most ``max_age`` seconds old, without calling the API.
+
+        Unlike cached(), the age limit is the caller's, so a response the match feed saved with a short TTL can
+        still be reused, without rewriting the TTL the feed relies on.
+        """
+        entry = self.cache.peek(self._key(path, params))
+        if not isinstance(entry, dict) or "data" not in entry:
+            return False, None
+        try:
+            fresh = time.time() - float(entry["t"]) <= max_age
+        except (KeyError, TypeError, ValueError):
+            return False, None
+        return (True, entry["data"]) if fresh else (False, None)
 
     def is_cached(self, path: str, **params: Any) -> bool:
         """True when cached() would answer without calling the API."""

@@ -1,0 +1,230 @@
+// The JSON the website's API returns (website/views.py). Nothing here carries a PUUID or a Discord ID:
+// squad players are identified by member and account slugs.
+
+export type Result = "win" | "loss" | null;
+
+export interface Tier {
+  id: number;
+  name: string | null;
+  icon: string | null;
+}
+
+export interface Agent {
+  name: string | null;
+  icon: string | null;
+}
+
+export interface MapArt {
+  name: string;
+  splash: string | null;
+  list: string | null;
+}
+
+export interface PlayerRef {
+  member: string;
+  account: string;
+  display_name: string;
+  riot_id: string;
+  slot: "main" | "smurf";
+}
+
+export interface Rank {
+  tier: Tier | null;
+  rr: number | null;
+  elo: number | null;
+  last_change: number | null;
+  games_needed: number | null;
+  peak: (Tier & { rr: number | null; season: string | null }) | null;
+  updated_at: string | null;
+}
+
+export interface SyncStatus {
+  guild: string | null;
+  last_success_at: string | null;
+  last_attempt_at: string | null;
+  last_sync_failed: boolean;
+}
+
+export interface Score {
+  us: number | null;
+  them: number | null;
+}
+
+export interface SquadLine {
+  player: PlayerRef;
+  agent: Agent | null;
+  k: number | null;
+  d: number | null;
+  a: number | null;
+  acs: number | null;
+  adr: number | null;
+  hs: number | null;
+  result: Result;
+  team: string | null;
+  rr_change: number | null;
+}
+
+export interface MatchSummary {
+  id: string;
+  started_at: string;
+  map: MapArt;
+  mode: string | null;
+  has_detail: boolean;
+  result: Result;
+  score: Score | null;
+  squad: SquadLine[];
+  split: boolean;
+}
+
+export interface SquadForm {
+  sample: number;
+  from: string;
+  to: string;
+  wins: number;
+  losses: number;
+  other: number;
+  streak: { result: Result; count: number } | null;
+  avg_acs: number | null;
+  top: { player: PlayerRef; acs: number; games: number } | null;
+  top_map: { name: string; games: number };
+}
+
+export interface RankChange {
+  player: PlayerRef;
+  date: string;
+  match_id: string;
+  from: Tier | null;
+  to: Tier | null;
+  direction: "up" | "down";
+}
+
+export interface Overview {
+  status: SyncStatus;
+  matches: MatchSummary[];
+  form: SquadForm | null;
+  rank_changes: RankChange[];
+}
+
+export interface AccountSummary {
+  account: string;
+  slot: "main" | "smurf";
+  riot_id: string;
+  region: string | null;
+  rank: Rank | null;
+  last_played: string | null;
+}
+
+export interface Member {
+  member: string;
+  display_name: string;
+  accounts: AccountSummary[];
+}
+
+export interface Players {
+  status: SyncStatus;
+  players: Member[];
+}
+
+export interface HistoryMatch {
+  id: string;
+  started_at: string;
+  map: MapArt;
+  mode: string | null;
+  agent: Agent | null;
+  result: Result;
+  score: Score | null;
+  k: number | null;
+  d: number | null;
+  a: number | null;
+  acs: number | null;
+  adr: number | null;
+  hs: number | null;
+  rr_change: number | null;
+  tier: Tier | null;
+  has_detail: boolean;
+}
+
+export interface PlayerForm {
+  sample: number;
+  from: string;
+  to: string;
+  results: Result[];
+  wins: number;
+  losses: number;
+  kd: number | null;
+  kills: number;
+  deaths: number;
+  assists: number;
+  acs: number | null;
+  adr: number | null;
+  hs: number | null;
+  rr_net: number | null;
+  rr_games: number;
+}
+
+export interface RankPoint {
+  date: string;
+  match_id: string;
+  tier: Tier | null;
+  rr: number | null;
+  elo: number | null;
+  change: number | null;
+}
+
+export interface Profile {
+  member: { slug: string; display_name: string };
+  accounts: AccountSummary[];
+  selected: string;
+  rank: Rank | null;
+  form: PlayerForm | null;
+  totals: { matches: number; from: string | null; to: string | null; limit: number };
+  rank_history: RankPoint[];
+  matches: HistoryMatch[];
+}
+
+export interface ScoreboardPlayer {
+  name: string;
+  tag: string;
+  agent: Agent | null;
+  tier: Tier | null;
+  k: number | null;
+  d: number | null;
+  a: number | null;
+  acs: number | null;
+  adr: number | null;
+  hs: number | null;
+  fb: number | null;
+  fd: number | null;
+  squad: PlayerRef | null;
+  rr_change: number | null;
+}
+
+export interface Team {
+  team: string;
+  won: boolean | null;
+  rounds_won: number | null;
+  rounds_lost: number | null;
+  squad_side: boolean;
+  players: ScoreboardPlayer[];
+}
+
+export interface Round {
+  n: number;
+  winner: string | null;
+  squad_won: boolean | null;
+  end: "e" | "s" | "d" | "t" | null;
+}
+
+export interface MatchDetail extends MatchSummary {
+  region: string | null;
+  duration_ms: number | null;
+  teams: Team[];
+  rounds: Round[];
+}
+
+export interface SessionInfo {
+  signed_in: boolean;
+  display_name: string | null;
+  site_name: string;
+  demo: boolean;
+}

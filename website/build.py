@@ -1,0 +1,199 @@
+"""Turn HenrikDev responses into the website's rows. Pure functions: no I/O, no API calls.
+
+Every row keeps only what the website shows. PUUIDs stay in the rows because the site store is server-side;
+the web server replaces them with opaque profile links before anything reaches a browser.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from utils.formatting import parse_time
+from utils.rounds import round_ends
+from utils.statistics import _first_blood_counts, _first_death_counts, build_row
+from utils.stored_matches import parse_stored
+
+Row = dict[str, Any]
+
+
+def _team(value: Any) -> str:
+    """"Red" or "Blue" whatever the case the API used, or "" when unknown."""
+    text = str(value or "").strip().casefold()
+    return text.capitalize() if text in ("red", "blue") else ""
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return moment.astimezone(timezone.utc).isoformat().replace("+00:00", "Z") if moment else None
+
+
+def _int(value: Any) -> int | None:
+    return value if type(value) is int else None
+
+
+def stored_match(item: dict[str, Any]) -> tuple[dict[str, Any], Row, str | None] | None:
+    """(match, the player's row, their PUUID) from one stored-matches entry, or None when it has no ID or time."""
+    meta = item.get("meta") or {}
+    stats = item.get("stats") or {}
+    teams = item.get("teams") or {}
+    match_id, started = meta.get("id"), parse_time(meta.get("started_at"))
+    if not match_id or not started:
+        return None
+    parsed = parse_stored(item)
+    team = _team(stats.get("team"))
+    red, blue = _int(teams.get("red")), _int(teams.get("blue"))
+    own, other = (red, blue) if team == "Red" else (blue, red) if team == "Blue" else (None, None)
+    map_data = meta.get("map") or {}
+    match = {
+        "match_id": str(match_id), "started_at": _iso(started), "map_id": str(map_data.get("id") or "").lower() or None,
+        "map_name": map_data.get("name") or None, "mode": meta.get("mode") or None, "region": meta.get("region") or None,
+        "red": red, "blue": blue,
+    }
+    row = {
+        "agent": parsed["agent"] if parsed["agent"] != "?" else None, "agent_id": parsed["agent_id"] or None,
+        "tier": parsed["tier"], "k": parsed["k"], "d": parsed["d"], "a": parsed["a"],
+        "acs": parsed["acs"], "adr": parsed["adr"], "hs": parsed["hs"] if sum((stats.get("shots") or {}).values()) else None,
+        "won": parsed["won"], "rounds_won": own, "rounds_lost": other, "team": team or None, "source": "history",
+    }
+    puuid = str(stats.get("puuid") or "").strip().lower() or None
+    return match, row, puuid
+
+
+def parse_detail(detail: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Row]] | None:
+    """(match, scoreboard document, squad-format rows by PUUID) from a v4 match detail, or None if unusable.
+
+    The scoreboard document has both teams, every player's row and the round results when the detail has them.
+    """
+    meta = detail.get("metadata") or {}
+    match_id, started = meta.get("match_id"), parse_time(meta.get("started_at"))
+    if not match_id or not started:
+        return None
+    team_records = {_team(team.get("team_id")): team for team in detail.get("teams") or [] if _team(team.get("team_id"))}
+    rounds_total = sum(int((team.get("rounds") or {}).get("won") or 0) for team in team_records.values())
+    first_bloods = _first_blood_counts(detail.get("kills"))
+    first_deaths = _first_death_counts(detail.get("kills"))
+    teams = []
+    rows: dict[str, Row] = {}
+    for team_id in ("Red", "Blue"):
+        record = team_records.get(team_id) or {}
+        won_rounds = _int((record.get("rounds") or {}).get("won"))
+        lost_rounds = _int((record.get("rounds") or {}).get("lost"))
+        players = []
+        for player in detail.get("players") or []:
+            if _team(player.get("team_id")) != team_id:
+                continue
+            row = build_row(player, max(rounds_total, 1), first_bloods.get(player.get("puuid"), 0))
+            shots = sum(int((player.get("stats") or {}).get(key) or 0) for key in ("headshots", "bodyshots", "legshots"))
+            puuid = str(row["puuid"] or "").lower() or None
+            players.append({
+                "puuid": puuid, "name": row["name"], "tag": row["tag"], "agent": row["agent"] if row["agent"] != "?" else None,
+                "agent_id": row["agent_id"] or None, "tier": row["tier"] or None, "tier_name": row["tier_name"] or None,
+                "k": row["k"], "d": row["d"], "a": row["a"], "acs": row["acs"], "adr": row["adr"],
+                "hs": row["hs"] if shots else None, "fb": row["fb"], "fd": first_deaths.get(player.get("puuid"), 0),
+            })
+            if puuid:
+                won = record.get("won") if isinstance(record.get("won"), bool) else None
+                if won_rounds is not None and won_rounds == lost_rounds:
+                    won = None
+                rows[puuid] = {
+                    "agent": players[-1]["agent"], "agent_id": players[-1]["agent_id"], "tier": row["tier"] or None,
+                    "k": row["k"], "d": row["d"], "a": row["a"], "acs": row["acs"], "adr": row["adr"],
+                    "hs": players[-1]["hs"], "won": won, "rounds_won": won_rounds, "rounds_lost": lost_rounds,
+                    "team": team_id, "source": "detail",
+                }
+        players.sort(key=lambda row: row["acs"], reverse=True)
+        teams.append({"team": team_id, "won": record.get("won") if isinstance(record.get("won"), bool) else None,
+                      "rounds_won": won_rounds, "rounds_lost": lost_rounds, "players": players})
+    if not any(team["players"] for team in teams):
+        return None
+    ordered = sorted(enumerate(detail.get("rounds") or []),
+                     key=lambda item: item[1].get("id") if isinstance(item[1].get("id"), int) else item[0])
+    ends = round_ends(detail) or []
+    rounds = []
+    for index, (_, row) in enumerate(ordered):
+        winner = _team(row.get("winning_team"))
+        rounds.append({"n": index + 1, "winner": winner or None, "end": ends[index] if index < len(ends) else None})
+    if any(item["winner"] is None for item in rounds):
+        rounds = []
+    map_data = meta.get("map") or {}
+    if not isinstance(map_data, dict):
+        map_data = {"name": str(map_data)}
+    queue = meta.get("queue") or {}
+    red = next((team for team in teams if team["team"] == "Red"), {})
+    blue = next((team for team in teams if team["team"] == "Blue"), {})
+    match = {
+        "match_id": str(match_id), "started_at": _iso(started),
+        "map_id": str(map_data.get("id") or "").lower() or None, "map_name": map_data.get("name") or None,
+        "mode": queue.get("name") if isinstance(queue, dict) else None, "region": meta.get("region") or None,
+        "red": red.get("rounds_won"), "blue": blue.get("rounds_won"),
+    }
+    document = {"duration_ms": _int(meta.get("game_length_in_ms")), "teams": teams, "rounds": rounds}
+    return match, document, rows
+
+
+def rank_points_v1(history: Any) -> list[dict[str, Any]]:
+    """Rank history points from /v1/mmr-history (the endpoint the match feed and /player use)."""
+    points = []
+    for entry in history if isinstance(history, list) else []:
+        if not isinstance(entry, dict) or not entry.get("match_id") or type(entry.get("date_raw")) is not int:
+            continue
+        points.append({
+            "match_id": str(entry["match_id"]), "date": _iso(datetime.fromtimestamp(entry["date_raw"], timezone.utc)),
+            "tier": _int(entry.get("currenttier")), "tier_name": entry.get("currenttierpatched") or None,
+            "rr": _int(entry.get("ranking_in_tier")), "elo": _int(entry.get("elo")),
+            "change": _int(entry.get("mmr_change_to_last_game")),
+        })
+    return points
+
+
+def rank_points_v2(history: Any) -> list[dict[str, Any]]:
+    """Rank history points from /v2/stored-mmr-history, used once per account to backfill older games."""
+    points = []
+    for entry in history if isinstance(history, list) else []:
+        if not isinstance(entry, dict) or not entry.get("match_id"):
+            continue
+        date = parse_time(entry.get("date"))
+        tier = entry.get("tier") or {}
+        if not date:
+            continue
+        points.append({
+            "match_id": str(entry["match_id"]), "date": _iso(date), "tier": _int(tier.get("id")),
+            "tier_name": tier.get("name") or None, "rr": _int(entry.get("rr")), "elo": _int(entry.get("elo")),
+            "change": _int(entry.get("last_change")),
+        })
+    return points
+
+
+def current_rank(data: Any, fetched_at: datetime) -> dict[str, Any] | None:
+    """Current and peak rank from /v3/mmr, or None when the response has no current tier."""
+    if not isinstance(data, dict):
+        return None
+    current = data.get("current") or {}
+    tier = current.get("tier") or {}
+    if not isinstance(tier, dict) or _int(tier.get("id")) is None:
+        return None
+    peak = data.get("peak") or {}
+    peak_tier = peak.get("tier") or {} if isinstance(peak, dict) else {}
+    return {
+        "tier": tier["id"], "tier_name": tier.get("name") or None, "rr": _int(current.get("rr")),
+        "elo": _int(current.get("elo")), "last_change": _int(current.get("last_change")),
+        "games_needed": _int(current.get("games_needed_for_rating")),
+        "peak_tier": _int(peak_tier.get("id")) or None, "peak_tier_name": peak_tier.get("name") or None,
+        "peak_rr": _int(peak.get("rr")) if isinstance(peak, dict) else None,
+        "peak_season": ((peak.get("season") or {}).get("short") if isinstance(peak, dict) else None) or None,
+        "updated_at": _iso(fetched_at),
+    }
+
+
+def asset_catalog(icon_maps: Any, maps: Any) -> dict[str, Any]:
+    """Agent, rank and map art URLs from valorant-api.com catalogues the bot already caches for its cards."""
+    icon_maps = icon_maps if isinstance(icon_maps, dict) else {}
+    agents = {agent_id: {"name": name, "icon": (icon_maps.get("agents") or {}).get(agent_id)}
+              for agent_id, name in (icon_maps.get("agent_names") or {}).items()}
+    tiers = {str(tier): url for tier, url in (icon_maps.get("tiers") or {}).items() if url}
+    map_art = {}
+    for row in maps if isinstance(maps, list) else []:
+        if isinstance(row, dict) and row.get("uuid"):
+            map_art[str(row["uuid"]).lower()] = {"name": row.get("displayName"), "splash": row.get("splash"),
+                                                 "list": row.get("listViewIcon")}
+    return {"agents": agents, "tiers": tiers, "maps": map_art}

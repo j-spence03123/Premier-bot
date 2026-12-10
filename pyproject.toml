@@ -13,14 +13,14 @@ select = ["E9", "F", "B", "UP", "I", "G"]
 ignore = ["B905"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["app", "bot", "commands", "config", "graphics", "models", "services", "utils"]
+known-first-party = ["app", "bot", "commands", "config", "graphics", "models", "services", "utils", "website"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 
 [tool.coverage.run]
-source = ["app", "bot", "config", "commands", "graphics", "models", "services", "utils"]
+source = ["app", "bot", "config", "commands", "graphics", "models", "services", "utils", "website"]
 
 [tool.coverage.report]
 # CI fails if coverage drops below this; raise it as tests are added.
@@ -35,6 +35,7 @@ files = [
     "utils/premier_seasons.py", "services/valorant_api.py", "services/cache.py", "services/json_store.py",
     "services/bot_state.py", "services/errors.py", "services/discord_helpers.py", "services/match_history.py",
     "services/matchfeed.py", "services/clutch_store.py", "services/matchfeed_cycle.py", "services/background_tasks.py",
+    "services/site_sync.py", "website",
 ]
 follow_imports = "silent"
 ignore_missing_imports = true
@@ -45,5 +46,5 @@ warn_unused_ignores = true
 module = ["config", "utils.riot_id", "utils.formatting", "utils.queue_schedule", "utils.premier_seasons",
           "services.valorant_api", "services.cache", "services.json_store", "services.bot_state", "services.errors",
           "services.discord_helpers", "services.match_history", "services.matchfeed", "services.clutch_store",
-          "services.matchfeed_cycle", "services.background_tasks"]
+          "services.matchfeed_cycle", "services.background_tasks", "services.site_sync", "website.*"]
 disallow_untyped_defs = true

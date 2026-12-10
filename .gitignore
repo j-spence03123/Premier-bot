@@ -34,3 +34,12 @@ announced_updates.json
 
 # Downloaded/cached map and agent images.
 icons/
+
+# Website: site store and sessions (in DATA_DIR), the local demo, and frontend build output.
+site.sqlite3
+site.sqlite3-*
+site_sessions.sqlite3
+site_sessions.sqlite3-*
+.demo/
+web/node_modules/
+web/dist/

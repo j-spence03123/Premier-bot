@@ -1,0 +1,216 @@
+# Squad website
+
+A members-only website for the squad: the recent match feed, a player directory, player profiles with rank
+history and match history, and full match scoreboards. It is called **Clutchboard** by default
+(set `SITE_NAME` to rename it).
+
+- **Overview**: recent competitive matches (a game several squad members played shows once, listing all of them),
+  recent rank changes and a summary of recent form.
+- **Players**: everyone in the Discord server with a linked account, the same people `/registeredusers` lists.
+  Shows main and smurf accounts with rank and when each last played.
+- **Player profile**: rank, RR, peak, recent form, a rank history chart and a filterable match history for the
+  selected account. Switching between a member's main and smurfs switches every stat.
+- **Match**: map, score, time, both teams' scoreboards and the round-by-round strip, with squad members
+  highlighted and linked to their profiles.
+
+Every stat panel says how many games it covers and their date range, so a recent sample never reads as an
+all-time record.
+
+## How it works
+
+```
+ bot.py ──(every SITE_SYNC_SECONDS)──▶ DATA_DIR/site.sqlite3 ◀──(read only)── python -m website ◀── nginx/Caddy ◀── browser
+   │ HenrikDev, Discord                                                           │ Discord sign-in
+```
+
+- **The bot publishes.** The `site-sync` background worker builds the website's data and writes it to
+  `DATA_DIR/site.sqlite3` in a single transaction. It reuses responses the bot already has in its cache
+  (`cache.sqlite3`): ranks, stored match history and scoreboards the match feed fetched. It only asks
+  HenrikDev for what's missing, at most `SITE_REQUEST_BUDGET` requests per sync, queued behind the bot's own
+  commands by the shared rate limiter. A new account's older games and RR history are backfilled over the
+  next syncs, as the budget allows, and kept after that.
+- **The website only reads.** `python -m website` serves the built frontend and a small read-only JSON API from
+  `site.sqlite3`. **A page view never triggers a HenrikDev request**, and the website needs no HenrikDev key
+  or bot token.
+- **Sign-in.** Visitors sign in with Discord. The site checks with Discord that they are in the server
+  (`SITE_GUILD_ID`) before serving any squad data, and checks again every 10 minutes. If Discord is down, a
+  member confirmed in the last hour keeps access. The browser only holds a random session cookie. The session,
+  with the visitor's Discord tokens, stays in `DATA_DIR/site_sessions.sqlite3`. Discord IDs, PUUIDs, tokens
+  and the raw state files are never sent to the browser: players are addressed by random IDs that stay the
+  same when someone changes their Riot ID.
+- **Changes show up on their own.** Registering, adding a smurf, `/unlink` and members leaving the server all
+  show up after the next successful sync. An unlinked account's history is removed from the site.
+- **If a sync fails** (Discord or HenrikDev down, an unreadable `accounts.json`), the site keeps the last good
+  data and shows a "last sync failed" notice with the time of the last update. Missing ranks, RR changes and
+  scoreboards show as unavailable rather than as zeros.
+
+## 1. Create the Discord OAuth2 settings
+
+Use the same Discord application as the bot.
+
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications), select the bot's
+   application and go to **OAuth2**.
+2. Copy the **Client ID**. Under **Client Secret**, click **Reset Secret** and copy the new secret. (The bot token
+   is a different secret, so this doesn't affect the bot.)
+3. Under **Redirects**, add `https://<your site>/auth/callback`, e.g. `https://squad.example.com/auth/callback`.
+   It must match `SITE_URL` exactly.
+4. Copy your server's ID: in Discord, turn on **Developer Mode** (Settings → Advanced), then right-click the
+   server icon and choose **Copy Server ID**.
+
+The site asks for the `identify` and `guilds.members.read` scopes: who the visitor is, and their membership
+in that server.
+
+## 2. Settings
+
+Add these to the bot's `.env` (both services run from the same folder and read the same file).
+
+| Variable | Used by | Default | Purpose |
+|---|---|---|---|
+| `SITE_GUILD_ID` | bot, site | | The Discord server whose members can see the site and are listed on it. Without it the bot doesn't sync website data. |
+| `SITE_SYNC_SECONDS` | bot | `300` | How often the bot publishes website data (minimum 60) |
+| `SITE_REQUEST_BUDGET` | bot | `12` | HenrikDev requests one sync may make for data the bot doesn't have cached; `0` uses only cached data |
+| `DISCORD_CLIENT_ID` | site | | The application's OAuth2 client ID |
+| `DISCORD_CLIENT_SECRET` | site | | The application's OAuth2 client secret |
+| `SITE_URL` | site | | The site's public address, e.g. `https://squad.example.com` (https required; `http://localhost` is allowed for testing) |
+| `SITE_HOST` | site | `127.0.0.1` | Address the site listens on; keep it local behind a reverse proxy |
+| `SITE_PORT` | site | `8090` | Port the site listens on |
+| `SITE_NAME` | site | `Clutchboard` | Name shown in the header |
+| `SITE_STATIC_DIR` | site | `web/dist` | The built frontend |
+| `DATA_DIR` | bot, site | working directory | Must be the same for both: the site reads `site.sqlite3` from it |
+
+The site checks its settings at startup and stops with a message naming anything missing or invalid.
+
+## 3. Build the frontend
+
+The frontend is React + TypeScript, built with Vite. It needs Node.js 20.19+ or 22.12+, but only to build:
+the site serves the built files from `web/dist` and Node isn't needed at runtime.
+
+```bash
+cd ~/dc/Premier-bot/web
+npm ci
+npm run build
+```
+
+Rebuild after pulling changes under `web/`. If you'd rather not install Node on the server, build on another
+machine and copy `web/dist` to the server.
+
+## 4. Run it on the EC2 host
+
+The bot already runs there as the `premier-bot` systemd service from `~/dc/Premier-bot`. The site runs as a
+second service from the same folder, with the same virtualenv and **the same user**. It needs the website
+data's folder to be writable for SQLite's shared-memory file, even though it only reads the data.
+
+1. Add the settings above to `~/dc/Premier-bot/.env` and restart the bot so it starts syncing:
+
+   ```bash
+   sudo systemctl restart premier-bot
+   ```
+
+   Check the log for `Website sync published N members and M accounts`:
+
+   ```bash
+   journalctl -u premier-bot -n 50 | grep -i website
+   ```
+
+2. Create `/etc/systemd/system/premier-site.service` (replace `ubuntu` with the user `premier-bot` runs as):
+
+   ```ini
+   [Unit]
+   Description=Premier bot squad website
+   After=network-online.target
+   Wants=network-online.target
+
+   [Service]
+   User=ubuntu
+   WorkingDirectory=/home/ubuntu/dc/Premier-bot
+   ExecStart=/home/ubuntu/dc/Premier-bot/.venv/bin/python -m website
+   Restart=on-failure
+   RestartSec=5
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now premier-site
+   ```
+
+   The site needs no extra Python packages: it uses `aiohttp`, which the bot already installs.
+
+3. Put HTTPS in front of it. With [Caddy](https://caddyserver.com), which gets the certificate itself, a
+   `/etc/caddy/Caddyfile` of:
+
+   ```
+   squad.example.com {
+       reverse_proxy 127.0.0.1:8090
+   }
+   ```
+
+   Or with nginx and certbot:
+
+   ```nginx
+   server {
+       server_name squad.example.com;
+       location / {
+           proxy_pass http://127.0.0.1:8090;
+           proxy_set_header Host $host;
+           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+           proxy_set_header X-Forwarded-Proto $scheme;
+       }
+       listen 80;
+   }
+   ```
+
+   ```bash
+   sudo certbot --nginx -d squad.example.com
+   ```
+
+   Point the domain's DNS at the instance and open ports 80 and 443 in its security group. Keep port 8090
+   closed: only the proxy should reach it.
+
+To update the site later:
+
+```bash
+cd ~/dc/Premier-bot
+git pull
+(cd web && npm ci && npm run build)
+sudo systemctl restart premier-bot premier-site
+```
+
+## Local demo (no credentials)
+
+To review every page with clearly labelled synthetic data, without Discord or HenrikDev:
+
+```bash
+cd web && npm ci && npm run build && cd ..
+python -m website --demo              # http://127.0.0.1:8090
+python -m website --demo --port 8091
+python -m website --demo --demo-failed-sync   # also shows the "last sync failed" notice
+```
+
+The demo generates a made-up squad (every Riot tag is `DEMO`) and runs it through the real sync code into
+`.demo/site.sqlite3`. It skips sign-in and shows a banner saying the data is synthetic. It includes the
+awkward cases: a member with a main and two smurfs, an older registration without a PUUID, a player whose rank
+can't be fetched, matches with no scoreboard, and a registered player who has left the server, so isn't listed.
+
+To work on the frontend with hot reload, run the demo server, then in another terminal:
+
+```bash
+cd web && npm run dev    # http://localhost:5173, proxies /api and /auth to port 8090
+```
+
+## Troubleshooting
+
+- **"The bot hasn't published any squad data yet"**: `SITE_GUILD_ID` isn't set for the bot, the bot hasn't
+  finished its first sync, or the two services use different `DATA_DIR`s.
+- **Sign-in says you're not in the server**: the Discord account you signed in with isn't a member of
+  `SITE_GUILD_ID`.
+- **Discord says "Invalid OAuth2 redirect_uri"**: the redirect in the Developer Portal must be exactly
+  `SITE_URL` + `/auth/callback`.
+- **"Last sync failed"**: check `journalctl -u premier-bot`. The site keeps showing the last good data
+  meanwhile.
+- **Ranks or RR changes show as unavailable**: HenrikDev didn't return them. They fill in at a later sync,
+  within `SITE_REQUEST_BUDGET`.
+
+Premier standings, weekly recaps and playbooks aren't on the site yet.

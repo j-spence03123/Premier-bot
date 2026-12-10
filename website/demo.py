@@ -1,0 +1,341 @@
+"""Synthetic demo data for reviewing the website without credentials.
+
+Every player, Riot ID and match here is made up (all Riot tags are DEMO, opponents are generated) and the
+site shows a "synthetic data" banner. The data goes through the real website sync: fake HenrikDev responses
+and a fake Discord server are handed to ``SiteSync``, which publishes them exactly as it would real ones.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import random
+import shutil
+import uuid
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from urllib.parse import unquote
+
+import discord
+
+from services.site_sync import RequestBudget, SiteSync
+from services.valorant_api import ValorantAPIError
+from website.store import SiteStore
+
+SEED = 20261210
+GUILD_ID = "1"
+TIER_SET = "03621f52-342b-cf4e-4f86-9350a49c6d04"
+AGENTS = {
+    "Jett": "add6443a-41bd-e414-f6ad-e58d267f4e95", "Raze": "f94c3b30-42be-e959-889c-5aa313dba261",
+    "Sova": "320b2a48-4d9b-a075-30f1-1f93a9b638fa", "Sage": "569fdd95-4d10-43ab-ca70-79becc718b46",
+    "Omen": "8e253930-4c05-31dd-1b6c-968525494517", "Killjoy": "1e58de9c-4950-5125-93e9-a0aee9f98746",
+    "Fade": "dade69b4-4f5a-8528-247b-219e5a1facd6", "Clove": "1dbf2edd-4729-0984-3115-daa5eed44993",
+    "Neon": "bb2a4828-46eb-8cd1-e765-15848195d751", "Viper": "707eab51-4836-f488-046a-cda6bf494859",
+    "Breach": "5f8d3a7f-467b-97f3-062c-13acf203c006", "Cypher": "117ed9e3-49f3-6512-3ccf-0cada7e3823b",
+    "Reyna": "a3bfb853-43b2-7238-a4f1-ad90e9e46bcc", "Skye": "6f2a04ca-43e0-be17-7f36-b3908627744d",
+}
+MAPS = {
+    "Abyss": "224b0a95-48b9-f703-1bd8-67aca101a61f", "Bind": "2c9d57ec-4431-9c5e-2939-8f9ef6dd5cba",
+    "Corrode": "1c18ab1f-420d-0d8b-71d0-77ad3c439115", "Haven": "2bee0dc9-4ffe-519b-1cbd-7fbe763a6047",
+    "Lotus": "2fe4ed3a-450a-948b-6d6b-e89a78e680a9", "Summit": "756da597-416b-c0f2-f47b-afbdf28670bc",
+    "Sunset": "92584fbe-486a-b1b2-9faa-39b0f486b498",
+}
+# Discord ID, display name, then accounts: (Riot name, skill, starting RR rating, favourite agents). The first
+# account is the main. "has_puuid" False is an older registration saved before PUUIDs were recorded.
+MEMBERS: list[dict[str, Any]] = [
+    {"id": "1001", "name": "Ash", "accounts": [("AshDemo", 1.25, 1745, ["Jett", "Raze", "Neon"]),
+                                              ("AshSmurfDemo", 0.85, 1150, ["Sage", "Killjoy"])]},
+    {"id": "1002", "name": "Bramble", "accounts": [("BrambleDemo", 1.05, 1620, ["Sova", "Fade"])]},
+    {"id": "1003", "name": "Cinder", "accounts": [("CinderDemo", 0.95, 1580, ["Omen", "Clove", "Viper"]),
+                                                 ("CinderAltDemo", 1.15, 1310, ["Reyna"]),
+                                                 ("CinderThirdDemo", 0.9, 980, ["Breach"])]},
+    {"id": "1004", "name": "Dusk", "accounts": [("DuskDemo", 0.8, 1440, ["Killjoy", "Cypher"])], "has_puuid": False},
+    {"id": "1005", "name": "Ember", "accounts": [("EmberDemo", 1.1, 1690, ["Skye", "Breach", "Fade"])],
+     "rank_unavailable": True},
+    {"id": "1006", "name": "Flint", "accounts": [("FlintDemo", 1.0, 1500, ["Viper", "Omen"])]},
+    # Registered, but no longer in the server: the website must not list them.
+    {"id": "1099", "name": "Gone", "accounts": [("GoneDemo", 1.0, 1400, ["Sage"])], "left_server": True},
+]
+OPPONENT_NAMES = ("Quartz", "Halcyon", "Mirage", "Ruckus", "Static", "Tundra", "Vesper", "Wraith", "Zephyr", "Orbit",
+                  "Pylon", "Kestrel", "Lumen", "Nyx", "Basalt", "Cobalt", "Drift", "Fable", "Gale", "Ivory")
+ROUND_ENDS = ("Elimination", "Elimination", "Elimination", "Bomb detonated", "Bomb defused", "Round timer expired")
+
+
+def _puuid(name: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"clutchboard-demo/{name}"))
+
+
+def _tier(elo: int) -> int:
+    return max(3, min(27, elo // 100))
+
+
+def _tier_name(tier: int) -> str:
+    from website.views import tier_name
+    return tier_name(tier) or "Unrated"
+
+
+class DemoWorld:
+    """Fake matches, ranks and RR histories for the demo accounts, shaped like HenrikDev's responses."""
+
+    def __init__(self, now: datetime, seed: int = SEED):
+        self.now = now
+        rng = random.Random(seed)
+        self.accounts: dict[str, dict[str, Any]] = {}
+        for member in MEMBERS:
+            for index, (name, skill, elo, agents) in enumerate(member["accounts"]):
+                self.accounts[name.casefold()] = {
+                    "name": name, "tag": "DEMO", "puuid": _puuid(name), "skill": skill, "elo": elo, "agents": agents,
+                    "member": member, "main": index == 0, "matches": [], "points": [],
+                }
+        self.details: dict[str, dict[str, Any]] = {}
+        playing = [member for member in MEMBERS if not member.get("left_server")]
+        start = now - timedelta(days=24)
+        moment = start
+        number = 0
+        while moment < now - timedelta(hours=2):
+            number += 1
+            session_games = rng.randint(1, 4)
+            squad_members = rng.sample(playing, rng.choice((2, 2, 3, 3, 4, 5)))
+            for _ in range(session_games):
+                lineup = []
+                for member in squad_members:
+                    names = [name for name, *_ in member["accounts"]]
+                    use_smurf = len(names) > 1 and rng.random() < 0.3
+                    lineup.append(self.accounts[(rng.choice(names[1:]) if use_smurf else names[0]).casefold()])
+                self._play(rng, lineup, moment, number)
+                moment += timedelta(minutes=rng.randint(38, 52))
+            moment += timedelta(hours=rng.randint(9, 30))
+        # Ember's old games are on another account; Gone also played (before leaving the server).
+        self._play(rng, [self.accounts["gonedemo"], self.accounts["flintdemo"]], start - timedelta(days=2), 0)
+
+    def _play(self, rng: random.Random, lineup: list[dict[str, Any]], started: datetime, number: int) -> None:
+        match_id = str(uuid.UUID(int=rng.getrandbits(128)))
+        map_name = rng.choice(list(MAPS))
+        side = rng.choice(("Red", "Blue"))
+        enemy = "Blue" if side == "Red" else "Red"
+        strength = sum(account["skill"] for account in lineup) / len(lineup)
+        won = rng.random() < 0.38 + 0.2 * strength
+        loser_rounds = rng.choice((3, 5, 6, 7, 8, 9, 9, 10, 11, 11, 12))
+        winner_rounds = 13 if loser_rounds < 12 else 14
+        ours, theirs = (winner_rounds, loser_rounds) if won else (loser_rounds, winner_rounds)
+        rounds_total = ours + theirs
+        fillers = rng.sample(OPPONENT_NAMES, 10 - len(lineup))
+        players = []
+        used_agents: set[str] = set()
+        for account in lineup:
+            agent = next((name for name in account["agents"] if name not in used_agents), None) or \
+                rng.choice([name for name in AGENTS if name not in used_agents])
+            used_agents.add(agent)
+            players.append(self._player(rng, account["name"], "DEMO", account["puuid"], side, agent, account["skill"],
+                                        rounds_total, _tier(account["elo"])))
+        for index, name in enumerate(fillers):
+            team = side if index < 5 - len(lineup) else enemy
+            agent = rng.choice([agent for agent in AGENTS if agent not in used_agents] or list(AGENTS))
+            if team == side:
+                used_agents.add(agent)
+            players.append(self._player(rng, name, f"R{rng.randint(10, 99)}", _puuid(f"{name}-{match_id}"), team, agent,
+                                        rng.uniform(0.75, 1.2), rounds_total, rng.randint(12, 19)))
+        winners = [side] * ours + [enemy] * theirs
+        rng.shuffle(winners)
+        rounds, kills = [], []
+        for index, winner in enumerate(winners):
+            end = rng.choice(ROUND_ENDS)
+            rounds.append({"id": index, "winning_team": winner, "result": end})
+            killer = rng.choice([p for p in players if p["team_id"] == winner])
+            victim = rng.choice([p for p in players if p["team_id"] != winner])
+            kills.append({"round": index, "time_in_round_in_ms": rng.randint(8000, 40000),
+                          "killer": {"puuid": killer["puuid"]}, "victim": {"puuid": victim["puuid"]}})
+        detail: dict[str, Any] = {
+            "metadata": {"match_id": match_id, "started_at": started.isoformat().replace("+00:00", "Z"),
+                         "map": {"id": MAPS[map_name], "name": map_name}, "game_length_in_ms": rounds_total * 105_000,
+                         "queue": {"id": "competitive", "name": "Competitive"}, "region": "eu"},
+            "players": players, "rounds": rounds, "kills": kills,
+            "teams": [{"team_id": side, "won": won, "rounds": {"won": ours, "lost": theirs}},
+                      {"team_id": enemy, "won": not won, "rounds": {"won": theirs, "lost": ours}}],
+        }
+        if number % 7 != 3:  # some matches never get a scoreboard, to show how the site copes
+            self.details[match_id] = detail
+        for account in lineup:
+            player = next(p for p in players if p["puuid"] == account["puuid"])
+            stats = player["stats"]
+            account["matches"].append({
+                "meta": {"id": match_id, "map": {"id": MAPS[map_name], "name": map_name}, "mode": "Competitive",
+                         "started_at": detail["metadata"]["started_at"], "region": "eu"},
+                "stats": {"puuid": account["puuid"], "team": side, "character": player["agent"],
+                          "tier": player["tier"]["id"], "score": stats["score"], "kills": stats["kills"],
+                          "deaths": stats["deaths"], "assists": stats["assists"],
+                          "shots": {"head": stats["headshots"], "body": stats["bodyshots"], "leg": stats["legshots"]},
+                          "damage": {"made": stats["damage"]["dealt"], "received": stats["damage"]["received"]}},
+                "teams": {side.lower(): ours, enemy.lower(): theirs},
+            })
+            change = rng.randint(14, 24) if won else -rng.randint(10, 21)
+            account["elo"] = max(300, account["elo"] + change)
+            tier = _tier(account["elo"])
+            account["points"].append({"match_id": match_id, "date": started + timedelta(minutes=40), "elo": account["elo"],
+                                      "tier": tier, "rr": account["elo"] - tier * 100 if tier < 27 else account["elo"] - 2700,
+                                      "change": change})
+
+    @staticmethod
+    def _player(rng: random.Random, name: str, tag: str, puuid: str, team: str, agent: str, skill: float,
+                rounds: int, tier: int) -> dict[str, Any]:
+        kills = max(2, round(rng.gauss(0.78 * skill, 0.18) * rounds))
+        deaths = max(4, round(rng.gauss(0.74 / max(skill, 0.5), 0.12) * rounds))
+        assists = max(0, round(rng.gauss(0.28, 0.1) * rounds))
+        damage = round(kills * rng.uniform(128, 152) + assists * 40)
+        head = max(1, round(rng.gauss(0.2 + 0.06 * skill, 0.04) * kills * 3.2))
+        body = round(kills * rng.uniform(2.6, 3.6))
+        return {
+            "puuid": puuid, "name": name, "tag": tag, "team_id": team,
+            "agent": {"id": AGENTS[agent], "name": agent}, "tier": {"id": tier, "name": _tier_name(tier)},
+            "stats": {"score": round(kills * 200 + assists * 50 + damage * 0.6), "kills": kills, "deaths": deaths,
+                      "assists": assists, "headshots": head, "bodyshots": body, "legshots": max(0, round(body * 0.12)),
+                      "damage": {"dealt": damage, "received": round(deaths * 140)}},
+        }
+
+    # ---------- HenrikDev-shaped responses ----------
+    def response(self, path: str, params: dict[str, Any]) -> Any:
+        parts = [unquote(part) for part in path.split("/")]
+        name = f"{parts[-2]}".casefold()
+        account = self.accounts.get(name)
+        if account is None:
+            raise ValorantAPIError(404, "No such demo player")
+        matches = sorted(account["matches"], key=lambda item: item["meta"]["started_at"], reverse=True)
+        points = sorted(account["points"], key=lambda item: item["date"], reverse=True)
+        size, page = int(params.get("size") or 10), int(params.get("page") or 1)
+        if "/stored-matches/" in path:
+            return matches[(page - 1) * size: page * size]
+        if "/v1/mmr-history/" in path:
+            return [{"match_id": p["match_id"], "date_raw": int(p["date"].timestamp()), "currenttier": p["tier"],
+                     "currenttierpatched": _tier_name(p["tier"]), "ranking_in_tier": p["rr"], "elo": p["elo"],
+                     "mmr_change_to_last_game": p["change"]} for p in points[:10]]
+        if "/stored-mmr-history/" in path:
+            return [{"match_id": p["match_id"], "date": p["date"].isoformat().replace("+00:00", "Z"),
+                     "tier": {"id": p["tier"], "name": _tier_name(p["tier"])}, "rr": p["rr"], "elo": p["elo"],
+                     "last_change": p["change"]} for p in points[(page - 1) * size: page * size]]
+        if "/v3/mmr/" in path:
+            if account["member"].get("rank_unavailable"):
+                raise ValorantAPIError(503, "Demo: rank service unavailable")
+            tier = _tier(account["elo"])
+            peak = max([_tier(p["elo"]) for p in account["points"]] + [tier])
+            return {"account": {"puuid": account["puuid"], "name": account["name"], "tag": account["tag"]},
+                    "current": {"tier": {"id": tier, "name": _tier_name(tier)}, "rr": account["points"][-1]["rr"]
+                                if account["points"] else 0, "elo": account["elo"],
+                                "last_change": account["points"][-1]["change"] if account["points"] else 0},
+                    "peak": {"tier": {"id": peak, "name": _tier_name(peak)}, "rr": 40, "season": {"short": "e11a5"}}}
+        raise ValorantAPIError(404, f"Demo has no data for {path}")
+
+    def registry(self) -> dict[str, Any]:
+        """accounts.json as the bot would have it."""
+        registry = {}
+        for member in MEMBERS:
+            main, *smurfs = member["accounts"]
+            entry: dict[str, Any] = {"name": main[0], "tag": "DEMO", "region": "eu",
+                                     "registered_at": "2026-09-01T12:00:00+00:00"}
+            if member.get("has_puuid", True):
+                entry["puuid"] = _puuid(main[0])
+            if smurfs:
+                entry["smurfs"] = [{"name": smurf[0], "tag": "DEMO", "region": "eu", "puuid": _puuid(smurf[0]),
+                                    "registered_at": "2026-10-01T12:00:00+00:00"} for smurf in smurfs]
+            registry[member["id"]] = entry
+        return registry
+
+
+class _DemoApi:
+    def __init__(self, world: DemoWorld):
+        self.world = world
+
+    def recent(self, path: str, max_age: float, **params: Any) -> tuple[bool, Any]:
+        return False, None
+
+    def is_cached(self, path: str, **params: Any) -> bool:
+        return False
+
+    async def cached(self, path: str, ttl: Any, **params: Any) -> Any:
+        return self.world.response(path, params)
+
+
+class _DemoCache:
+    def peek(self, key: str) -> None:
+        return None
+
+    def is_fresh(self, key: str) -> bool:
+        return False
+
+    async def get(self, key: str, ttl: Any, fetch: Any) -> Any:
+        return await fetch()
+
+
+class _DemoGuild:
+    name = "Demo squad (synthetic)"
+
+    def __init__(self) -> None:
+        self.members = {int(m["id"]): SimpleNamespace(display_name=m["name"]) for m in MEMBERS if not m.get("left_server")}
+
+    def get_member(self, user_id: int) -> Any:
+        return self.members.get(user_id)
+
+    async def fetch_member(self, user_id: int) -> Any:
+        raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "Unknown Member")  # type: ignore[arg-type]
+
+
+def demo_catalog() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The valorant-api.com catalogues the bot would have cached, for the demo's agents, ranks and maps."""
+    return {
+        "agents": {agent_id: f"https://media.valorant-api.com/agents/{agent_id}/displayicon.png"
+                   for agent_id in AGENTS.values()},
+        "agent_names": {agent_id: name for name, agent_id in AGENTS.items()},
+        "tiers": {str(tier): f"https://media.valorant-api.com/competitivetiers/{TIER_SET}/{tier}/smallicon.png"
+                  for tier in range(3, 28)},
+    }, [{"uuid": map_id, "displayName": name, "splash": f"https://media.valorant-api.com/maps/{map_id}/splash.png",
+         "listViewIcon": f"https://media.valorant-api.com/maps/{map_id}/listviewicon.png"} for name, map_id in MAPS.items()]
+
+
+def demo_sync(world: DemoWorld, store: SiteStore, *, registry: Callable[[], Any] | None = None,
+              guild: Any = None) -> SiteSync:
+    """A real ``SiteSync`` wired to the demo world's fake HenrikDev, Discord server and asset catalogues."""
+    icon_maps, maps = demo_catalog()
+
+    async def match_detail(match_id: str, region: str | None = None) -> Any:
+        if match_id not in world.details:
+            raise ValorantAPIError(404, "Demo: no scoreboard for this match")
+        return world.details[match_id]
+
+    async def no_wait() -> None:
+        return None
+
+    async def get_icon_maps() -> Any:
+        return icon_maps
+
+    async def get_maps() -> Any:
+        return maps
+
+    app = SimpleNamespace(
+        settings=SimpleNamespace(affinity="eu"), state=SimpleNamespace(load_accounts=registry or world.registry),
+        api=_DemoApi(world), cache=_DemoCache(), history=SimpleNamespace(match_detail=match_detail),
+        assets=SimpleNamespace(icon_maps=get_icon_maps, map_catalog=get_maps),
+    )
+    server = _DemoGuild() if guild is None else guild
+    client = SimpleNamespace(get_guild=lambda guild_id: server)
+    return SiteSync(client, app, store, GUILD_ID, budget=RequestBudget(100_000),  # type: ignore[arg-type]
+                    pacer=SimpleNamespace(wait=no_wait))  # type: ignore[arg-type]
+
+
+async def publish_demo(folder: Path, *, now: datetime | None = None, failed_sync: bool = False) -> Path:
+    """Build a fresh demo site store in ``folder`` through the real sync, and return its path."""
+    now = now or datetime.now(timezone.utc)
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    store = SiteStore(folder / "site.sqlite3")
+    if not await demo_sync(DemoWorld(now), store).run(now):
+        raise RuntimeError("The demo sync failed; see the log above")
+    if failed_sync:
+        store.record_failure((now + timedelta(minutes=5)).isoformat().replace("+00:00", "Z"),
+                             "Demo: a later sync failed")
+    return store.path
+
+
+def build_demo(folder: Path, *, failed_sync: bool = False) -> Path:
+    return asyncio.run(publish_demo(folder, failed_sync=failed_sync))
