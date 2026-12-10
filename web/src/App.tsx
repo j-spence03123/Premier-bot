@@ -21,7 +21,10 @@ export function App() {
   useEffect(() => {
     if (session.data) document.title = session.data.site_name;
   }, [session.data]);
-  useEffect(() => window.scrollTo(0, 0), [location.pathname]);
+  useEffect(() => {
+    // A block body: newer browsers return a Promise from scrollTo, which React would take for a cleanup function.
+    window.scrollTo(0, 0);
+  }, [location.pathname]);
 
   if (session.error) {
     return <Empty title="Couldn't reach the site">{session.error.message}</Empty>;

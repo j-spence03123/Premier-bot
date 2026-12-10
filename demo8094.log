@@ -1,0 +1,11 @@
+2026-12-10 23:32:39,107 WARNING services.site_sync: Website sync request failed for mmr: API 503: Demo: rank service unavailable
+2026-12-10 23:32:39,108 WARNING services.site_sync: Website sync could not fetch match 5fa8ecdd-9081-e14a-871d-6a892df88409: API 404: Demo: no scoreboard for this match
+2026-12-10 23:32:39,108 WARNING services.site_sync: Website sync could not fetch match c56884b0-a371-6087-5f17-06ad44321985: API 404: Demo: no scoreboard for this match
+2026-12-10 23:32:39,110 WARNING services.site_sync: Website sync could not fetch match fc3b8322-70bb-5051-5485-27fcbbecb21d: API 404: Demo: no scoreboard for this match
+2026-12-10 23:32:39,110 WARNING services.site_sync: Website sync could not fetch match a0c1ce79-ca12-7dac-85e5-84df0fd8e1b9: API 404: Demo: no scoreboard for this match
+2026-12-10 23:32:39,110 WARNING services.site_sync: Website sync could not fetch match b0cea28f-3a83-2789-967d-ee4eb688d429: API 404: Demo: no scoreboard for this match
+2026-12-10 23:32:39,111 WARNING services.site_sync: Website sync could not fetch match eddc6f98-f8a4-c283-f1b0-dd13fe972ae4: API 404: Demo: no scoreboard for this match
+2026-12-10 23:32:39,120 INFO services.site_sync: Website sync published 6 members and 9 accounts (99917 requests left, 0 deferred)
+2026-12-10 23:32:39,122 INFO __main__: Demo with synthetic data: http://127.0.0.1:8094
+======== Running on http://127.0.0.1:8094 ========
+(Press CTRL+C to quit)
