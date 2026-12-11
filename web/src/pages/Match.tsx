@@ -29,9 +29,11 @@ export function Match() {
             HenrikDev hasn't returned this match's details. The bot tries again during later syncs, for up to 30 days.
           </Empty>
           <BoardHead />
-          {data.squad.map((line) => (
-            <PlayerRow key={line.player.account} line={{ ...line, name: line.player.display_name, squad: line.player }} topAcs={data.top_acs} />
-          ))}
+          <div className="board">
+            {data.squad.map((line) => (
+              <PlayerRow key={line.player.account} line={{ ...line, name: line.player.display_name, squad: line.player }} topAcs={data.top_acs} />
+            ))}
+          </div>
         </div>
       )}
       <p className="back">
@@ -53,14 +55,16 @@ function TeamBoard({ team, topAcs }: { team: Team; topAcs: number | null }) {
         note={`${verdict}${score}${squadCount ? " · squad names link to their profiles" : ""}`}
       />
       <BoardHead />
-      {team.players.map((player) => (
-        <PlayerRow
-          key={`${player.name}#${player.tag}`}
-          line={{ ...player, name: player.squad ? player.squad.display_name : player.name, tag: player.squad ? undefined : player.tag }}
-          topAcs={topAcs}
-          quiet={!player.squad}
-        />
-      ))}
+      <div className="board">
+        {team.players.map((player) => (
+          <PlayerRow
+            key={`${player.name}#${player.tag}`}
+            line={{ ...player, name: player.squad ? player.squad.display_name : player.name, tag: player.squad ? undefined : player.tag }}
+            topAcs={topAcs}
+            quiet={!player.squad}
+          />
+        ))}
+      </div>
     </section>
   );
 }

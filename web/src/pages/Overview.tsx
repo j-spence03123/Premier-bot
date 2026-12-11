@@ -272,14 +272,16 @@ function OpenMatch({ match, rowHeight, onClosed }: { match: MatchSummary; rowHei
       {match.recap && <Recap recap={match.recap} result={match.result} squad={match.squad.map((line) => line.player)} />}
       <div className="rows">
         <BoardHead />
-        {match.squad.map((line) => (
-          <PlayerRow
-            key={line.player.account}
-            line={{ ...line, name: line.player.display_name, squad: line.player }}
-            topAcs={match.top_acs}
-            quiet={others.includes(line)}
-          />
-        ))}
+        <div className="board">
+          {match.squad.map((line) => (
+            <PlayerRow
+              key={line.player.account}
+              line={{ ...line, name: line.player.display_name, squad: line.player }}
+              topAcs={match.top_acs}
+              quiet={others.includes(line)}
+            />
+          ))}
+        </div>
         {!match.has_detail && <p className="muted small rows-note">The full scoreboard isn't in yet, so tags, lobby places and first bloods are missing. The bot keeps trying for 30 days.</p>}
         {match.split && <p className="muted small rows-note">Squad players were on both teams; the result is for the side with more of them.</p>}
       </div>
