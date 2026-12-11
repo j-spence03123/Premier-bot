@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for new Premier bot commits every 30 seconds
+
+[Timer]
+OnActiveSec=30s
+OnUnitInactiveSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

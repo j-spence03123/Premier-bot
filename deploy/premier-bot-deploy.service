@@ -1,0 +1,11 @@
+# Install with:  sudo cp deploy/premier-bot-deploy.service deploy/premier-bot-deploy.timer /etc/systemd/system/
+[Unit]
+Description=Pull Premier bot main and update the bot and website when it changes
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/premier-bot-deploy
+# Installing the website's build tools after a change to them can take a few minutes on a small instance.
+TimeoutStartSec=600

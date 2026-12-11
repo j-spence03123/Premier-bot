@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Run by premier-bot-deploy.timer every 30 seconds: fast-forward the bot's checkout to origin/main and bring the
+# bot and the website up to date with it. Install with:  sudo install -m 755 deploy/premier-bot-deploy /usr/local/sbin/
+#
+# Only a clean checkout of main is ever fast-forwarded; anything else stops the run without changing anything.
+# Nothing is restarted until every step has worked, and a run that fails isn't recorded, so the next one retries.
+set -euo pipefail
+repo=${PREMIER_REPO:-/home/ubuntu/dc/Premier-bot}
+user=${PREMIER_USER:-ubuntu}
+state=${PREMIER_DEPLOY_STATE:-/var/lib/premier-bot-deploy/deployed-revision}
+as_bot() {
+    runuser -u "$user" -- env GIT_TERMINAL_PROMPT=0 HOME="$(getent passwd "$user" | cut -d: -f6)" "$@"
+}
+git_bot() {
+    as_bot git -C "$repo" "$@"
+}
+test "$(git_bot symbolic-ref --short HEAD)" = main
+git_bot fetch --quiet origin refs/heads/main:refs/remotes/origin/main
+current=$(git_bot rev-parse HEAD)
+target=$(git_bot rev-parse refs/remotes/origin/main)
+deployed=$(cat "$state" 2>/dev/null || true)
+if [ "$target" = "$current" ] && [ "$deployed" = "$target" ]; then
+    exit 0
+fi
+if ! git_bot merge-base --is-ancestor "$current" "$target"; then
+    echo "Cannot fast-forward the bot checkout to origin/main" >&2
+    exit 1
+fi
+if ! git_bot diff --quiet || ! git_bot diff --cached --quiet; then
+    echo "The bot checkout has local tracked changes" >&2
+    exit 1
+fi
+git_bot merge --ff-only --quiet "$target"
+
+# What changed since the last deploy that worked. If that isn't known, everything counts as changed.
+if [ -n "$deployed" ] && git_bot cat-file -e "$deployed^{commit}" 2>/dev/null; then
+    changed=$(git_bot diff --name-only "$deployed" "$target")
+else
+    changed="*"
+fi
+changed_in() {  # changed_in <regex>: whether any changed path matches
+    [ "$changed" = "*" ] || grep -qE "$1" <<<"$changed"
+}
+changed_outside_web() {
+    [ "$changed" = "*" ] || { [ -n "$changed" ] && grep -qvE '^web/' <<<"$changed"; }
+}
+
+if changed_in '^requirements\.txt$'; then
+    echo "Installing Python packages"
+    as_bot "$repo/.venv/bin/pip" install --quiet --disable-pip-version-check -r "$repo/requirements.txt"
+fi
+
+# The website's frontend is built beside the live copy and swapped in whole, so the site never serves half a build.
+# The site reads these files from disk on every request, so a new build needs no restart.
+web="$repo/web"
+if changed_in '^web/' || [ ! -f "$web/dist/index.html" ]; then
+    if changed_in '^web/package(-lock)?\.json$' || [ ! -d "$web/node_modules" ]; then
+        echo "Installing the website's build tools"
+        as_bot bash -c 'cd "$1" && npm ci --no-audit --no-fund --loglevel=error' _ "$web"
+    fi
+    echo "Building the website"
+    rm -rf "$web/dist.next"
+    as_bot bash -c 'cd "$1" && npm run --silent build -- --outDir dist.next --logLevel warn' _ "$web"
+    test -f "$web/dist.next/index.html"
+    rm -rf "$web/dist.old"
+    if [ -d "$web/dist" ]; then mv "$web/dist" "$web/dist.old"; fi
+    mv "$web/dist.next" "$web/dist"
+    rm -rf "$web/dist.old"
+fi
+
+if changed_outside_web; then
+    systemctl restart premier-bot.service
+    systemctl is-active --quiet premier-bot.service
+    # The website is optional: it's only restarted where it has been set up.
+    if systemctl is-enabled --quiet premier-site.service 2>/dev/null; then
+        systemctl restart premier-site.service
+        systemctl is-active --quiet premier-site.service
+    fi
+fi
+
+mkdir -p "$(dirname "$state")"
+printf '%s\n' "$target" > "$state.tmp"
+mv "$state.tmp" "$state"
+printf 'Deployed %s\n' "$target"

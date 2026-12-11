@@ -136,26 +136,11 @@ data's folder to be writable for SQLite's shared-memory file, even though it onl
    journalctl -u premier-bot -n 50 | grep -i website
    ```
 
-2. Create `/etc/systemd/system/premier-site.service` (replace `ubuntu` with the user `premier-bot` runs as):
-
-   ```ini
-   [Unit]
-   Description=Premier bot squad website
-   After=network-online.target
-   Wants=network-online.target
-
-   [Service]
-   User=ubuntu
-   WorkingDirectory=/home/ubuntu/dc/Premier-bot
-   ExecStart=/home/ubuntu/dc/Premier-bot/.venv/bin/python -m website
-   Restart=on-failure
-   RestartSec=5
-
-   [Install]
-   WantedBy=multi-user.target
-   ```
+2. Install the site's service from `deploy/` (it runs as `ubuntu` from `/home/ubuntu/dc/Premier-bot`; edit the
+   copy in `/etc/systemd/system` if yours differs):
 
    ```bash
+   sudo cp deploy/premier-site.service /etc/systemd/system/
    sudo systemctl daemon-reload
    sudo systemctl enable --now premier-site
    ```
@@ -193,7 +178,33 @@ data's folder to be writable for SQLite's shared-memory file, even though it onl
    Point the domain's DNS at the instance and open ports 80 and 443 in its security group. Keep port 8090
    closed: only the proxy should reach it.
 
-To update the site later:
+### Automatic updates
+
+`deploy/premier-bot-deploy`, run every 30 seconds by `premier-bot-deploy.timer`, keeps the server on the latest
+`main`. It only ever fast-forwards a clean checkout of `main`, and then, for whatever changed since the last
+deploy that worked:
+
+- `requirements.txt`: reinstalls the Python packages into `.venv`;
+- anything under `web/`: rebuilds the frontend beside the live copy and swaps it in whole (reinstalling the
+  build tools only when `web/package.json` or its lockfile changed). The site reads these files on every
+  request, so this needs no restart;
+- anything else: restarts `premier-bot`, and `premier-site` where it's enabled.
+
+Nothing restarts until every step has worked. A run that fails (a build error, say) isn't recorded, so the
+live bot and site stay as they were and the next run tries again; `journalctl -u premier-bot-deploy` shows why.
+Building on the server needs Node.js (`sudo apt install -y nodejs npm`; see section 3 for the versions).
+
+To install or update the deployer itself (it isn't updated automatically, since it's what does the updating):
+
+```bash
+cd ~/dc/Premier-bot
+sudo install -m 755 deploy/premier-bot-deploy /usr/local/sbin/
+sudo cp deploy/premier-bot-deploy.service deploy/premier-bot-deploy.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now premier-bot-deploy.timer
+```
+
+To update by hand instead, on `main`:
 
 ```bash
 cd ~/dc/Premier-bot

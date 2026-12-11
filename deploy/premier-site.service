@@ -1,0 +1,16 @@
+# Install with:  sudo cp deploy/premier-site.service /etc/systemd/system/
+#                sudo systemctl daemon-reload && sudo systemctl enable --now premier-site
+[Unit]
+Description=Premier squad website
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/dc/Premier-bot
+ExecStart=/home/ubuntu/dc/Premier-bot/.venv/bin/python -m website
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
