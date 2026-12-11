@@ -1207,75 +1207,6 @@ a.mention:hover {
   height: 30px;
 }
 
-/* Peak rank by act: a tile per act, newest first. */
-.act-peaks {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 10px;
-}
-.act-peaks > li {
-  display: flex;
-}
-.act-tile {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  text-align: left;
-  font: inherit;
-  color: var(--body);
-  background: var(--bg);
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-}
-button.act-tile {
-  cursor: pointer;
-}
-button.act-tile:hover {
-  border-color: var(--edge-hover);
-}
-.act-tile.on {
-  border-color: var(--blue);
-  background: var(--tile);
-}
-.act-tile-rank {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.act-tile-rank b {
-  display: block;
-  color: var(--text);
-  font-size: 15px;
-  line-height: 1.25;
-}
-.act-tile-rank small {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-}
-.rank-icon.act-icon {
-  width: 40px;
-  height: 40px;
-  flex: none;
-}
-@media (max-width: 1000px) {
-  .act-peaks {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-@media (max-width: 640px) {
-  .act-peaks {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .act-tile {
-    padding: 10px 12px;
-  }
-}
 .record-big .pct {
   font-size: 14px;
   color: var(--muted);
@@ -1426,66 +1357,6 @@ button.act-tile:hover {
   display: none;
 }
 
-/* Rank chart */
-.chart {
-  margin: 8px 0 0;
-}
-.chart-plot {
-  position: relative;
-  outline-offset: 4px;
-}
-.chart svg {
-  display: block;
-  max-width: 100%;
-}
-.chart .grid {
-  stroke: var(--edge);
-  stroke-width: 1;
-}
-.chart .axis {
-  fill: var(--muted);
-  font-size: 12px;
-}
-.chart .series-line {
-  fill: none;
-  stroke: var(--blue);
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
-.chart .series-area {
-  fill: var(--blue);
-  opacity: 0.1;
-}
-.chart .series-dot {
-  fill: var(--blue);
-  stroke: var(--panel);
-  stroke-width: 2;
-}
-.chart .crosshair {
-  stroke: var(--dim);
-  stroke-dasharray: 3 3;
-}
-.chart-empty {
-  padding: 18px 0 6px;
-  font-size: 13px;
-}
-.tooltip {
-  position: absolute;
-  transform: translate(-50%, -100%);
-  background: var(--bg);
-  border: 1px solid var(--edge-hover);
-  border-radius: 7px;
-  padding: 7px 10px;
-  font-size: 12px;
-  pointer-events: none;
-  white-space: nowrap;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.tooltip span {
-  color: var(--muted);
-}
 .sample {
   display: block;
   margin-top: 6px;
@@ -2031,8 +1902,7 @@ button.act-tile:hover {
 
 /* ---------- Motion ----------
    Short and quiet: things settle into place as they arrive and never move once they're read. Every entrance
-   uses fill-mode "backwards", so nothing keeps a transform afterwards (a lasting transform would trap the chart's
-   tooltip). Reduced motion turns it all off, here and in Overview.tsx's card animation. */
+   uses fill-mode "backwards", so nothing keeps a transform afterwards. Reduced motion turns it all off, here and in Overview.tsx's card animation. */
 :root {
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -2056,11 +1926,6 @@ button.act-tile:hover {
 @keyframes grow-x {
   from {
     transform: scaleX(0);
-  }
-}
-@keyframes draw {
-  from {
-    stroke-dashoffset: 1;
   }
 }
 
@@ -2190,32 +2055,6 @@ a.viewer-name,
   animation-delay: 200ms;
 }
 
-/* Act peak tiles follow one another, and ease their hover. */
-.act-peaks > li {
-  animation: rise 360ms var(--ease-out) backwards;
-  animation-delay: 120ms;
-}
-.act-peaks > li:nth-child(2) {
-  animation-delay: 150ms;
-}
-.act-peaks > li:nth-child(3) {
-  animation-delay: 180ms;
-}
-.act-peaks > li:nth-child(4) {
-  animation-delay: 210ms;
-}
-.act-peaks > li:nth-child(5) {
-  animation-delay: 240ms;
-}
-.act-peaks > li:nth-child(6) {
-  animation-delay: 270ms;
-}
-.act-tile {
-  transition:
-    border-color 160ms ease,
-    background-color 160ms ease;
-}
-
 /* History rows that "Show more" adds come in rather than appear. */
 .history .hrow:not(.hist-head) {
   animation: fade 300ms ease-out backwards;
@@ -2235,20 +2074,6 @@ a.viewer-name,
 }
 .bar.split .l {
   transform-origin: right center;
-}
-
-/* The rank chart draws its line, then shades under it and drops the dot on the latest game. */
-.chart .series-line {
-  stroke-dasharray: 1;
-  animation: draw 900ms var(--ease-out) backwards 150ms;
-}
-.chart .series-area {
-  animation: fade 500ms ease-out backwards 650ms;
-}
-.chart .series-dot {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: pop 300ms var(--ease-out) backwards 950ms;
 }
 
 @media (prefers-reduced-motion: reduce) {

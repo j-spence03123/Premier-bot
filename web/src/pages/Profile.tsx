@@ -2,15 +2,13 @@ import { useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useApi } from "../api";
 import { Problem } from "../components/Problem";
-import { RankChart } from "../components/RankChart";
 import { AgentIcon, Bar, Card, Chips, Empty, KD, Loading, Pill, RankIcon, resultKind, RRChange, Stat } from "../components/ui";
 import { average, byDay, clock, dateRange, dayKey, shortDate, largeIcon, num, plural, seasonLabel, signed, slotLabels, timeAgo } from "../format";
-import type { Act, ActPeak, HistoryMatch, PlayerForm, Profile as ProfileData, Rank } from "../types";
+import type { Act, ActPeak, HistoryMatch, PlayerForm, Profile as ProfileData, Rank, RankPoint, Tier } from "../types";
 
 type ResultFilter = "all" | "win" | "loss";
 const FORM_SAMPLE = 10;
 const HISTORY_PAGE = 100;
-const ACT_TILES = 6;
 const ALL = "all";
 
 export function Profile() {
@@ -55,17 +53,18 @@ export function Profile() {
       {data.acts.length > 0 && <ActPicker acts={data.acts} selected={act} total={data.matches.length} onPick={pick} />}
 
       <div className="row-2">
-        <RankCard rank={data.rank} name={name ?? ""} tag={tag} region={selected?.region ?? null} memberName={data.member.display_name} />
+        <RankCard
+          rank={data.rank}
+          past={act && !act.current ? pastRank(act, data.act_peaks, points) : null}
+          name={name ?? ""}
+          tag={tag}
+          region={selected?.region ?? null}
+          memberName={data.member.display_name}
+        />
         <RecordCard totals={data.totals} matches={matches} act={act} peak={act ? (data.act_peaks.find((item) => item.id === act.id) ?? null) : null} />
       </div>
 
       {matches.length > 0 && <FormStrip form={formOf(matches.slice(0, FORM_SAMPLE))} />}
-
-      <Card label={act ? `Rank history · ${act.name}` : "Rank history"}>
-        <RankChart points={points} />
-      </Card>
-
-      {data.act_peaks.length > 0 && <ActPeaks key={data.selected} peaks={data.act_peaks} acts={data.acts} selected={act?.id ?? null} onPick={pick} />}
 
       <MatchHistory key={`${data.selected}-${act?.id ?? ALL}`} matches={matches} totals={data.totals} act={act} />
     </div>
@@ -130,15 +129,36 @@ function formOf(matches: HistoryMatch[]): PlayerForm {
   };
 }
 
-function RankCard({ rank, name, tag, region, memberName }: { rank: Rank | null; name: string; tag?: string; region: string | null; memberName: string }) {
-  const tier = rank?.tier ?? null;
+/** The rank an account finished a past act on, for the rank card. */
+interface PastRank {
+  act: Act;
+  tier: Tier | null;
+  rr: number | null;
+}
+
+/** A past act's final rank: from the act's summary, else the last rank held in the RR history that act. */
+function pastRank(act: Act, peaks: ActPeak[], points: RankPoint[]): PastRank {
+  const entry = peaks.find((item) => item.id === act.id);
+  const last = [...points].reverse().find((point) => point.tier && point.tier.id >= 3);
+  const tier = entry?.final ?? last?.tier ?? null;
+  const rr = entry?.final ? entry.final.rr : (last?.rr ?? null);
+  return { act, tier, rr };
+}
+
+/** The account's rank: today's, or with a past act picked, the rank it ended that act on. */
+function RankCard({ rank, past, name, tag, region, memberName }: { rank: Rank | null; past: PastRank | null; name: string; tag?: string; region: string | null; memberName: string }) {
+  const tier = past ? past.tier : (rank?.tier ?? null);
+  const rr = past ? past.rr : (rank?.rr ?? null);
   const ranked = !!tier && tier.id >= 3;
   const peak = rank?.peak;
-  const notes = [
-    peak ? `Peak ${peak.name ?? "unknown"}${peak.season ? ` · ${seasonLabel(peak.season)}` : ""}` : null,
-    region ? region.toUpperCase() : null,
-    rank?.updated_at ? `checked ${timeAgo(rank.updated_at)}` : null,
-  ].filter(Boolean);
+  const notes = (past
+    ? [ranked ? `End of ${past.act.name}` : past.act.name, region ? region.toUpperCase() : null]
+    : [
+        peak ? `Peak ${peak.name ?? "unknown"}${peak.season ? ` · ${seasonLabel(peak.season)}` : ""}` : null,
+        region ? region.toUpperCase() : null,
+        rank?.updated_at ? `checked ${timeAgo(rank.updated_at)}` : null,
+      ]
+  ).filter(Boolean);
   return (
     <section className="card prof-head">
       <RankIcon tier={tier ? { ...tier, icon: largeIcon(tier.icon) } : null} />
@@ -148,81 +168,25 @@ function RankCard({ rank, name, tag, region, memberName }: { rank: Rank | null; 
           {tag && <span>#{tag}</span>}
           <span className="sr-only"> ({memberName})</span>
         </h1>
-        {rank ? (
+        {past && !ranked ? (
+          <div className="prof-rank muted">No ranked games this act</div>
+        ) : rank || past ? (
           <div className="prof-rank">
             <span>
               {tier?.name ?? "Unranked"}
-              {ranked && typeof rank.rr === "number" ? ` · ${rank.rr} RR` : ""}
+              {ranked && typeof rr === "number" ? ` · ${rr} RR` : ""}
             </span>
-            {ranked && typeof rank.rr === "number" && <Bar value={rank.rr} max={100} label="RR towards the next rank" />}
+            {ranked && typeof rr === "number" && <Bar value={rr} max={100} label={past ? "RR at the end of the act" : "RR towards the next rank"} />}
           </div>
         ) : (
           <div className="prof-rank muted">Rank unavailable</div>
         )}
         <div className="muted small prof-notes">
           {notes.join(" · ")}
-          {rank?.games_needed ? ` · ${plural(rank.games_needed, "more game")} needed for a rank` : ""}
+          {!past && rank?.games_needed ? ` · ${plural(rank.games_needed, "more game")} needed for a rank` : ""}
         </div>
       </div>
     </section>
-  );
-}
-
-function actLabel(item: ActPeak): string {
-  return item.name ?? (item.short ? seasonLabel(item.short) : "Unknown act");
-}
-
-/** Every act's peak as a tile, newest first; a tile for an act in the calendar picks that act. */
-function ActPeaks({ peaks, acts, selected, onPick }: { peaks: ActPeak[]; acts: Act[]; selected: string | null; onPick: (id: string) => void }) {
-  const [all, setAll] = useState(false);
-  const known = new Set(acts.map((item) => item.id));
-  const current = acts.find((item) => item.current)?.id;
-  const shown = all ? peaks : peaks.slice(0, ACT_TILES);
-  return (
-    <Card
-      label="Peak rank by act"
-      actions={
-        peaks.length > ACT_TILES && (
-          <button type="button" className="link-button" onClick={() => setAll(!all)}>
-            {all ? "Show fewer" : `Show all ${peaks.length} acts`}
-          </button>
-        )
-      }
-    >
-      <ul className="act-peaks">
-        {shown.map((item) => {
-          const games = typeof item.games === "number" && item.games > 0 ? item.games : null;
-          const facts = [
-            games !== null ? `${typeof item.wins === "number" ? `${item.wins}W · ` : ""}${plural(games, "game")}` : null,
-            item.final && item.final.id !== item.peak.id ? `${item.id === current ? "now" : "ended"} ${item.final.name ?? "unknown"}` : null,
-          ].filter(Boolean);
-          const body = (
-            <>
-              <span className="label">{actLabel(item)}</span>
-              <span className="act-tile-rank">
-                <RankIcon tier={{ ...item.peak, icon: largeIcon(item.peak.icon) }} className="rank-icon act-icon" />
-                <span>
-                  <b>{item.peak.name ?? "Unknown rank"}</b>
-                  {typeof item.peak.rr === "number" && <small>{item.peak.rr} RR</small>}
-                </span>
-              </span>
-              {facts.length > 0 && <span className="muted small">{facts.join(" · ")}</span>}
-            </>
-          );
-          return (
-            <li key={item.id}>
-              {known.has(item.id) ? (
-                <button type="button" className={`act-tile ${item.id === selected ? "on" : ""}`} aria-pressed={item.id === selected} onClick={() => onPick(item.id)}>
-                  {body}
-                </button>
-              ) : (
-                <div className="act-tile">{body}</div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </Card>
   );
 }
 

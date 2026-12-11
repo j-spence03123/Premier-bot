@@ -11,17 +11,17 @@ W/L chips and play tags.
   squad player's row with their play tags, ACS and place in the lobby, K/D/A, HS% and first bloods/deaths.
 - **Players**: everyone in the Discord server with a linked account, the same people `/registeredusers` lists.
   Shows main and smurf accounts with rank, last five results and when each last played.
-- **Player profile**: rank, RR, peak, stored record, last ten games, a rank history chart and a filterable match
-  history in the style of the player history card, with rank-ups marked, 100 games at a time. An act picker splits the record, last
-  ten, chart and history by act: a dropdown lists every act, grouped by episode, with **All acts** at the top.
-  **Peak rank by act** has a tile for every act the account played, newest first, back to its first ranked act.
-  An act's peak is the higher of the best rank the player won a game at (from the act summaries in the rank
-  response the sync already fetches, so it costs no extra requests) and the best rank held after a game in the
-  stored RR history (which adds the RR and date). Acts from before Ascendant are shown in today's ranks.
-  It starts on the newest act the account has games in. With an act picked, the record also shows the
-  account's peak rank that act: the highest rank and RR reached in its stored RR history. The act each game
-  belongs to comes from the act dates on valorant-api.com, which the bot already caches. Switching between a
-  member's main and smurfs switches every stat and keeps the chosen act.
+- **Player profile**: rank, RR, peak, stored record, last ten games and a filterable match history in the style
+  of the player history card, with rank-ups marked, 100 games at a time. An act picker splits the record, last
+  ten and history by act: a dropdown lists every act, grouped by episode, with **All acts** at the top. It starts
+  on the newest act the account has games in. With a past act picked, the rank at the top shows the rank and RR
+  the account ended that act on (from the act summaries in the rank response
+  the sync already fetches, so it costs no extra requests, or else the last rank in the stored RR history).
+  The record also shows the account's peak rank that act: the higher of the best rank it won a game at and the
+  best rank held after a game in the stored RR history (which adds the RR and date). Acts from before Ascendant
+  are shown in today's ranks. The act each game belongs to comes from the act dates on valorant-api.com, which
+  the bot already caches. Switching between a member's main and smurfs switches every stat and keeps the chosen
+  act.
 - **Match recaps**: when the match feed posts a card, it saves the card's recap (the headline and text, with the
   server's names for the squad) to `DATA_DIR/match_recaps.json` for two weeks. The site sync copies them into the
   site store, which keeps them. The overview shows each match's headline in the feed and the whole recap in its
