@@ -76,7 +76,7 @@ function FormRow({ form }: { form: SquadForm }) {
           </Stat>
         </div>
       </Card>
-      <Card className={`centred ${form.top ? "mvp" : ""}`} label="Top performer">
+      <Card className={`centred ${form.top ? "mvp" : ""}`} label={`Top performer · last ${plural(form.sample, "match", "matches")}`}>
         {form.top ? (
           <div className="top-player">
             <span className="crowned">
