@@ -83,7 +83,7 @@ function ActPicker({ acts, selected, total, onPick }: { acts: Act[]; selected: A
   const games = (count: number) => (count ? plural(count, "game") : "no games");
   return (
     <label className="act-row">
-      <span className="label">Season</span>
+      <span className="label">Act</span>
       <span className="select act-select">
         <select value={selected?.id ?? ALL} onChange={(event) => onPick(event.target.value)}>
           <option value={ALL}>All acts · {games(total)}</option>
@@ -398,14 +398,15 @@ function HistoryRow({ match }: { match: HistoryMatch }) {
           )}
         </b>
         <span>
-          {match.agent?.name ?? "Unknown agent"} · {clock(match.started_at)}
+          <span className="agent-name">{match.agent?.name ?? "Unknown agent"} · </span>
+          {clock(match.started_at)}
         </span>
       </span>
       <Pill result={match.result} us={match.score?.us} them={match.score?.them} />
       <span className="c xs-hide">
         <RRChange value={match.rr_change} />
       </span>
-      <span className="c blue num">
+      <span className="c num">
         {num(match.k)}/{num(match.d)}/{num(match.a)}
       </span>
       <span className="c num xs-hide">

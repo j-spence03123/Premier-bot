@@ -4,7 +4,7 @@ from PIL import Image, ImageDraw
 
 from utils.formatting import parse_time, uk_time
 
-from .assets import BACKGROUND, GREEN, MUTED, RED, TEXT, draw_map_hero, draw_pill, encode_png, fit_text, match_font
+from .assets import BACKGROUND, DIM, GREEN, MUTED, RED, TEXT, draw_map_hero, draw_pill, encode_png, fit_text, match_font
 from .recent_scoreboard import PAD, WIDTH, draw_strip_block, draw_team_tables, table_height
 from .round_strip import LABELLED_STRIP_HEIGHT
 
@@ -39,7 +39,7 @@ def draw_scoreboard(s, icons, map_path=None):
     x += draw.textlength(us, font=name_font) + 24
     draw.text((x, 180), str(s["rw"]), font=score_font, fill=colour, anchor="ls")
     x += draw.textlength(str(s["rw"]), font=score_font) + 12
-    draw.rounded_rectangle((x, 154, x + 30, 160), radius=3, fill=(111, 108, 120))
+    draw.rounded_rectangle((x, 154, x + 30, 160), radius=3, fill=DIM)
     x += 42
     draw.text((x, 180), str(s["rl"]), font=score_font, fill=TEXT, anchor="ls")
     x += draw.textlength(str(s["rl"]), font=score_font) + 24

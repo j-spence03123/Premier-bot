@@ -11,6 +11,7 @@ from .assets import (
     BACKGROUND,
     BODY_TEXT,
     CORAL,
+    DIM,
     GOLD,
     GREEN,
     MUTED,
@@ -199,7 +200,7 @@ def _draw_week(image, week, state, y, map_art, today, result, picks, pick_icons)
                     paste_contained(image, (pick_icons or {}).get(str(picks[index]).casefold()), cell)
                     draw = ImageDraw.Draw(image)
                 else:
-                    draw_dashed_box(draw, cell, (111, 108, 120), radius=6, dash=4, gap=3, width=1)
+                    draw_dashed_box(draw, cell, DIM, radius=6, dash=4, gap=3, width=1)
                 x += 42
         return y + row_h
 

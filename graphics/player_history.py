@@ -9,7 +9,6 @@ from utils.formatting import parse_time, uk_time
 from .assets import (
     BACKGROUND,
     BLUE,
-    CORAL,
     DIM,
     GREEN,
     MUTED,
@@ -207,7 +206,7 @@ def render_player_history(name, tag, mode, rows, icons, mmr=None, rank_icon=None
     y = header_end
     for date, items in groups:
         draw.text((LEFT, y + 22), f"{date}  ·  {len(items)} MATCH{'ES' if len(items) != 1 else ''}",
-                  font=match_font(15, True), fill=CORAL, anchor="lm")
+                  font=match_font(15, True), fill=MUTED, anchor="lm")
         y += 44
         for row, clock in items:
             won = row.get("won")
@@ -233,7 +232,7 @@ def render_player_history(name, tag, mode, rows, icons, mmr=None, rank_icon=None
                              row.get("score") or "—", match_font(18, True), gradient=False)
             draw = ImageDraw.Draw(image)
             kd = row["k"] / max(row["d"], 1)
-            values = {"K/D/A": (f"{row['k']}/{row['d']}/{row['a']}", BLUE),
+            values = {"K/D/A": (f"{row['k']}/{row['d']}/{row['a']}", TEXT),
                       "K/D": (f"{kd:.2f}", GREEN if kd >= 1.1 else RED if kd < 0.9 else TEXT),
                       "ACS": (str(row["acs"]), TEXT), "ADR": (str(row["adr"]), TEXT), "HS%": (f"{row['hs']}%", TEXT)}
             rr = row.get("rr")

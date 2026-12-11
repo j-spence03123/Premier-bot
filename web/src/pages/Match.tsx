@@ -46,8 +46,19 @@ export function Match() {
 
 function TeamBoards({ teams, topAcs }: { teams: Team[]; topAcs: number | null }) {
   const best = lobbyBest(teams.flatMap((team) => team.players));
+  const graded = teams.some((team) => team.players.some((player) => player.ps));
   return (
     <>
+      {/* The /recent image's key, in its words: PS grades by colour, and gold for the best in the lobby. */}
+      <p className="board-legend muted small">
+        {graded && (
+          <>
+            PS <span className="ps-merit">Merit</span> · <span className="ps-distinction">Distinction</span> · <span className="ps-perfect">500</span>
+            <span className="legend-sep" aria-hidden="true">|</span>
+          </>
+        )}
+        <span className="gold">Gold</span> = best in lobby
+      </p>
       {teams.map((team) => (
         <TeamBoard key={team.team} team={team} best={best} topAcs={topAcs} />
       ))}
@@ -58,7 +69,7 @@ function TeamBoards({ teams, topAcs }: { teams: Team[]; topAcs: number | null })
 function TeamBoard({ team, best, topAcs }: { team: Team; best: LobbyBest; topAcs: number | null }) {
   return (
     <section>
-      <SectionTitle title={`${team.squad_side ? "Squad's team" : "Opponents"} · ${team.team}`} tone={team.won === null ? undefined : team.won ? "green" : "red"} />
+      <SectionTitle title={`${team.squad_side ? "Squad's team" : "Opponents"} · ${team.team}`} />
       <ScoreHead />
       <div className="board">
         {team.players.map((player) => (

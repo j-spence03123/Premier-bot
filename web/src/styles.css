@@ -25,7 +25,7 @@
   --text: #f7f6f8; /* TEXT */
   --body: #dcdbe1; /* BODY_TEXT */
   --muted: #a09da8; /* MUTED */
-  --dim: #6f6c78; /* DIM */
+  --dim: #8e8b97; /* DIM: 5.1:1 on panels, 4.6:1 on tiles */
   --green: #66cf93; /* GREEN */
   --red: #f0636a; /* RED / CORAL */
   --loss-text: #f4979e; /* LOSS_TEXT */
@@ -227,6 +227,7 @@ img {
 }
 /* The viewer's name, when they have a profile: a quiet button to their own player page. */
 a.viewer-name {
+  position: relative;
   padding: 6px 10px;
   border: 1px solid var(--edge);
   border-radius: 6px;
@@ -618,7 +619,7 @@ a.viewer-name:hover {
 .rounds-n {
   display: flex;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--dim);
 }
 
@@ -774,6 +775,17 @@ a.pname:hover {
   height: 28px;
   flex: none;
 }
+.board-legend {
+  margin: 0 0 -6px;
+  text-align: right;
+}
+.board-legend .gold {
+  color: var(--gold);
+}
+.legend-sep {
+  margin: 0 10px;
+  color: var(--dim);
+}
 /* Riot's Performance Score grades, in the /recent card's colours (PS_GRADE_COLOURS). */
 .ps-merit {
   color: #6ed6a0;
@@ -880,7 +892,7 @@ a.pname:hover {
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  color: var(--red);
+  color: var(--muted);
   text-transform: uppercase;
 }
 .feed > section:first-child .date-group {
@@ -1304,7 +1316,7 @@ a.mention:hover {
   padding: 7px 30px 7px 12px;
   border: 1px solid var(--edge);
   border-radius: 7px;
-  background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0h10L5 6z' fill='%236f6c78'/%3E%3C/svg%3E") no-repeat right 11px center;
+  background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0h10L5 6z' fill='%238e8b97'/%3E%3C/svg%3E") no-repeat right 11px center;
   font: inherit;
   font-size: 13px;
   color: var(--body);
@@ -1772,11 +1784,15 @@ a.mention:hover {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* The portrait already shows the agent, so the time gets the room. */
+  .hrow .agent-name {
+    display: none;
+  }
   .hrow .rankup {
     display: block;
     width: fit-content;
     margin: 3px 0 0;
-    font-size: 10px;
+    font-size: 11px;
     padding: 1px 5px;
   }
   .rk-long {
@@ -1816,6 +1832,12 @@ a.mention:hover {
   a.viewer-name {
     padding: 4px 8px;
     font-size: 12px;
+  }
+  /* A 44px tap area round the 26px button, without changing how it looks. */
+  a.viewer-name::after {
+    content: "";
+    position: absolute;
+    inset: -9px -4px;
   }
   .nav {
     order: 1;
@@ -1927,9 +1949,19 @@ a.mention:hover {
   }
   .acct-switch {
     width: 100%;
+    overflow-x: auto;
   }
   .acct-switch a {
     flex: 1;
+    min-height: 44px;
+    display: grid;
+    place-items: center;
+  }
+  .acct-switch a small {
+    display: none;
+  }
+  .seg button {
+    min-height: 44px;
   }
   .act-row {
     row-gap: 4px;
