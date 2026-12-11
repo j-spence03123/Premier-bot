@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
-import { getJson, signOut, useApi } from "./api";
+import { getJson, useApi } from "./api";
 import { Empty, Loading } from "./components/ui";
 import { dateTime, timeAgo } from "./format";
 import { Match } from "./pages/Match";
@@ -57,11 +57,6 @@ export function App() {
             ) : (
               <span className="viewer-name" title="Signed in with Discord">{session.data.display_name}</span>
             )}
-            {!session.data.demo && (
-              <button type="button" className="button button-quiet button-small" onClick={() => signOut().then(() => window.location.assign("/"))}>
-                Sign out
-              </button>
-            )}
           </div>
         </div>
       </header>
@@ -101,9 +96,12 @@ function SyncBadge() {
     };
   }, []);
 
-  if (!status?.last_success_at) return <span className="sync sync-none">No data yet</span>;
+  // Only shown when something's wrong: the latest sync failed or none has finished for a while. Before the first
+  // sync, the pages say there's no data themselves.
+  if (!status?.last_success_at) return null;
   const stale = Date.now() - Date.parse(status.last_success_at) > STALE_AFTER_MS;
   const warn = status.last_sync_failed || stale;
+  if (!warn) return null;
   const text = `Updated ${timeAgo(status.last_success_at)}`;
   const detail = status.last_sync_failed
     ? `The latest sync (${dateTime(status.last_attempt_at)}) failed, so this is the last good data from ${dateTime(status.last_success_at)}.`

@@ -217,8 +217,13 @@ img {
   display: flex;
   align-items: center;
   gap: 12px;
+  margin-left: auto;
   font-size: 13px;
   color: var(--muted);
+}
+/* When the sync warning shows, it takes the push to the right and the viewer sits beside it. */
+.sync + .viewer {
+  margin-left: 0;
 }
 /* The viewer's name, when they have a profile: a quiet button to their own player page. */
 a.viewer-name {
@@ -282,10 +287,6 @@ a.viewer-name:hover {
 }
 .button-quiet {
   background: transparent;
-}
-.button-small {
-  padding: 5px 10px;
-  font-size: 11px;
 }
 .button-discord {
   background: var(--discord);
@@ -1850,7 +1851,14 @@ button.act-tile:hover {
     font-size: 15px;
   }
   .viewer-name {
-    display: none;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  a.viewer-name {
+    padding: 4px 8px;
+    font-size: 12px;
   }
   .nav {
     order: 1;

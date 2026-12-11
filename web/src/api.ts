@@ -62,6 +62,3 @@ export function useApi<T>(path: string | null): ApiState<T> {
   return { data, error, loading, reload };
 }
 
-export async function signOut(): Promise<void> {
-  await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });
-}
