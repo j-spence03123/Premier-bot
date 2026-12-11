@@ -20,7 +20,7 @@ export function Overview() {
       <h1 className="sr-only">Squad overview</h1>
       {data.form && <FormRow form={data.form} />}
       {data.rank_changes.length > 0 && <RankChanges changes={data.rank_changes} />}
-      <SectionTitle title="Matches" note="Newest first · open a match for its card" />
+      <SectionTitle title="Matches" />
       {data.matches.length ? (
         <MatchFeed matches={data.matches} />
       ) : (
@@ -92,7 +92,7 @@ function RankChanges({ changes }: { changes: RankChange[] }) {
   const shown = all ? changes : changes.slice(0, RANK_CARDS);
   return (
     <>
-      <SectionTitle title="Rank changes" note="From each account's stored RR history" />
+      <SectionTitle title="Rank changes" />
       <div className="rank-row">
         {shown.map((change) => {
           const up = change.direction === "up";
