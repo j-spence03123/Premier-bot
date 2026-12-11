@@ -110,8 +110,7 @@ function Crown() {
 }
 
 function RankChanges({ changes }: { changes: RankChange[] }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? changes : changes.slice(0, RANK_CARDS);
+  const shown = changes.slice(0, RANK_CARDS);
   return (
     <>
       <SectionTitle title="Rank changes" />
@@ -137,11 +136,6 @@ function RankChanges({ changes }: { changes: RankChange[] }) {
           );
         })}
       </div>
-      {changes.length > RANK_CARDS && (
-        <button type="button" className="link-button" onClick={() => setAll(!all)}>
-          {all ? "Show fewer" : `Show ${changes.length - RANK_CARDS} more`}
-        </button>
-      )}
     </>
   );
 }

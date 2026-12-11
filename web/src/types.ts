@@ -255,7 +255,14 @@ export interface ScoreboardPlayer {
   lobby: number | null;
   squad: PlayerRef | null;
   rr_change: number | null;
+  /** The bot's performance score, as the /recent card shows it under PRS, with the tier that colours its emblem. */
+  prs?: { score: number; tier: ScoreTier } | null;
+  /** Riot's Performance Score, as the /recent card shows it under PS, with its grade. */
+  ps?: { score: number; grade: PsGrade } | null;
 }
+
+export type ScoreTier = "elite" | "great" | "good" | "poor" | "bad";
+export type PsGrade = "pass" | "merit" | "distinction" | "perfect";
 
 export interface Team {
   team: string;

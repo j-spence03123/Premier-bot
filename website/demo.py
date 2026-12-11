@@ -197,6 +197,8 @@ class DemoWorld:
             "stats": {"score": round(kills * 200 + assists * 50 + damage * 0.6), "kills": kills, "deaths": deaths,
                       "assists": assists, "headshots": head, "bodyshots": body, "legshots": max(0, round(body * 0.12)),
                       "damage": {"dealt": damage, "received": round(deaths * 140)}},
+            # A made-up Riot Performance Score, from the stats so it costs no draws from the generator.
+            "performance": {"score": min(500, round(100 + 300 * kills / rounds + 80 * assists / rounds))},
         }
 
     # ---------- HenrikDev-shaped responses ----------

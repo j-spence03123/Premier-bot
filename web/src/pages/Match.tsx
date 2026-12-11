@@ -1,10 +1,11 @@
 import { Link, useParams } from "react-router-dom";
 import { useApi } from "../api";
-import { BoardHead, MatchHead, PlayerRow, Recap } from "../components/match";
+import { BoardHead, lobbyBest, MatchHead, PlayerRow, Recap, ScoreHead, ScoreRow } from "../components/match";
 import { Problem } from "../components/Problem";
 import { Empty, Loading, SectionTitle } from "../components/ui";
 import { dateTime, duration } from "../format";
 import type { MatchDetail, Team } from "../types";
+import type { LobbyBest } from "../components/match";
 
 export function Match() {
   const { matchId } = useParams();
@@ -21,7 +22,7 @@ export function Match() {
       {data.split && <p className="muted small">Squad players were on both teams; the result is shown for the side with more of them.</p>}
 
       {data.teams.length ? (
-        data.teams.map((team) => <TeamBoard key={team.team} team={team} topAcs={data.top_acs} />)
+        <TeamBoards teams={data.teams} topAcs={data.top_acs} />
       ) : (
         <div>
           <SectionTitle title="Squad in this match" />
@@ -43,26 +44,25 @@ export function Match() {
   );
 }
 
-function TeamBoard({ team, topAcs }: { team: Team; topAcs: number | null }) {
-  const verdict = team.won === null ? "" : team.won ? "won" : "lost";
-  const score = team.rounds_won !== null && team.rounds_lost !== null ? ` ${team.rounds_won}–${team.rounds_lost}` : "";
-  const squadCount = team.players.filter((player) => player.squad).length;
+function TeamBoards({ teams, topAcs }: { teams: Team[]; topAcs: number | null }) {
+  const best = lobbyBest(teams.flatMap((team) => team.players));
+  return (
+    <>
+      {teams.map((team) => (
+        <TeamBoard key={team.team} team={team} best={best} topAcs={topAcs} />
+      ))}
+    </>
+  );
+}
+
+function TeamBoard({ team, best, topAcs }: { team: Team; best: LobbyBest; topAcs: number | null }) {
   return (
     <section>
-      <SectionTitle
-        title={`${team.squad_side ? "Squad's team" : "Opponents"} · ${team.team}`}
-        tone={team.won === null ? undefined : team.won ? "green" : "red"}
-        note={`${verdict}${score}${squadCount ? " · squad names link to their profiles" : ""}`}
-      />
-      <BoardHead />
+      <SectionTitle title={`${team.squad_side ? "Squad's team" : "Opponents"} · ${team.team}`} tone={team.won === null ? undefined : team.won ? "green" : "red"} />
+      <ScoreHead />
       <div className="board">
         {team.players.map((player) => (
-          <PlayerRow
-            key={`${player.name}#${player.tag}`}
-            line={{ ...player, name: player.squad ? player.squad.display_name : player.name, tag: player.squad ? undefined : player.tag }}
-            topAcs={topAcs}
-            quiet={!player.squad}
-          />
+          <ScoreRow key={`${player.name}#${player.tag}`} player={player} best={best} topAcs={topAcs} />
         ))}
       </div>
     </section>

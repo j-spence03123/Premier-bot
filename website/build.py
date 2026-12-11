@@ -12,13 +12,14 @@ from typing import Any
 
 from graphics.match_card import play_tags
 from utils.formatting import parse_time
+from utils.performance_score import performance_scores, riot_performance, score_tier
 from utils.rounds import round_ends
 from utils.statistics import _first_blood_counts, _first_death_counts, build_row
 from utils.stored_matches import parse_stored
 
 Row = dict[str, Any]
 # Bumped when the scoreboard document gains fields; stored documents below it are rebuilt from the bot's cache.
-DETAIL_VERSION = 2
+DETAIL_VERSION = 3
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,12 @@ def _team_tags(detail: dict[str, Any], team_id: str) -> dict[str, list[str]]:
         return {}
 
 
+def _scores(rating: int | None, riot: tuple[int, str] | None) -> dict[str, Any]:
+    """The /recent card's two scores: the bot's performance score (PRS) with its tier, and Riot's (PS) with its grade."""
+    return {"prs": {"score": rating, "tier": score_tier(rating)} if rating is not None else None,
+            "ps": {"score": riot[0], "grade": riot[1]} if riot else None}
+
+
 def parse_detail(detail: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Row]] | None:
     """(match, scoreboard document, squad-format rows by PUUID) from a v4 match detail, or None if unusable.
 
@@ -87,6 +94,7 @@ def parse_detail(detail: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
     rounds_total = sum(int((team.get("rounds") or {}).get("won") or 0) for team in team_records.values())
     first_bloods = _first_blood_counts(detail.get("kills"))
     first_deaths = _first_death_counts(detail.get("kills"))
+    ratings = performance_scores(detail)
     teams = []
     rows: dict[str, Row] = {}
     for team_id in ("Red", "Blue"):
@@ -107,6 +115,7 @@ def parse_detail(detail: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
                 "k": row["k"], "d": row["d"], "a": row["a"], "acs": row["acs"], "adr": row["adr"],
                 "hs": row["hs"] if shots else None, "fb": row["fb"], "fd": first_deaths.get(player.get("puuid"), 0),
                 "tags": tags.get(puuid or "", []),
+                **_scores(ratings.get(player.get("puuid")), riot_performance(player)),
             })
             if puuid:
                 won = record.get("won") if isinstance(record.get("won"), bool) else None

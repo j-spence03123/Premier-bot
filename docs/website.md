@@ -5,7 +5,8 @@ history and match history, and full match scoreboards. It is called **Premier** 
 (set `SITE_NAME` to rename it). It uses the look of the bot's own cards: the same colours, Roboto, map art,
 W/L chips and play tags.
 
-- **Overview**: squad form (last results, K/D, ACS, ADR, streak), the top performer, recent rank changes, and
+- **Overview**: squad form (last results, K/D, ACS, ADR, streak), the top performer, the last three rank changes
+  (each member's newest, from main accounts only), and
   recent competitive matches grouped by day. A game several squad members played shows once. Each match is a
   compact row that opens into its match card (the newest starts open): map header, rounds by half, and each
   squad player's row with their play tags, ACS and place in the lobby, K/D/A, HS% and first bloods/deaths.
@@ -28,8 +29,10 @@ W/L chips and play tags.
   card, and the match page shows it too. Where several servers posted a match, the site shows the recap from
   `SITE_GUILD_ID`'s server. Nothing asks the AI for a recap on the website's behalf, so matches the feed didn't post
   (from before this was added, or not in a feed channel) have none.
-- **Match**: the match card for both teams, with every player's tags and stats, squad members linked to their
-  profiles.
+- **Match**: the match card for both teams, with every player's tags and the `/recent` scoreboard's columns: rank,
+  PRS (the bot's performance score, with its tier emblem), PS (Riot's Performance Score, coloured by grade), ACS,
+  K, D, A, +/−, K/D, ADR, HS% and first bloods/deaths, with the best in the lobby in gold. Squad members link
+  to their profiles.
 
 Every stat panel says how many games it covers and their date range, so a recent sample never reads as an
 all-time record.
@@ -65,8 +68,9 @@ all-time record.
   data and shows a "last sync failed" notice with the time of the last update. Missing ranks, RR changes and
   scoreboards show as unavailable rather than as zeros.
 - **Play tags** (MVP, ENTRY, CLUTCH and the rest) are worked out by the same code that draws the bot's match
-  cards, when a scoreboard is stored. Scoreboards saved by an older version of the site are rebuilt with tags
-  from match details still in the bot's cache (no requests); older ones stay untagged.
+  cards, when a scoreboard is stored, and so are the two scores. Scoreboards saved by an older version of the
+  site are rebuilt with tags and scores from match details still in the bot's cache (no requests); older ones
+  stay as they were, with dashes for the scores.
 
 ## 1. Create the Discord OAuth2 settings
 

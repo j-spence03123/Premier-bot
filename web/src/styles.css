@@ -733,6 +733,68 @@ a.pname:hover {
   display: none;
 }
 
+/* The full scoreboard on a match page: the /recent card's columns (rank, PRS, PS, ACS, K, D, A, +/−, K/D, ADR, HS%,
+   FB, FD) on the match card's rows. Gold marks the best value in the lobby, as on the card. */
+.board-head.full,
+.prow.full {
+  grid-template-columns: 60px 30px minmax(0, 1fr) 76px 44px 92px repeat(3, 32px) 40px 46px 40px 46px 28px 28px;
+  gap: 10px;
+}
+.prow.full {
+  padding: 10px 14px;
+}
+.board-head.full {
+  padding: 0 14px 8px;
+}
+.prow.full .portrait {
+  width: 60px;
+  height: 60px;
+}
+.rank-icon.row-rank {
+  width: 30px;
+  height: 30px;
+}
+.prow.full .pname {
+  font-size: 19px;
+}
+.prow.full .c {
+  font-size: 18px;
+}
+.prow.full .acs {
+  grid-template-columns: 1fr;
+}
+.prow.full .acs b {
+  font-size: 18px;
+}
+.prow.full .gold,
+.prow.full .acs.gold b {
+  color: var(--gold);
+}
+.prs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 18px;
+}
+.prs-emblem {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+/* Riot's Performance Score grades, in the /recent card's colours (PS_GRADE_COLOURS). */
+.ps-merit {
+  color: #6ed6a0;
+}
+.ps-distinction {
+  color: #c8a0ff;
+}
+.ps-perfect {
+  color: var(--gold);
+}
+.ps-none {
+  color: var(--dim);
+}
+
 /* ---------- Overview ---------- */
 .top-player {
   display: flex;
@@ -1610,6 +1672,31 @@ a.mention:hover {
   .open .prow {
     grid-template-columns: 56px minmax(0, 1fr) 150px 110px 60px 56px 66px;
   }
+  .board-head.full,
+  .prow.full {
+    grid-template-columns: 46px 26px minmax(0, 1fr) 68px 38px 64px repeat(3, 26px) 34px 40px 34px 42px 22px 22px;
+    gap: 7px;
+  }
+  .prow.full .portrait {
+    width: 46px;
+    height: 46px;
+  }
+  .rank-icon.row-rank {
+    width: 26px;
+    height: 26px;
+  }
+  .prow.full .c,
+  .prow.full .acs b,
+  .prs {
+    font-size: 16px;
+  }
+  .prs-emblem {
+    width: 24px;
+    height: 24px;
+  }
+  .prow.full .pname {
+    font-size: 17px;
+  }
 }
 
 @media (max-width: 860px) {
@@ -1657,6 +1744,46 @@ a.mention:hover {
   .prow .tap b {
     color: var(--text);
     font-size: 14px;
+  }
+  .prow.full {
+    grid-template-columns: 48px 26px minmax(0, 1fr) auto;
+  }
+  .prow.full .tap {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px 8px;
+    margin: 0;
+  }
+  .prow.full .tap div {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .prow.full .tap dt {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .prow.full .tap dd {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .prow.full .tap dd.green {
+    color: var(--green);
+  }
+  .prow.full .tap dd.red {
+    color: var(--red);
+  }
+  .prow.full .tap dd.gold,
+  .prow.full .tap dd.ps-perfect {
+    color: var(--gold);
+  }
+  .prow.full .tap dd.ps-merit {
+    color: #6ed6a0;
+  }
+  .prow.full .tap dd.ps-distinction {
+    color: #c8a0ff;
   }
   .hist-head {
     display: none;

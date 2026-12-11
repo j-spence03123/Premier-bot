@@ -20,6 +20,7 @@ import pytest
 from services import site_sync
 from services.site_sync import RequestBudget, SiteSync
 from services.valorant_api import ValorantAPIError
+from website.build import DETAIL_VERSION
 from website.demo import MEMBERS, DemoWorld, demo_sync
 from website.store import SiteStore, StoreUnavailable, open_reader
 from website.views import NotFound, SiteView, tier_name
@@ -258,6 +259,12 @@ async def test_overview_form_and_rank_changes_give_their_sample(world, store):
     assert form["wins"] + form["losses"] + form["other"] == form["sample"]
     for change in overview["rank_changes"]:
         assert change["direction"] == ("up" if change["to"]["id"] > change["from"]["id"] else "down")
+    # One change per member, the newest first, from main accounts only, three at most.
+    changes = overview["rank_changes"]
+    members = [change["player"]["member"] for change in changes]
+    assert 0 < len(changes) <= 3 and len(set(members)) == len(members)
+    assert all(change["player"]["slot"] == "main" for change in changes)
+    assert [change["date"] for change in changes] == sorted((change["date"] for change in changes), reverse=True)
 
 
 async def test_backfill_runs_once_and_history_is_kept(world, store):
@@ -456,7 +463,7 @@ async def test_older_scoreboards_are_rebuilt_from_the_bots_cache_without_request
                     player.pop("tags")
             db.execute("UPDATE matches SET detail = ? WHERE match_id = ?", (json.dumps(document), match_id))
         db.commit()
-    assert set(store.sync_state(2)["outdated_detail"]) == set(stored)
+    assert set(store.sync_state(DETAIL_VERSION)["outdated_detail"]) == set(stored)
 
     cached = next(iter(stored))  # the bot still has one of them cached; the rest have expired
     app_sync = demo_sync(world, store)
@@ -466,9 +473,10 @@ async def test_older_scoreboards_are_rebuilt_from_the_bots_cache_without_request
     app_sync.budget = RequestBudget(0)
     assert await app_sync.run(NOW)
 
-    assert store.sync_state(2)["outdated_detail"] and cached not in store.sync_state(2)["outdated_detail"]
+    assert store.sync_state(DETAIL_VERSION)["outdated_detail"] and cached not in store.sync_state(DETAIL_VERSION)["outdated_detail"]
     page = read(store, lambda view: view.match(cached))
     assert any(player["tags"] for team in page["teams"] for player in team["players"])
+    assert all(player["prs"] and player["ps"] for team in page["teams"] for player in team["players"])
     other = next(match_id for match_id in stored if match_id != cached)
     assert read(store, lambda view: view.match(other))["teams"]  # an outdated scoreboard still shows, untagged
 

@@ -18,7 +18,7 @@ RANK_GROUPS = ("Iron", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Ascen
 OVERVIEW_MATCHES = 20
 FORM_SAMPLE = 10
 HISTORY_LIMIT = 5000  # a safety cap: the whole backfilled history fits well within it
-RANK_CHANGES = 8
+RANK_CHANGES = 3
 TOP_PERFORMER_MIN_GAMES = 3
 RECENT_RESULTS = 5
 
@@ -302,14 +302,19 @@ class SiteView:
         return moves
 
     def rank_changes(self) -> list[dict[str, Any]]:
-        """The latest tier changes across the squad's stored RR history, with the match each came from."""
+        """The latest tier change of each member's main account in the stored RR history, newest first, with the
+        match each came from: one per member, and no smurfs."""
+        mains = {puuid: account for puuid, account in self.by_puuid.items() if account["slot"] == "main"}
         by_player: dict[str, list[dict[str, Any]]] = {}
-        for point in self.reader.rank_history(self.by_puuid):
+        for point in self.reader.rank_history(mains):
             by_player.setdefault(point["puuid"], []).append(point)
-        changes = [{"player": self.player_ref(self.by_puuid[puuid]), **move}
-                   for puuid, points in by_player.items() for move in self.tier_moves(points)]
-        changes.sort(key=lambda change: change["date"], reverse=True)
-        changes = changes[:RANK_CHANGES]
+        latest: dict[str, dict[str, Any]] = {}
+        for puuid, points in by_player.items():
+            account = mains[puuid]
+            for move in self.tier_moves(points):
+                if (move["date"] or "") > (latest.get(account["member_slug"], {}).get("date") or ""):
+                    latest[account["member_slug"]] = {"player": self.player_ref(account), **move}
+        changes = sorted(latest.values(), key=lambda change: change["date"], reverse=True)[:RANK_CHANGES]
         for change in changes:
             match = self.reader.match(change["match_id"])
             row = next((item for item in self.reader.match_rows([change["match_id"]])
@@ -430,7 +435,7 @@ class SiteView:
                     players.append({
                         "name": player["name"], "tag": player["tag"], "agent": self.agent(player.get("agent_id"), player.get("agent")),
                         "tier": self.tier(player.get("tier"), player.get("tier_name")),
-                        **{key: player.get(key) for key in ("k", "d", "a", "acs", "adr", "hs", "fb", "fd")},
+                        **{key: player.get(key) for key in ("k", "d", "a", "acs", "adr", "hs", "fb", "fd", "prs", "ps")},
                         "tags": player.get("tags") or [], "lobby": lobby.get(player.get("puuid"), {}).get("lobby"),
                         "squad": squad["player"] if squad else None, "rr_change": squad["rr_change"] if squad else None,
                     })

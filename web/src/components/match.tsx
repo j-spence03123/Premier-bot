@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { num } from "../format";
-import type { Agent, MapArt, MatchRecap, PlayerRef, Result, Round, Score } from "../types";
-import { AgentIcon, Bar, Img, KD, KDA, playerPath, resultKind, RRChange, Tags } from "./ui";
+import { kd, num } from "../format";
+import type { Agent, MapArt, MatchRecap, PlayerRef, PsGrade, Result, Round, Score, ScoreboardPlayer, ScoreTier } from "../types";
+import { AgentIcon, Bar, Img, KD, KDA, playerPath, RankIcon, resultKind, RRChange, Tags } from "./ui";
 
 const END_LABEL: Record<NonNullable<Round["end"]>, string> = {
   e: "elimination",
@@ -214,6 +214,196 @@ export function PlayerRow({ line, topAcs, quiet = false }: { line: PlayerLine; t
           FB/FD <b>{fbfd}</b>
         </span>
       </div>
+    </div>
+  );
+}
+
+// ---------- Full scoreboard, with the /recent card's columns ----------
+
+/** The stat columns that turn gold for the best value in the lobby, as on the /recent card. Deaths and first deaths
+ *  are lower-is-better and never do, and neither do the two scores. */
+export type BestColumn = "acs" | "k" | "a" | "pm" | "kd" | "adr" | "hs" | "fb";
+export type LobbyBest = Partial<Record<BestColumn, number>>;
+
+function columnValues(player: ScoreboardPlayer): Record<BestColumn, number | null> {
+  const { k, d } = player;
+  return {
+    acs: player.acs,
+    k,
+    a: player.a,
+    pm: k !== null && d !== null ? k - d : null,
+    kd: k !== null && d !== null ? Math.round((k / Math.max(d, 1)) * 100) / 100 : null,
+    adr: player.adr,
+    hs: player.hs,
+    fb: player.fb,
+  };
+}
+
+/** The best value in each gold column across every player in the match. */
+export function lobbyBest(players: ScoreboardPlayer[]): LobbyBest {
+  const best: LobbyBest = {};
+  for (const player of players) {
+    for (const [column, value] of Object.entries(columnValues(player)) as [BestColumn, number | null][]) {
+      if (value !== null && (best[column] === undefined || value > (best[column] ?? 0))) best[column] = value;
+    }
+  }
+  return best;
+}
+
+// The PRS emblem's tiers, as graphics/recent_scoreboard.py draws them: a colour and which of the five bars light up.
+const TIER_COLOUR: Record<ScoreTier, string> = {
+  elite: "rgb(0 184 248)",
+  great: "rgb(32 224 96)",
+  good: "rgb(232 176 40)",
+  poor: "rgb(160 192 200)",
+  bad: "rgb(196 132 140)",
+};
+type Bar5 = "top" | "left" | "right" | "bottom left" | "bottom right";
+const TIER_BARS: Record<ScoreTier, Bar5[]> = {
+  elite: ["top", "left", "right", "bottom left", "bottom right"],
+  great: ["left", "right", "bottom left", "bottom right"],
+  good: ["top", "bottom left", "bottom right"],
+  poor: ["bottom left", "bottom right"],
+  bad: ["top"],
+};
+
+// The emblem's shapes in a 100×100 box: a flat-topped pentagon of five bars around a white crown.
+const EMBLEM = (() => {
+  const corner = (index: number, radius: number): [number, number] => {
+    const angle = ((90 + 72 * index) * Math.PI) / 180;
+    return [50 + radius * Math.cos(angle), 50 + radius * Math.sin(angle) * 1.02];
+  };
+  const along = (a: [number, number], b: [number, number], t: number) => `${(a[0] + (b[0] - a[0]) * t).toFixed(2)},${(a[1] + (b[1] - a[1]) * t).toFixed(2)}`;
+  const edges: [Bar5, number, number][] = [["bottom left", 0, 1], ["left", 1, 2], ["top", 2, 3], ["right", 3, 4], ["bottom right", 4, 0]];
+  const gap = 0.1;
+  const bars = edges.map(([name, start, stop]) => {
+    const [oa, ob, ia, ib] = [corner(start, 50), corner(stop, 50), corner(start, 34), corner(stop, 34)];
+    return { name, points: [along(oa, ob, gap), along(oa, ob, 1 - gap), along(ia, ib, 1 - gap * 1.3), along(ia, ib, gap * 1.3)].join(" ") };
+  });
+  const core = [0, 1, 2, 3, 4].map((index) => corner(index, 34 * 0.9).map((value) => value.toFixed(2)).join(",")).join(" ");
+  return { bars, core, crown: "35,58.6 35,40 43.1,49 50,36.4 56.9,49 65,40 65,58.6" };
+})();
+
+function ScoreEmblem({ tier }: { tier: ScoreTier }) {
+  const lit = TIER_BARS[tier];
+  return (
+    <svg className="prs-emblem" viewBox="0 0 100 100" aria-hidden="true">
+      {EMBLEM.bars.map((bar) => (
+        <polygon key={bar.name} points={bar.points} fill={lit.includes(bar.name) ? TIER_COLOUR[tier] : "rgb(72 80 88)"} />
+      ))}
+      <polygon points={EMBLEM.core} fill="rgb(16 20 26)" />
+      <polygon points={EMBLEM.crown} fill="rgb(240 240 244)" />
+    </svg>
+  );
+}
+
+const GRADE_LABEL: Record<PsGrade, string> = { pass: "Pass", merit: "Merit", distinction: "Distinction", perfect: "Perfect" };
+
+export function ScoreHead() {
+  return (
+    <div className="board-head full" aria-hidden="true">
+      <span />
+      <span />
+      <span className="label">Player</span>
+      <span className="label" title="Performance score, the bot's 0–1000 rating">PRS</span>
+      <span className="label c" title="Riot's Performance Score: green is Merit, purple Distinction, gold a perfect 500">PS</span>
+      <span className="label">ACS</span>
+      <span className="label c">K</span>
+      <span className="label c">D</span>
+      <span className="label c">A</span>
+      <span className="label c">+/−</span>
+      <span className="label c">K/D</span>
+      <span className="label c">ADR</span>
+      <span className="label c">HS%</span>
+      <span className="label c">FB</span>
+      <span className="label c">FD</span>
+    </div>
+  );
+}
+
+/** A full scoreboard row: the match card's portrait, name and tags, then every column of the /recent card. */
+export function ScoreRow({ player, best, topAcs }: { player: ScoreboardPlayer; best: LobbyBest; topAcs: number | null }) {
+  const mvp = player.tags.includes("MVP");
+  const values = columnValues(player);
+  const gold = (column: BestColumn) => (values[column] !== null && values[column] === best[column] ? " gold" : "");
+  const cell = (column: BestColumn, text: string, tone = "") => <div className={`c num xs-hide${gold(column) || (tone ? ` ${tone}` : "")}`}>{text}</div>;
+  const pm = values.pm;
+  const pmText = pm === null ? "–" : pm > 0 ? `+${pm}` : String(pm);
+  const pmTone = pm === null || pm === 0 ? "" : pm > 0 ? "green" : "red";
+  const kdText = kd(player.k, player.d);
+  const prs = player.prs;
+  const ps = player.ps;
+  const psText = ps ? String(ps.score) : "–";
+  return (
+    <div className={`prow full${mvp ? " top" : ""}${player.squad ? " squad" : " opp"}`}>
+      <AgentIcon agent={player.agent} />
+      <RankIcon tier={player.tier} className="rank-icon row-rank" />
+      <div className="who-cell">
+        <div className="name-line">
+          {player.squad ? (
+            <Link to={playerPath(player.squad)} className="pname">
+              {player.squad.display_name}
+            </Link>
+          ) : (
+            <span className="pname">
+              {player.name}
+              <span className="ptag">#{player.tag}</span>
+            </span>
+          )}
+          <small>{player.agent?.name ?? ""}</small>
+          {player.squad && player.rr_change !== null && (
+            <small className="rr-inline">
+              <RRChange value={player.rr_change} suffix=" RR" />
+            </small>
+          )}
+        </div>
+        <Tags tags={player.tags} />
+      </div>
+      <div className="prs">
+        {prs ? (
+          <>
+            <ScoreEmblem tier={prs.tier} />
+            <b className="num">{prs.score}</b>
+          </>
+        ) : (
+          <b className="dim">–</b>
+        )}
+      </div>
+      <div className={`c num xs-hide ps-${ps?.grade ?? "none"}`} title={ps ? GRADE_LABEL[ps.grade] : "No Performance Score"}>
+        {psText}
+      </div>
+      <div className={`acs xs-hide${gold("acs")}`}>
+        <b className="num">{num(player.acs)}</b>
+        <Bar value={player.acs} max={topAcs ?? 400} tone={mvp ? "gold" : "blue"} />
+      </div>
+      {cell("k", num(player.k))}
+      <div className="c num xs-hide">{num(player.d)}</div>
+      {cell("a", num(player.a))}
+      {cell("pm", pmText, pmTone)}
+      {cell("kd", kdText)}
+      {cell("adr", num(player.adr))}
+      {cell("hs", num(player.hs, "%"))}
+      {cell("fb", num(player.fb))}
+      <div className="c num xs-hide">{num(player.fd)}</div>
+      <dl className="tap">
+        {(
+          [
+            ["PS", psText, ps ? `ps-${ps.grade}` : ""],
+            ["ACS", num(player.acs), gold("acs")],
+            ["K/D/A", `${num(player.k)}/${num(player.d)}/${num(player.a)}`, ""],
+            ["+/−", pmText, gold("pm") || pmTone],
+            ["K/D", kdText, gold("kd")],
+            ["ADR", num(player.adr), gold("adr")],
+            ["HS", num(player.hs, "%"), gold("hs")],
+            ["FB/FD", `${num(player.fb)}/${num(player.fd)}`, ""],
+          ] as const
+        ).map(([label, value, tone]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd className={tone.trim()}>{value}</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }
