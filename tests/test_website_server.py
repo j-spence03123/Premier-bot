@@ -76,7 +76,7 @@ async def test_api_needs_a_signed_in_server_member(tmp_path, site_db, static_dir
     client = await client_for(settings_for(tmp_path, site_db, static_dir))
     try:
         session = await (await client.get("/api/session")).json()
-        assert session == {"signed_in": False, "display_name": None, "site_name": "Clutchboard", "demo": False}
+        assert session == {"signed_in": False, "display_name": None, "site_name": "Premier", "demo": False}
         for path in ("/api/status", "/api/overview", "/api/players", "/api/players/abc", "/api/matches/abc"):
             response = await client.get(path)
             assert response.status == 401, path

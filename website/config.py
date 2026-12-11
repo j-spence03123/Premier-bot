@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 from website.store import SITE_DB_NAME
 
 CODE_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_SITE_NAME = "Clutchboard"
+DEFAULT_SITE_NAME = "Premier"
 
 
 @dataclass(frozen=True)

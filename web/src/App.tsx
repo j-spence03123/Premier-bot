@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { getJson, signOut, useApi } from "./api";
-import { BrandMark } from "./components/BrandMark";
 import { Empty, Loading } from "./components/ui";
 import { dateTime, timeAgo } from "./format";
 import { Match } from "./pages/Match";
@@ -43,7 +42,6 @@ export function App() {
       <header className="topbar">
         <div className="topbar-inner">
           <Link to="/" className="brand" aria-label={`${session.data.site_name} home`}>
-            <BrandMark />
             <span className="brand-name">{session.data.site_name}</span>
           </Link>
           <nav className="nav" aria-label="Main">

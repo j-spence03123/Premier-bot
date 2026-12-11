@@ -1,4 +1,3 @@
-import { BrandMark } from "../components/BrandMark";
 
 const MESSAGES: Record<string, string> = {
   "not-member": "That Discord account isn't a member of the squad's server, so it can't see the site.",
@@ -13,7 +12,6 @@ export function SignIn({ siteName }: { siteName: string }) {
   return (
     <main className="signin">
       <div className="signin-card">
-        <BrandMark />
         <h1>{siteName}</h1>
         <p className="muted">The squad's ranks, recent form and match history. Members of the squad's Discord server only.</p>
         {message && (

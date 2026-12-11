@@ -1,7 +1,7 @@
 # Squad website
 
 A members-only website for the squad: the recent match feed, a player directory, player profiles with rank
-history and match history, and full match scoreboards. It is called **Clutchboard** by default
+history and match history, and full match scoreboards. It is called **Premier** by default
 (set `SITE_NAME` to rename it). It uses the look of the bot's own cards: the same colours, Roboto, map art,
 W/L chips and play tags.
 
@@ -87,7 +87,7 @@ Add these to the bot's `.env` (both services run from the same folder and read t
 | `SITE_URL` | site | | The site's public address, e.g. `https://squad.example.com` (https required; `http://localhost` is allowed for testing) |
 | `SITE_HOST` | site | `127.0.0.1` | Address the site listens on; keep it local behind a reverse proxy |
 | `SITE_PORT` | site | `8090` | Port the site listens on |
-| `SITE_NAME` | site | `Clutchboard` | Name shown in the header |
+| `SITE_NAME` | site | `Premier` | Name shown in the header |
 | `SITE_STATIC_DIR` | site | `web/dist` | The built frontend |
 | `DATA_DIR` | bot, site | working directory | Must be the same for both: the site reads `site.sqlite3` from it |
 

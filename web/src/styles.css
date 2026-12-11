@@ -154,12 +154,6 @@ img {
   text-transform: uppercase;
   display: flex;
   align-items: center;
-  gap: 10px;
-}
-.brand-mark {
-  width: 28px;
-  height: 28px;
-  flex: none;
 }
 .nav {
   display: flex;
@@ -1538,10 +1532,6 @@ a.pname:hover {
   text-align: center;
   align-items: center;
 }
-.signin-card .brand-mark {
-  width: 48px;
-  height: 48px;
-}
 .signin-card h1 {
   font-size: 26px;
   letter-spacing: 0.08em;
@@ -1677,13 +1667,27 @@ a.pname:hover {
 }
 
 @media (max-width: 640px) {
+  /* Two rows on phones: name, sync badge and sign-out on top, the page tabs underneath. */
   .topbar-inner {
     padding: 0 12px;
-    gap: 10px;
+    height: auto;
+    flex-wrap: wrap;
+    gap: 0 10px;
   }
-  .brand-name,
+  .brand {
+    height: 50px;
+    font-size: 15px;
+  }
   .viewer-name {
     display: none;
+  }
+  .nav {
+    order: 1;
+    flex-basis: calc(100% + 24px);
+    height: 42px;
+    margin: 0 -12px;
+    padding: 0 3px;
+    border-top: 1px solid var(--edge);
   }
   .nav a {
     padding: 0 9px;
