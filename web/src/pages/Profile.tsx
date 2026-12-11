@@ -4,8 +4,8 @@ import { useApi } from "../api";
 import { Problem } from "../components/Problem";
 import { RankChart } from "../components/RankChart";
 import { AgentIcon, Bar, Card, Chips, Empty, KD, Loading, Pill, RankIcon, resultKind, RRChange, Stat } from "../components/ui";
-import { average, byDay, clock, dateRange, dayKey, largeIcon, num, plural, seasonLabel, signed, slotLabels, timeAgo } from "../format";
-import type { Act, HistoryMatch, PlayerForm, Profile as ProfileData, Rank } from "../types";
+import { average, byDay, clock, dateRange, dayKey, shortDate, largeIcon, num, plural, seasonLabel, signed, slotLabels, timeAgo } from "../format";
+import type { Act, HistoryMatch, PlayerForm, Profile as ProfileData, Rank, RankPoint } from "../types";
 
 type ResultFilter = "all" | "win" | "loss";
 const FORM_SAMPLE = 10;
@@ -55,7 +55,7 @@ export function Profile() {
 
       <div className="row-2">
         <RankCard rank={data.rank} name={name ?? ""} tag={tag} region={selected?.region ?? null} memberName={data.member.display_name} />
-        <RecordCard totals={data.totals} matches={matches} act={act} />
+        <RecordCard totals={data.totals} matches={matches} act={act} points={points} />
       </div>
 
       {matches.length > 0 && <FormStrip form={formOf(matches.slice(0, FORM_SAMPLE))} />}
@@ -165,7 +165,19 @@ function RankCard({ rank, name, tag, region, memberName }: { rank: Rank | null; 
   );
 }
 
-function RecordCard({ totals, matches, act }: { totals: ProfileData["totals"]; matches: HistoryMatch[]; act: Act | null }) {
+/** The highest rank and RR reached after any game with RR data in these points (unranked games aside). */
+function peakOf(points: RankPoint[]): RankPoint | null {
+  let best: RankPoint | null = null;
+  const height = (point: RankPoint) => point.elo ?? (point.tier?.id ?? 0) * 100 + (point.rr ?? 0);
+  for (const point of points) {
+    if (!point.tier || point.tier.id < 3) continue;
+    if (!best || height(point) > height(best)) best = point;
+  }
+  return best;
+}
+
+function RecordCard({ totals, matches, act, points }: { totals: ProfileData["totals"]; matches: HistoryMatch[]; act: Act | null; points: RankPoint[] }) {
+  const peak = act ? peakOf(points) : null;
   const wins = matches.filter((match) => match.result === "win").length;
   const losses = matches.filter((match) => match.result === "loss").length;
   const decided = wins + losses;
@@ -189,6 +201,22 @@ function RecordCard({ totals, matches, act }: { totals: ProfileData["totals"]; m
         </>
       ) : (
         <p className="muted small">No decided games stored yet.</p>
+      )}
+      {act && (
+        <div className="act-peak">
+          {peak ? (
+            <>
+              <RankIcon tier={peak.tier} className="rank-icon small" />
+              <span>
+                <span className="label">Peak this act</span> <b>{peak.tier?.name ?? "Unknown rank"}</b>
+                {typeof peak.rr === "number" ? ` · ${peak.rr} RR` : ""}
+                <span className="muted"> · {shortDate(peak.date)}</span>
+              </span>
+            </>
+          ) : (
+            <span className="muted small">No ranked RR data for this act.</span>
+          )}
+        </div>
       )}
     </section>
   );

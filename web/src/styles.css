@@ -1104,6 +1104,22 @@ a.pname:hover {
   font-weight: 700;
   margin: 10px 0 12px;
 }
+.act-peak {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--edge);
+  font-size: 14px;
+}
+.act-peak .label {
+  margin-right: 4px;
+}
+.rank-icon.small {
+  width: 30px;
+  height: 30px;
+}
 .record-big .pct {
   font-size: 14px;
   color: var(--muted);
