@@ -83,13 +83,19 @@ function MemberCard({ member }: { member: Member }) {
           <span>{account.riot_id}</span>
         </div>
       </div>
-      {member.accounts.length > 1 && (
+      {member.accounts.length > 1 ? (
         <div className="seg" role="tablist" aria-label={`${member.display_name}'s accounts`}>
           {member.accounts.map((item, position) => (
             <button key={item.account} type="button" role="tab" aria-selected={position === index} className={position === index ? "on" : ""} onClick={() => setIndex(position)}>
               {labels[position]}
             </button>
           ))}
+        </div>
+      ) : (
+        <div className="seg placeholder" aria-hidden="true">
+          <button type="button" tabIndex={-1} disabled>
+            Main
+          </button>
         </div>
       )}
       <div>
