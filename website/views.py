@@ -81,6 +81,45 @@ class SiteView:
         icon = (self.catalog.get("tiers") or {}).get(str(tier)) if tier >= 3 else None
         return {"id": tier, "name": tier_name(tier) or name, "icon": icon}
 
+    def act_tier(self, tier: Any, name: Any) -> dict[str, Any] | None:
+        """A tier from an act's summary. Acts before Ascendant numbered the ranks differently (Immortal 1 was 21),
+        so where the name disagrees with the number, the tier with that name today is used."""
+        if type(tier) is int and isinstance(name, str) and tier_name(tier) != name:
+            tier = next((number for number in range(3, 28) if tier_name(number) == name), tier)
+        return self.tier(tier, name)
+
+    def act_peaks(self, rank: dict[str, Any] | None, points: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Each act the account played, newest first, with its peak: the higher of the best rank a game was won at
+        (from the account's act summaries) and the best rank held after a game in the stored RR history."""
+        calendar = {str(act["id"]): position for position, act in enumerate(self.acts)}
+        names = {str(act["id"]): act["name"] for act in self.acts}
+        found: dict[str, dict[str, Any]] = {}
+        for position, item in enumerate((rank or {}).get("acts") or []):
+            key = item.get("id") or item.get("short")
+            if not key or not (item.get("games") or item.get("win_tier") or (item.get("end_tier") or 0) >= 3):
+                continue
+            won = self.act_tier(item.get("win_tier"), item.get("win_tier_name"))
+            final = self.act_tier(item.get("end_tier"), item.get("end_tier_name"))
+            found[key] = {
+                "id": key, "name": names.get(key), "short": item.get("short"), "games": item.get("games"),
+                "wins": item.get("wins"), "final": {**final, "rr": item.get("end_rr")} if final and final["id"] >= 3 else None,
+                "peak": {**won, "rr": None, "date": None} if won and won["id"] >= 3 else None, "order": position,
+            }
+        for point in points:
+            act = self.act_of(point["date"])
+            if not act or type(point["tier"]) is not int or point["tier"] < 3:
+                continue
+            entry = found.setdefault(act, {"id": act, "name": names.get(act), "short": None, "games": None,
+                                           "wins": None, "final": None, "peak": None, "order": -1})
+            peak = entry["peak"]
+            held = (point["tier"], point["rr"] if type(point["rr"]) is int else -1)
+            if peak is None or held > (peak["id"], peak["rr"] if type(peak["rr"]) is int else -1):
+                tier = self.tier(point["tier"], point["tier_name"]) or {}
+                entry["peak"] = {**tier, "rr": point["rr"], "date": point["date"]}
+        # Acts in the calendar by their dates; any older ones it doesn't know after them, in HenrikDev's order.
+        ordered = sorted(found.values(), key=lambda entry: (calendar.get(entry["id"], -1), entry["order"]), reverse=True)
+        return [{key: value for key, value in entry.items() if key != "order"} for entry in ordered if entry["peak"]]
+
     def agent(self, agent_id: Any, name: Any) -> dict[str, Any] | None:
         known = (self.catalog.get("agents") or {}).get(str(agent_id or "").lower()) or {}
         label = name or known.get("name")
@@ -342,6 +381,7 @@ class SiteView:
                        "to": history[0]["started_at"] if history else None, "limit": HISTORY_LIMIT,
                        "complete": self.reader.history_complete(account["puuid"]) if account["puuid"] else None},
             "acts": acts,
+            "act_peaks": self.act_peaks(account["rank"], points),
             "rank_history": [{"date": point["date"], "match_id": point["match_id"],
                               "tier": self.tier(point["tier"], point["tier_name"]), "rr": point["rr"],
                               "elo": point["elo"], "change": point["change"], "act": self.act_of(point["date"])}

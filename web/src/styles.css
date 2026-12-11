@@ -1176,6 +1176,76 @@ a.mention:hover {
   width: 30px;
   height: 30px;
 }
+
+/* Peak rank by act: a tile per act, newest first. */
+.act-peaks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+.act-peaks > li {
+  display: flex;
+}
+.act-tile {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  text-align: left;
+  font: inherit;
+  color: var(--body);
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+button.act-tile {
+  cursor: pointer;
+}
+button.act-tile:hover {
+  border-color: var(--edge-hover);
+}
+.act-tile.on {
+  border-color: var(--blue);
+  background: var(--tile);
+}
+.act-tile-rank {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.act-tile-rank b {
+  display: block;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.25;
+}
+.act-tile-rank small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.rank-icon.act-icon {
+  width: 40px;
+  height: 40px;
+  flex: none;
+}
+@media (max-width: 1000px) {
+  .act-peaks {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .act-peaks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .act-tile {
+    padding: 10px 12px;
+  }
+}
 .record-big .pct {
   font-size: 14px;
   color: var(--muted);
@@ -2080,6 +2150,32 @@ a.mention:hover {
 }
 .pcard:nth-child(n + 5) {
   animation-delay: 200ms;
+}
+
+/* Act peak tiles follow one another, and ease their hover. */
+.act-peaks > li {
+  animation: rise 360ms var(--ease-out) backwards;
+  animation-delay: 120ms;
+}
+.act-peaks > li:nth-child(2) {
+  animation-delay: 150ms;
+}
+.act-peaks > li:nth-child(3) {
+  animation-delay: 180ms;
+}
+.act-peaks > li:nth-child(4) {
+  animation-delay: 210ms;
+}
+.act-peaks > li:nth-child(5) {
+  animation-delay: 240ms;
+}
+.act-peaks > li:nth-child(6) {
+  animation-delay: 270ms;
+}
+.act-tile {
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease;
 }
 
 /* History rows that "Show more" adds come in rather than appear. */

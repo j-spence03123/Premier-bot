@@ -5,11 +5,12 @@ import { Problem } from "../components/Problem";
 import { RankChart } from "../components/RankChart";
 import { AgentIcon, Bar, Card, Chips, Empty, KD, Loading, Pill, RankIcon, resultKind, RRChange, Stat } from "../components/ui";
 import { average, byDay, clock, dateRange, dayKey, shortDate, largeIcon, num, plural, seasonLabel, signed, slotLabels, timeAgo } from "../format";
-import type { Act, HistoryMatch, PlayerForm, Profile as ProfileData, Rank, RankPoint } from "../types";
+import type { Act, ActPeak, HistoryMatch, PlayerForm, Profile as ProfileData, Rank } from "../types";
 
 type ResultFilter = "all" | "win" | "loss";
 const FORM_SAMPLE = 10;
 const HISTORY_PAGE = 100;
+const ACT_TILES = 6;
 const ALL = "all";
 
 export function Profile() {
@@ -55,7 +56,7 @@ export function Profile() {
 
       <div className="row-2">
         <RankCard rank={data.rank} name={name ?? ""} tag={tag} region={selected?.region ?? null} memberName={data.member.display_name} />
-        <RecordCard totals={data.totals} matches={matches} act={act} points={points} />
+        <RecordCard totals={data.totals} matches={matches} act={act} peak={act ? (data.act_peaks.find((item) => item.id === act.id) ?? null) : null} />
       </div>
 
       {matches.length > 0 && <FormStrip form={formOf(matches.slice(0, FORM_SAMPLE))} />}
@@ -63,6 +64,8 @@ export function Profile() {
       <Card label={act ? `Rank history · ${act.name}` : "Rank history"}>
         <RankChart points={points} />
       </Card>
+
+      {data.act_peaks.length > 0 && <ActPeaks key={data.selected} peaks={data.act_peaks} acts={data.acts} selected={act?.id ?? null} onPick={pick} />}
 
       <MatchHistory key={`${data.selected}-${act?.id ?? ALL}`} matches={matches} totals={data.totals} act={act} />
     </div>
@@ -165,19 +168,65 @@ function RankCard({ rank, name, tag, region, memberName }: { rank: Rank | null; 
   );
 }
 
-/** The highest rank and RR reached after any game with RR data in these points (unranked games aside). */
-function peakOf(points: RankPoint[]): RankPoint | null {
-  let best: RankPoint | null = null;
-  const height = (point: RankPoint) => point.elo ?? (point.tier?.id ?? 0) * 100 + (point.rr ?? 0);
-  for (const point of points) {
-    if (!point.tier || point.tier.id < 3) continue;
-    if (!best || height(point) > height(best)) best = point;
-  }
-  return best;
+function actLabel(item: ActPeak): string {
+  return item.name ?? (item.short ? seasonLabel(item.short) : "Unknown act");
 }
 
-function RecordCard({ totals, matches, act, points }: { totals: ProfileData["totals"]; matches: HistoryMatch[]; act: Act | null; points: RankPoint[] }) {
-  const peak = act ? peakOf(points) : null;
+/** Every act's peak as a tile, newest first; a tile for an act in the calendar picks that act. */
+function ActPeaks({ peaks, acts, selected, onPick }: { peaks: ActPeak[]; acts: Act[]; selected: string | null; onPick: (id: string) => void }) {
+  const [all, setAll] = useState(false);
+  const known = new Set(acts.map((item) => item.id));
+  const current = acts.find((item) => item.current)?.id;
+  const shown = all ? peaks : peaks.slice(0, ACT_TILES);
+  return (
+    <Card
+      label="Peak rank by act"
+      actions={
+        peaks.length > ACT_TILES && (
+          <button type="button" className="link-button" onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show all ${peaks.length} acts`}
+          </button>
+        )
+      }
+    >
+      <ul className="act-peaks">
+        {shown.map((item) => {
+          const games = typeof item.games === "number" && item.games > 0 ? item.games : null;
+          const facts = [
+            games !== null ? `${typeof item.wins === "number" ? `${item.wins}W · ` : ""}${plural(games, "game")}` : null,
+            item.final && item.final.id !== item.peak.id ? `${item.id === current ? "now" : "ended"} ${item.final.name ?? "unknown"}` : null,
+          ].filter(Boolean);
+          const body = (
+            <>
+              <span className="label">{actLabel(item)}</span>
+              <span className="act-tile-rank">
+                <RankIcon tier={{ ...item.peak, icon: largeIcon(item.peak.icon) }} className="rank-icon act-icon" />
+                <span>
+                  <b>{item.peak.name ?? "Unknown rank"}</b>
+                  {typeof item.peak.rr === "number" && <small>{item.peak.rr} RR</small>}
+                </span>
+              </span>
+              {facts.length > 0 && <span className="muted small">{facts.join(" · ")}</span>}
+            </>
+          );
+          return (
+            <li key={item.id}>
+              {known.has(item.id) ? (
+                <button type="button" className={`act-tile ${item.id === selected ? "on" : ""}`} aria-pressed={item.id === selected} onClick={() => onPick(item.id)}>
+                  {body}
+                </button>
+              ) : (
+                <div className="act-tile">{body}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
+function RecordCard({ totals, matches, act, peak }: { totals: ProfileData["totals"]; matches: HistoryMatch[]; act: Act | null; peak: ActPeak | null }) {
   const wins = matches.filter((match) => match.result === "win").length;
   const losses = matches.filter((match) => match.result === "loss").length;
   const decided = wins + losses;
@@ -206,15 +255,15 @@ function RecordCard({ totals, matches, act, points }: { totals: ProfileData["tot
         <div className="act-peak">
           {peak ? (
             <>
-              <RankIcon tier={peak.tier} className="rank-icon small" />
+              <RankIcon tier={peak.peak} className="rank-icon small" />
               <span>
-                <span className="label">Peak this act</span> <b>{peak.tier?.name ?? "Unknown rank"}</b>
-                {typeof peak.rr === "number" ? ` · ${peak.rr} RR` : ""}
-                <span className="muted"> · {shortDate(peak.date)}</span>
+                <span className="label">Peak this act</span> <b>{peak.peak.name ?? "Unknown rank"}</b>
+                {typeof peak.peak.rr === "number" ? ` · ${peak.peak.rr} RR` : ""}
+                {peak.peak.date && <span className="muted"> · {shortDate(peak.peak.date)}</span>}
               </span>
             </>
           ) : (
-            <span className="muted small">No ranked RR data for this act.</span>
+            <span className="muted small">No ranked games this act.</span>
           )}
         </div>
       )}

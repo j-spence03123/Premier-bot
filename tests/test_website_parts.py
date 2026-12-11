@@ -187,6 +187,24 @@ def test_asset_catalog_without_data():
     assert isinstance(catalog, dict)
 
 
+def test_act_summaries_keep_games_wins_and_the_best_winning_rank():
+    from website.build import act_ranks
+    acts = act_ranks([
+        {"season": {"id": "ABC", "short": "E9A3"}, "games": 30, "wins": 14, "wins_with_placements": 16,
+         "end_tier": {"id": 17, "name": "Platinum 3"}, "end_rr": 55,
+         "act_wins": [{"id": 16, "name": "Platinum 2"}, {"id": 18, "name": "Diamond 1"}, {"id": 0}, "junk"]},
+        {"season": {"short": "e9a2"}, "games": 4, "wins": 1, "end_tier": None, "act_wins": None},
+        {"season": {}}, "junk", {"games": 3},
+    ])
+    assert acts == [
+        {"id": "abc", "short": "e9a3", "games": 30, "wins": 16, "end_tier": 17, "end_tier_name": "Platinum 3",
+         "end_rr": 55, "win_tier": 18, "win_tier_name": "Diamond 1"},
+        {"id": None, "short": "e9a2", "games": 4, "wins": 1, "end_tier": None, "end_tier_name": None,
+         "end_rr": None, "win_tier": None, "win_tier_name": None},
+    ]
+    assert act_ranks(None) == [] and act_ranks({"nope": 1}) == []
+
+
 def test_peak_rank_is_never_below_the_current_rank():
     def mmr(current, peak):
         return {"current": {"tier": {"id": current, "name": "Now"}, "rr": 40},

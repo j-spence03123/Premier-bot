@@ -199,11 +199,39 @@ def current_rank(data: Any, fetched_at: datetime) -> dict[str, Any] | None:
         "peak_rr": _int(peak.get("rr")),
         "peak_season": (peak.get("season") or {}).get("short") if isinstance(peak.get("season"), dict) else None,
         "updated_at": _iso(fetched_at),
+        "acts": act_ranks(data.get("seasonal")),
     }
     # HenrikDev's peak can lag behind the current act, so a peak is never shown below the current rank.
     if tier["id"] >= 3 and tier["id"] > (rank["peak_tier"] or 0):
         rank.update(peak_tier=tier["id"], peak_tier_name=rank["tier_name"], peak_rr=rank["rr"], peak_season=None)
     return rank
+
+
+def act_ranks(seasonal: Any) -> list[dict[str, Any]]:
+    """Each act in /v3/mmr's ``seasonal`` list, in HenrikDev's order: games, wins, the rank it ended on and the
+    highest rank a game was won at (Riot's act rank). Tiers are kept as HenrikDev gives them: acts before
+    Ascendant numbered the ranks differently, which views.py sorts out from the names."""
+    acts = []
+    for item in seasonal if isinstance(seasonal, list) else []:
+        if not isinstance(item, dict):
+            continue
+        season = item["season"] if isinstance(item.get("season"), dict) else {}
+        act_id = str(season.get("id") or "").lower() or None
+        short = str(season.get("short") or "").lower() or None
+        if not act_id and not short:
+            continue
+        won = [tier for tier in item.get("act_wins") or [] if isinstance(tier, dict) and (_int(tier.get("id")) or 0) >= 3]
+        best: dict[str, Any] = max(won, key=lambda tier: _int(tier.get("id")) or 0) if won else {}
+        end: dict[str, Any] = item["end_tier"] if isinstance(item.get("end_tier"), dict) else {}
+        # "games" counts placement games but "wins" does not, so the win count with placements is preferred.
+        wins = _int(item.get("wins_with_placements"))
+        acts.append({
+            "id": act_id, "short": short, "games": _int(item.get("games")),
+            "wins": wins if wins is not None else _int(item.get("wins")),
+            "end_tier": _int(end.get("id")), "end_tier_name": end.get("name") or None, "end_rr": _int(item.get("end_rr")),
+            "win_tier": _int(best.get("id")), "win_tier_name": best.get("name") or None,
+        })
+    return acts
 
 
 def _act_parts(episode: Any, act: Any) -> tuple[str, str]:

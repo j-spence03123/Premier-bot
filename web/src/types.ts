@@ -210,6 +210,19 @@ export interface Act {
   current: boolean;
 }
 
+/** An act's peak: the higher of the best rank a game was won at and the best rank held in the stored RR history.
+ * RR and date are only known when the peak came from the RR history. */
+export interface ActPeak {
+  id: string;
+  /** The calendar's name, or null for acts it doesn't cover (then `short`, like "e4a3", names it). */
+  name: string | null;
+  short: string | null;
+  games: number | null;
+  wins: number | null;
+  peak: Tier & { rr: number | null; date: string | null };
+  final: (Tier & { rr: number | null }) | null;
+}
+
 export interface Profile {
   member: { slug: string; display_name: string };
   accounts: AccountSummary[];
@@ -219,6 +232,8 @@ export interface Profile {
   totals: { matches: number; from: string | null; to: string | null; limit: number; complete: boolean | null };
   /** Acts this account has stored games in, newest first. */
   acts: Act[];
+  /** Acts the account played with a known peak, newest first. */
+  act_peaks: ActPeak[];
   rank_history: RankPoint[];
   matches: HistoryMatch[];
 }

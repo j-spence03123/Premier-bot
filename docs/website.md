@@ -14,6 +14,10 @@ W/L chips and play tags.
 - **Player profile**: rank, RR, peak, stored record, last ten games, a rank history chart and a filterable match
   history in the style of the player history card, with rank-ups marked, 100 games at a time. An act picker splits the record, last
   ten, chart and history by act: a dropdown lists every act, grouped by episode, with **All acts** at the top.
+  **Peak rank by act** has a tile for every act the account played, newest first, back to its first ranked act.
+  An act's peak is the higher of the best rank the player won a game at (from the act summaries in the rank
+  response the sync already fetches, so it costs no extra requests) and the best rank held after a game in the
+  stored RR history (which adds the RR and date). Acts from before Ascendant are shown in today's ranks.
   It starts on the newest act the account has games in. With an act picked, the record also shows the
   account's peak rank that act: the highest rank and RR reached in its stored RR history. The act each game
   belongs to comes from the act dates on valorant-api.com, which the bot already caches. Switching between a

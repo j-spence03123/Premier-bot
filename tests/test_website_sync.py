@@ -500,6 +500,40 @@ async def test_profiles_split_games_by_act(world, store):
     assert bare["acts"] == [] and all(match["act"] is None for match in bare["matches"])
 
 
+async def test_profiles_show_each_acts_peak(world, store):
+    assert await sync(world, store)
+    ash = member_slug(store, "Ash")
+    profile = read(store, lambda view: view.profile(ash["member"]))
+    peaks = profile["act_peaks"]
+    calendar = [act["id"] for act in profile["acts"]]
+
+    # Newest first: the calendar's acts by date, then acts it doesn't cover, named by their short code.
+    known = [peak["id"] for peak in peaks if peak["name"]]
+    assert known and known == sorted(known, key=calendar.index)
+    old = peaks[-1]
+    assert (old["name"], old["short"], old["games"], old["wins"]) == (None, "e4a3", 37, 21)
+    # Before Ascendant, Immortal 1 was tier 21: it's shown as today's Immortal 1, not as Ascendant 1.
+    assert (old["peak"]["id"], old["peak"]["name"], old["peak"]["rr"]) == (24, "Immortal 1", None)
+    assert (old["final"]["id"], old["final"]["name"], old["final"]["rr"]) == (20, "Diamond 3", 12)
+
+    # An act's peak is never below the best rank held after a game in the stored RR history.
+    for peak in peaks:
+        held = [(point["tier"]["id"], point["rr"]) for point in profile["rank_history"]
+                if point["act"] == peak["id"] and point["tier"] and point["tier"]["id"] >= 3]
+        if held:
+            assert (peak["peak"]["id"], peak["peak"]["rr"] or 0) >= max(held)
+    # Where the RR history gives the peak, it says when.
+    assert any(peak["peak"]["date"] for peak in peaks)
+
+    # A rank saved before act summaries were collected still gets peaks from the RR history alone.
+    def history_only(view):
+        account = next(item for item in view.accounts if item["member_slug"] == ash["member"])
+        return view.act_peaks({**account["rank"], "acts": None}, view.reader.rank_history([account["puuid"]]))
+    alone = read(store, history_only)
+    assert alone and all(peak["games"] is None and peak["final"] is None and peak["peak"]["date"] for peak in alone)
+    assert read(store, lambda view: view.act_peaks(None, [])) == []
+
+
 # ---------- Match feed recaps ----------
 async def test_the_match_feeds_recaps_show_with_their_matches(world, store):
     assert await sync(world, store)

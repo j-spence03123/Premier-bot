@@ -228,8 +228,29 @@ class DemoWorld:
                     "current": {"tier": {"id": tier, "name": _tier_name(tier)}, "rr": account["points"][-1]["rr"]
                                 if account["points"] else 0, "elo": account["elo"],
                                 "last_change": account["points"][-1]["change"] if account["points"] else 0},
-                    "peak": {"tier": {"id": peak, "name": _tier_name(peak)}, "rr": 40, "season": {"short": "e11a5"}}}
+                    "peak": {"tier": {"id": peak, "name": _tier_name(peak)}, "rr": 40, "season": {"short": "e11a5"}},
+                    "seasonal": self.seasonal(account, tier)}
         raise ValorantAPIError(404, f"Demo has no data for {path}")
+
+    def seasonal(self, account: dict[str, Any], tier: int) -> list[dict[str, Any]]:
+        """Made-up act summaries, oldest first as HenrikDev lists them: the current act and the seven before it,
+        drifting around today's rank, and for the first player an act from before Ascendant, in that act's numbers."""
+        rng = random.Random(account["puuid"])
+        acts = []
+        if account is next(iter(self.accounts.values())):
+            acts.append({"season": {"id": "demo-old", "short": "e4a3"}, "wins": 21, "games": 37,
+                         "end_tier": {"id": 20, "name": "Diamond 3"}, "end_rr": 12,
+                         "act_wins": [{"id": 20, "name": "Diamond 3"}, {"id": 21, "name": "Immortal 1"}]})
+        for index in range(7, -1, -1):
+            if index and rng.random() < 0.2:
+                continue
+            games = rng.randint(14, 70)
+            best = max(3, min(27, tier - rng.randint(0, 4) + (index == 0)))
+            end = max(3, best - rng.randint(0, 2))
+            acts.append({"season": {"id": f"demo-act-{index}", "short": None}, "wins": games // 2 + rng.randint(-4, 5),
+                         "games": games, "end_tier": {"id": end, "name": _tier_name(end)}, "end_rr": rng.randint(0, 99),
+                         "act_wins": [{"id": number, "name": _tier_name(number)} for number in range(max(3, best - 2), best + 1)]})
+        return acts
 
     def recaps(self, guild_id: str) -> dict[str, Any]:
         """Match feed recaps, as the bot saves them, for most of the scoreboarded matches (made up, like the rest)."""
