@@ -1,18 +1,21 @@
 import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useApi } from "../api";
 import { Problem } from "../components/Problem";
 import { RankChart } from "../components/RankChart";
 import { AgentIcon, Bar, Card, Chips, Empty, KD, Loading, Pill, RankIcon, resultKind, RRChange, Stat } from "../components/ui";
-import { byDay, clock, dateRange, largeIcon, num, plural, seasonLabel, signed, slotLabels, timeAgo } from "../format";
-import type { HistoryMatch, PlayerForm, Profile as ProfileData, Rank } from "../types";
+import { average, byDay, clock, dateRange, largeIcon, num, plural, seasonLabel, signed, slotLabels, timeAgo } from "../format";
+import type { Act, HistoryMatch, PlayerForm, Profile as ProfileData, Rank } from "../types";
 
 type ResultFilter = "all" | "win" | "loss";
+const FORM_SAMPLE = 10;
+const ALL = "all";
 
 export function Profile() {
   const { member, account } = useParams();
   const path = `/api/players/${encodeURIComponent(member ?? "")}${account ? `/${encodeURIComponent(account)}` : ""}`;
   const { data, error, loading, reload } = useApi<ProfileData>(path);
+  const [params, setParams] = useSearchParams();
 
   if (error && (!data || error.status === 404)) return <Problem error={error} reload={reload} />;
   if (!data) return <Loading label="Loading the profile" />;
@@ -20,6 +23,13 @@ export function Profile() {
   const labels = slotLabels(data.accounts);
   const selected = data.accounts.find((item) => item.account === data.selected) ?? data.accounts[0];
   const [name, tag] = (selected?.riot_id ?? data.member.display_name).split("#");
+
+  // The newest act with games is shown first; ?act=all (or an act the account has no games in) shows everything.
+  const wanted = params.get("act");
+  const act = wanted === ALL ? null : (data.acts.find((item) => item.id === wanted) ?? (wanted ? null : (data.acts[0] ?? null)));
+  const matches = act ? data.matches.filter((match) => match.act === act.id) : data.matches;
+  const points = act ? data.rank_history.filter((point) => point.act === act.id) : data.rank_history;
+  const pick = (id: string) => setParams(id === data.acts[0]?.id ? {} : { act: id }, { replace: true });
 
   return (
     <div className={`page ${loading ? "refreshing" : ""}`}>
@@ -30,7 +40,7 @@ export function Profile() {
         {data.accounts.length > 1 && (
           <nav className="acct-switch" aria-label="Switch account">
             {data.accounts.map((item, position) => (
-              <Link key={item.account} to={`/players/${data.member.slug}/${item.account}`} className={item.account === data.selected ? "on" : ""} aria-current={item.account === data.selected ? "page" : undefined}>
+              <Link key={item.account} to={`/players/${data.member.slug}/${item.account}${params.get("act") ? `?act=${params.get("act")}` : ""}`} className={item.account === data.selected ? "on" : ""} aria-current={item.account === data.selected ? "page" : undefined}>
                 {labels[position]}
                 <small>{item.riot_id}</small>
               </Link>
@@ -39,20 +49,68 @@ export function Profile() {
         )}
       </div>
 
+      {data.acts.length > 0 && <ActPicker acts={data.acts} selected={act} total={data.matches.length} onPick={pick} />}
+
       <div className="row-2">
         <RankCard rank={data.rank} name={name ?? ""} tag={tag} region={selected?.region ?? null} memberName={data.member.display_name} />
-        <RecordCard totals={data.totals} matches={data.matches} />
+        <RecordCard totals={data.totals} matches={matches} act={act} />
       </div>
 
-      {data.form && <FormStrip form={data.form} />}
+      {matches.length > 0 && <FormStrip form={formOf(matches.slice(0, FORM_SAMPLE))} />}
 
-      <Card label="Rank history">
-        <RankChart points={data.rank_history} />
+      <Card label={act ? `Rank history · ${act.name}` : "Rank history"}>
+        <RankChart points={points} />
       </Card>
 
-      <MatchHistory key={data.selected} matches={data.matches} totals={data.totals} />
+      <MatchHistory key={`${data.selected}-${act?.id ?? ALL}`} matches={matches} totals={data.totals} act={act} />
     </div>
   );
+}
+
+/** The act tabs: every act the account has games in, newest first, then all of them together. */
+function ActPicker({ acts, selected, total, onPick }: { acts: Act[]; selected: Act | null; total: number; onPick: (id: string) => void }) {
+  return (
+    <div className="act-row">
+      <span className="label">Act</span>
+      <div className="seg act-seg" role="radiogroup" aria-label="Show games from">
+        {acts.map((item) => (
+          <button key={item.id} type="button" role="radio" aria-checked={selected?.id === item.id} className={selected?.id === item.id ? "on" : ""} onClick={() => onPick(item.id)} title={`${dateRange(item.start, item.end)}${item.current ? " · current act" : ""}`}>
+            {item.name}
+            <small>{plural(item.games, "game")}</small>
+          </button>
+        ))}
+        <button type="button" role="radio" aria-checked={selected === null} className={selected === null ? "on" : ""} onClick={() => onPick(ALL)}>
+          All acts
+          <small>{plural(total, "game")}</small>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Recent form over these matches (newest first), worked out the same way as the server's player form. */
+function formOf(matches: HistoryMatch[]): PlayerForm {
+  const sum = (pick: (match: HistoryMatch) => number | null) => matches.reduce((total, match) => total + (pick(match) ?? 0), 0);
+  const kills = sum((match) => match.k);
+  const deaths = sum((match) => match.d);
+  const rr = matches.map((match) => match.rr_change).filter((value): value is number => typeof value === "number");
+  return {
+    sample: matches.length,
+    from: matches[matches.length - 1]?.started_at ?? "",
+    to: matches[0]?.started_at ?? "",
+    results: matches.map((match) => match.result),
+    wins: matches.filter((match) => match.result === "win").length,
+    losses: matches.filter((match) => match.result === "loss").length,
+    kd: deaths ? Math.round((100 * kills) / deaths) / 100 : null,
+    kills,
+    deaths,
+    assists: sum((match) => match.a),
+    acs: average(matches.map((match) => match.acs)),
+    adr: average(matches.map((match) => match.adr)),
+    hs: average(matches.map((match) => match.hs)),
+    rr_net: rr.length ? rr.reduce((total, value) => total + value, 0) : null,
+    rr_games: rr.length,
+  };
 }
 
 function RankCard({ rank, name, tag, region, memberName }: { rank: Rank | null; name: string; tag?: string; region: string | null; memberName: string }) {
@@ -93,7 +151,7 @@ function RankCard({ rank, name, tag, region, memberName }: { rank: Rank | null; 
   );
 }
 
-function RecordCard({ totals, matches }: { totals: ProfileData["totals"]; matches: HistoryMatch[] }) {
+function RecordCard({ totals, matches, act }: { totals: ProfileData["totals"]; matches: HistoryMatch[]; act: Act | null }) {
   const wins = matches.filter((match) => match.result === "win").length;
   const losses = matches.filter((match) => match.result === "loss").length;
   const decided = wins + losses;
@@ -101,8 +159,8 @@ function RecordCard({ totals, matches }: { totals: ProfileData["totals"]; matche
   return (
     <section className="card centred">
       <h2 className="label">
-        Stored record · {plural(totals.matches, "game")}
-        {totals.matches ? ` · ${dateRange(totals.from, totals.to)}` : ""}
+        {act ? `Record · ${act.name}` : "Stored record"} · {plural(matches.length, "game")}
+        {act ? "" : totals.matches ? ` · ${dateRange(totals.from, totals.to)}` : ""}
       </h2>
       {decided ? (
         <>
@@ -154,7 +212,7 @@ function FormStrip({ form }: { form: PlayerForm }) {
   );
 }
 
-function MatchHistory({ matches, totals }: { matches: HistoryMatch[]; totals: ProfileData["totals"] }) {
+function MatchHistory({ matches, totals, act }: { matches: HistoryMatch[]; totals: ProfileData["totals"]; act: Act | null }) {
   const [result, setResult] = useState<ResultFilter>("all");
   const [map, setMap] = useState("");
   const [agent, setAgent] = useState("");
@@ -170,10 +228,16 @@ function MatchHistory({ matches, totals }: { matches: HistoryMatch[]; totals: Pr
     <Card
       className="history"
       label={
-        <>
-          Match history · {totals.matches ? `${plural(totals.matches, "stored match", "stored matches")} · ${dateRange(totals.from, totals.to)}` : "no stored matches"}
-          {totals.matches >= totals.limit ? ` (newest ${totals.limit})` : ""}
-        </>
+        act ? (
+          <>
+            Match history · {act.name} · {plural(matches.length, "match", "matches")}
+          </>
+        ) : (
+          <>
+            Match history · {totals.matches ? `${plural(totals.matches, "stored match", "stored matches")} · ${dateRange(totals.from, totals.to)}` : "no stored matches"}
+            {totals.matches >= totals.limit ? ` (newest ${totals.limit})` : ""}
+          </>
+        )
       }
       actions={
         <div className="filters" role="group" aria-label="Filter matches">
@@ -236,7 +300,7 @@ function MatchHistory({ matches, totals }: { matches: HistoryMatch[]; totals: Pr
           ))}
         </>
       ) : (
-        <Empty title={matches.length ? "No matches fit these filters" : "No stored matches for this account"} />
+        <Empty title={matches.length ? "No matches fit these filters" : act ? `No stored matches in ${act.name}` : "No stored matches for this account"} />
       )}
     </Card>
   );

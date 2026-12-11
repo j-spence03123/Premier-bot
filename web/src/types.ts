@@ -159,6 +159,8 @@ export interface HistoryMatch {
   tier: Tier | null;
   has_detail: boolean;
   rank_move: { direction: "up" | "down"; to: Tier | null } | null;
+  /** The act this match was played in, or null when the act calendar doesn't cover it. */
+  act: string | null;
 }
 
 export interface PlayerForm {
@@ -186,6 +188,17 @@ export interface RankPoint {
   rr: number | null;
   elo: number | null;
   change: number | null;
+  act: string | null;
+}
+
+export interface Act {
+  id: string;
+  /** "V26 · Act VI" */
+  name: string;
+  start: string;
+  end: string;
+  games: number;
+  current: boolean;
 }
 
 export interface Profile {
@@ -195,6 +208,8 @@ export interface Profile {
   rank: Rank | null;
   form: PlayerForm | null;
   totals: { matches: number; from: string | null; to: string | null; limit: number };
+  /** Acts this account has stored games in, newest first. */
+  acts: Act[];
   rank_history: RankPoint[];
   matches: HistoryMatch[];
 }

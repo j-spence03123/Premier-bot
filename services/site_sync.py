@@ -302,12 +302,14 @@ class SiteSync:
         return entries, points, finished
 
     async def catalog(self) -> dict[str, Any] | None:
-        """Agent, rank and map art from valorant-api.com (not HenrikDev), or None to keep the saved one."""
+        """Agent, rank and map art and the act calendar from valorant-api.com (not HenrikDev), or None to keep the
+        saved one."""
         try:
             icon_maps = await self.app.assets.icon_maps()
             maps = await self.app.assets.map_catalog()
+            acts = await self.app.assets.acts()
         except Exception as exc:
             logger.warning("Website asset catalog unavailable: %s", exc, exc_info=is_unexpected(exc))
             return None
-        return asset_catalog(icon_maps, maps)
+        return asset_catalog(icon_maps, maps, acts)
 

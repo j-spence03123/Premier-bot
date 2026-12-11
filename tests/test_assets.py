@@ -83,3 +83,13 @@ async def test_acts_lists_started_acts_newest_first(tmp_path):
                                                  act("Future", 10), act("Episode", -200, kind="episode")]})
 
     assert [a["name"] for a in await assets.acts()] == ["Current", "Old"]
+
+
+async def test_acts_name_their_episode(tmp_path):
+    now = datetime.now(timezone.utc)
+    seasons = [{"uuid": "v26", "displayName": "V26", "type": None},
+               {"uuid": "a6", "displayName": "ACT VI", "type": "EAresSeasonType::Act", "parentUuid": "v26",
+                "startTime": (now - timedelta(days=5)).isoformat(), "endTime": (now + timedelta(days=50)).isoformat()}]
+    assets = service(tmp_path, seasons={"data": seasons})
+
+    assert [(a["episode"], a["name"]) for a in await assets.acts()] == [("V26", "ACT VI")]

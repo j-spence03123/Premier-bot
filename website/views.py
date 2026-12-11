@@ -6,8 +6,10 @@ member and account slugs, and everyone else only by the Riot ID the match itself
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 
 from website.store import SiteReader
@@ -44,6 +46,13 @@ def _mean(values: Sequence[float]) -> float | None:
     return round(sum(values) / len(values)) if values else None
 
 
+def _when(iso: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 def _result(won: Any) -> str | None:
     return "win" if won is True else "loss" if won is False else None
 
@@ -57,6 +66,13 @@ class SiteView:
         self.members = {member["slug"]: member for member in reader.members()}
         self.accounts = [account for account in reader.accounts() if account["member_slug"] in self.members]
         self.by_puuid = {account["puuid"]: account for account in self.accounts if account["puuid"]}
+        self.acts: list[dict[str, Any]] = []
+        self._act_spans: list[tuple[datetime, datetime]] = []
+        for act in self.catalog.get("acts") or []:
+            start, end = _when(act.get("start")), _when(act.get("end"))
+            if start and end:
+                self.acts.append(act)
+                self._act_spans.append((start, end))
 
     # ---------- Small pieces ----------
     def tier(self, tier: Any, name: str | None = None) -> dict[str, Any] | None:
@@ -149,6 +165,16 @@ class SiteView:
             "duration_ms": detail.get("duration_ms") if detail else None, "rounds": self._rounds(detail, side),
             "top_acs": max((player.get("acs") or 0 for player in lobby.values()), default=None) or None,
         }
+
+    def act_of(self, iso: Any) -> str | None:
+        """The ID of the act a moment fell in, or None when the act calendar doesn't cover it."""
+        moment = _when(iso)
+        if moment is None:
+            return None
+        index = bisect_right([start for start, _ in self._act_spans], moment) - 1
+        if index < 0 or moment >= self._act_spans[index][1]:
+            return None
+        return str(self.acts[index]["id"])
 
     # ---------- Pages ----------
     def status(self) -> dict[str, Any]:
@@ -301,6 +327,12 @@ class SiteView:
         for match in history:
             move = moves.get(match["id"])
             match["rank_move"] = {"direction": move["direction"], "to": move["to"]} if move else None
+            match["act"] = self.act_of(match["started_at"])
+        games = Counter(match["act"] for match in history if match["act"])
+        latest = self.acts[-1]["id"] if self.acts else None
+        acts = [{"id": act["id"], "name": act["name"], "start": act["start"], "end": act["end"],
+                 "games": games[act["id"]], "current": act["id"] == latest}
+                for act in reversed(self.acts) if games[act["id"]]]
         return {
             "member": {"slug": member_slug, "display_name": member["display_name"]},
             "accounts": [self.account_summary(item, last_played) for item in accounts],
@@ -309,9 +341,11 @@ class SiteView:
             "form": self.player_form(history[:FORM_SAMPLE]),
             "totals": {"matches": len(history), "from": history[-1]["started_at"] if history else None,
                        "to": history[0]["started_at"] if history else None, "limit": HISTORY_LIMIT},
+            "acts": acts,
             "rank_history": [{"date": point["date"], "match_id": point["match_id"],
                               "tier": self.tier(point["tier"], point["tier_name"]), "rr": point["rr"],
-                              "elo": point["elo"], "change": point["change"]} for point in points],
+                              "elo": point["elo"], "change": point["change"], "act": self.act_of(point["date"])}
+                             for point in points],
             "matches": history,
         }
 

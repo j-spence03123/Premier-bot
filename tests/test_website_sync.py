@@ -373,3 +373,28 @@ async def test_older_scoreboards_are_rebuilt_from_the_bots_cache_without_request
     assert any(player["tags"] for team in page["teams"] for player in team["players"])
     other = next(match_id for match_id in stored if match_id != cached)
     assert read(store, lambda view: view.match(other))["teams"]  # an outdated scoreboard still shows, untagged
+
+
+async def test_profiles_split_games_by_act(world, store):
+    assert await sync(world, store)
+    ash = member_slug(store, "Ash")
+    profile = read(store, lambda view: view.profile(ash["member"]))
+
+    acts = profile["acts"]
+    assert [act["name"] for act in acts] == ["V26 · Act VI", "V26 · Act V"]  # newest first
+    assert acts[0]["current"] and not acts[1]["current"]
+    assert sum(act["games"] for act in acts) == len(profile["matches"])
+    for act in acts:
+        games = [match for match in profile["matches"] if match["act"] == act["id"]]
+        assert len(games) == act["games"]
+        assert all(act["start"] <= match["started_at"] < act["end"] for match in games)
+    assert all(point["act"] in {act["id"] for act in acts} for point in profile["rank_history"])
+
+    # Without an act calendar (valorant-api.com never reached), nothing is split.
+    with closing(sqlite3.connect(store.path)) as db:
+        catalog = json.loads(db.execute("SELECT value FROM meta WHERE key = 'catalog'").fetchone()[0])
+        catalog["acts"] = []
+        db.execute("UPDATE meta SET value = ? WHERE key = 'catalog'", (json.dumps(catalog),))
+        db.commit()
+    bare = read(store, lambda view: view.profile(ash["member"]))
+    assert bare["acts"] == [] and all(match["act"] is None for match in bare["matches"])

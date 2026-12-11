@@ -316,10 +316,16 @@ def demo_sync(world: DemoWorld, store: SiteStore, *, registry: Callable[[], Any]
     async def get_maps() -> Any:
         return maps
 
+    async def get_acts() -> Any:
+        # Synthetic act dates: an act change ten days ago, so the demo's history spans two acts.
+        change = world.now - timedelta(days=10)
+        return [{"id": "demo-act-6", "name": "ACT VI", "episode": "V26", "start": change, "end": change + timedelta(days=70)},
+                {"id": "demo-act-5", "name": "ACT V", "episode": "V26", "start": change - timedelta(days=56), "end": change}]
+
     app = SimpleNamespace(
         settings=SimpleNamespace(affinity="eu"), state=SimpleNamespace(load_accounts=registry or world.registry),
         api=_DemoApi(world), cache=_DemoCache(), history=SimpleNamespace(match_detail=match_detail),
-        assets=SimpleNamespace(icon_maps=get_icon_maps, map_catalog=get_maps),
+        assets=SimpleNamespace(icon_maps=get_icon_maps, map_catalog=get_maps, acts=get_acts),
     )
     server = _DemoGuild() if guild is None else guild
     client = SimpleNamespace(get_guild=lambda guild_id: server)

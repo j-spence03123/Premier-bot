@@ -12,8 +12,10 @@ W/L chips and play tags.
 - **Players**: everyone in the Discord server with a linked account, the same people `/registeredusers` lists.
   Shows main and smurf accounts with rank, last five results and when each last played.
 - **Player profile**: rank, RR, peak, stored record, last ten games, a rank history chart and a filterable match
-  history in the style of the player history card, with rank-ups marked. Switching between a member's main and
-  smurfs switches every stat.
+  history in the style of the player history card, with rank-ups marked. An act picker splits the record, last
+  ten, chart and history by act (newest act first), with **All acts** to see everything; the act each game
+  belongs to comes from the act dates on valorant-api.com, which the bot already caches. Switching between a
+  member's main and smurfs switches every stat and keeps the chosen act.
 - **Match**: the match card for both teams, with every player's tags and stats, squad members linked to their
   profiles.
 

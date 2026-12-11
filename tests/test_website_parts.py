@@ -223,3 +223,20 @@ def test_website_tag_colours_cover_every_bot_tag():
         assert line, f"{tag} is missing from web/src/tags.ts"
         assert "#{:02x}{:02x}{:02x}".format(*fill) in line and "#{:02x}{:02x}{:02x}".format(*ink) in line
         assert ("solid: true" in line) == bool(solid)
+
+
+def test_act_names_and_calendar():
+    from datetime import datetime, timezone
+
+    from website.build import act_calendar, act_name
+
+    assert act_name("V26", "ACT VI") == "V26 · Act VI"
+    assert act_name("EPISODE 9", "ACT III") == "Episode 9 · Act III"
+    assert act_name(None, "ACT II") == "Act II" and act_name(None, None) == "Act"
+    start, end = datetime(2026, 10, 14, tzinfo=timezone.utc), datetime(2027, 1, 6, tzinfo=timezone.utc)
+    calendar = act_calendar([{"id": "b", "name": "ACT VI", "episode": "V26", "start": start, "end": end},
+                             {"id": "a", "name": "ACT V", "episode": "V26", "start": start.replace(month=8), "end": start},
+                             {"id": "x", "name": "no dates"}, "junk"])
+    assert [act["id"] for act in calendar] == ["a", "b"]
+    assert calendar[1] == {"id": "b", "name": "V26 · Act VI", "start": "2026-10-14T00:00:00Z", "end": "2027-01-06T00:00:00Z"}
+    assert act_calendar(None) == []

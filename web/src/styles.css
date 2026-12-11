@@ -1149,6 +1149,32 @@ a.pname:hover {
   cursor: pointer;
 }
 
+/* Act picker */
+.act-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.act-seg {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.act-seg button {
+  white-space: nowrap;
+  text-align: left;
+}
+.act-seg button small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--dim);
+}
+.act-seg button.on {
+  box-shadow: inset 0 -2px 0 var(--blue);
+}
+
 /* History rows (player history card) */
 .hist-head,
 .hrow {
@@ -1749,6 +1775,11 @@ a.pname:hover {
   }
   .acct-switch a {
     flex: 1;
+  }
+  .act-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
   }
   .prof-head {
     gap: 14px;

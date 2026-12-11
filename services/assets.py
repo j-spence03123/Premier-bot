@@ -152,6 +152,7 @@ class AssetService:
 
         data = await self.cache.get("valorant:acts", 86400, fetch)
         now = datetime.now(timezone.utc)
+        parents = {item.get("uuid"): item.get("displayName") for item in data if item.get("uuid")}
         acts = []
         for item in data:
             if not (item.get("type") or "").casefold().endswith("act"):
@@ -167,5 +168,6 @@ class AssetService:
             if start <= now:
                 acts.append({"id": item.get("uuid") or item.get("id"),
                              "name": item.get("displayName") or item.get("name") or "VALORANT Act",
+                             "episode": parents.get(item.get("parentUuid")) or None,
                              "start": start, "end": end})
         return sorted(acts, key=lambda act: act["start"], reverse=True)

@@ -78,10 +78,19 @@ export function slotLabels(accounts: { slot: "main" | "smurf" }[]): string[] {
   return accounts.map((account) => (account.slot === "main" ? "Main" : `Smurf ${++smurfs}`));
 }
 
-/** "e9a3" -> "Episode 9 Act 3"; anything else is shown as given. */
+const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"];
+
+/**
+ * HenrikDev's season codes, named the way the act picker names acts: "e9a3" -> "Episode 9 · Act III", and from
+ * Episode 10 (2025, when Riot renamed episodes by year) "e11a5" -> "V26 · Act V". Anything else is shown as given.
+ */
 export function seasonLabel(season: string): string {
   const match = /^e(\d+)a(\d+)$/i.exec(season.trim());
-  return match ? `Episode ${match[1]} Act ${match[2]}` : season;
+  if (!match) return season;
+  const episode = Number(match[1]);
+  const act = Number(match[2]);
+  const actName = `Act ${ROMAN[act] ?? act}`;
+  return episode >= 10 ? `V${episode + 15} · ${actName}` : `Episode ${episode} · ${actName}`;
 }
 
 /** "21:43" in the reader's own time zone. */
