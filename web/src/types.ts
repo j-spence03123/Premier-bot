@@ -195,6 +195,9 @@ export interface Act {
   id: string;
   /** "V26 · Act VI" */
   name: string;
+  /** "V26" or "Episode 9", and "Act VI": the two halves of the name, for grouping. */
+  episode: string | null;
+  act: string | null;
   start: string;
   end: string;
   games: number;

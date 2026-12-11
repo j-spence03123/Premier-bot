@@ -24,12 +24,13 @@ export function Profile() {
   const selected = data.accounts.find((item) => item.account === data.selected) ?? data.accounts[0];
   const [name, tag] = (selected?.riot_id ?? data.member.display_name).split("#");
 
-  // The newest act with games is shown first; ?act=all (or an act the account has no games in) shows everything.
+  // The newest act with games is shown first; ?act=all, or an act the calendar doesn't know, shows everything.
   const wanted = params.get("act");
-  const act = wanted === ALL ? null : (data.acts.find((item) => item.id === wanted) ?? (wanted ? null : (data.acts[0] ?? null)));
+  const latest = data.acts.find((item) => item.games > 0) ?? null;
+  const act = wanted === ALL ? null : wanted ? (data.acts.find((item) => item.id === wanted) ?? null) : latest;
   const matches = act ? data.matches.filter((match) => match.act === act.id) : data.matches;
   const points = act ? data.rank_history.filter((point) => point.act === act.id) : data.rank_history;
-  const pick = (id: string) => setParams(id === data.acts[0]?.id ? {} : { act: id }, { replace: true });
+  const pick = (id: string) => setParams(id === latest?.id ? {} : { act: id }, { replace: true });
 
   return (
     <div className={`page ${loading ? "refreshing" : ""}`}>
@@ -67,24 +68,36 @@ export function Profile() {
   );
 }
 
-/** The act tabs: every act the account has games in, newest first, then all of them together. */
+/** Every act in the calendar, newest first and grouped by episode, plus all of them together. */
 function ActPicker({ acts, selected, total, onPick }: { acts: Act[]; selected: Act | null; total: number; onPick: (id: string) => void }) {
+  const episodes: { name: string; acts: Act[] }[] = [];
+  for (const item of acts) {
+    const name = item.episode ?? "Other acts";
+    const last = episodes[episodes.length - 1];
+    if (last && last.name === name) last.acts.push(item);
+    else episodes.push({ name, acts: [item] });
+  }
+  const games = (count: number) => (count ? plural(count, "game") : "no games");
   return (
-    <div className="act-row">
-      <span className="label">Act</span>
-      <div className="seg act-seg" role="radiogroup" aria-label="Show games from">
-        {acts.map((item) => (
-          <button key={item.id} type="button" role="radio" aria-checked={selected?.id === item.id} className={selected?.id === item.id ? "on" : ""} onClick={() => onPick(item.id)} title={`${dateRange(item.start, item.end)}${item.current ? " · current act" : ""}`}>
-            {item.name}
-            <small>{plural(item.games, "game")}</small>
-          </button>
-        ))}
-        <button type="button" role="radio" aria-checked={selected === null} className={selected === null ? "on" : ""} onClick={() => onPick(ALL)}>
-          All acts
-          <small>{plural(total, "game")}</small>
-        </button>
-      </div>
-    </div>
+    <label className="act-row">
+      <span className="label">Season</span>
+      <span className="select act-select">
+        <select value={selected?.id ?? ALL} onChange={(event) => onPick(event.target.value)}>
+          <option value={ALL}>All acts · {games(total)}</option>
+          {episodes.map((episode) => (
+            <optgroup key={episode.name} label={episode.name}>
+              {episode.acts.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.act && item.episode ? `${item.episode} · ${item.act}` : item.name} · {games(item.games)}
+                  {item.current ? " · current" : ""}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </span>
+      {selected && <span className="muted small">{dateRange(selected.start, selected.end)}</span>}
+    </label>
   );
 }
 

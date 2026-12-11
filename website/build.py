@@ -206,14 +206,20 @@ def current_rank(data: Any, fetched_at: datetime) -> dict[str, Any] | None:
     return rank
 
 
-def act_name(episode: Any, act: Any) -> str:
-    """"V26 · Act VI" or "Episode 9 · Act III" from valorant-api.com's upper-case names."""
+def _act_parts(episode: Any, act: Any) -> tuple[str, str]:
+    """("V26", "Act VI") or ("Episode 9", "Act III") from valorant-api.com's upper-case names."""
     act_text = str(act or "").strip()
     if act_text.upper().startswith("ACT "):
         act_text = f"Act {act_text[4:].strip()}"
     episode_text = str(episode or "").strip()
     if episode_text.upper().startswith("EPISODE "):
         episode_text = f"Episode {episode_text[8:].strip()}"
+    return episode_text, act_text
+
+
+def act_name(episode: Any, act: Any) -> str:
+    """"V26 · Act VI" or "Episode 9 · Act III" from valorant-api.com's upper-case names."""
+    episode_text, act_text = _act_parts(episode, act)
     return f"{episode_text} · {act_text}" if episode_text and act_text else act_text or episode_text or "Act"
 
 
@@ -223,7 +229,9 @@ def act_calendar(acts: Any) -> list[dict[str, Any]]:
     for act in acts if isinstance(acts, list) else []:
         if isinstance(act, dict) and act.get("id") and isinstance(act.get("start"), datetime) \
                 and isinstance(act.get("end"), datetime):
+            episode, short = _act_parts(act.get("episode"), act.get("name"))
             calendar.append({"id": str(act["id"]), "name": act_name(act.get("episode"), act.get("name")),
+                             "episode": episode or None, "act": short or None,
                              "start": _iso(act["start"]), "end": _iso(act["end"])})
     return sorted(calendar, key=lambda act: act["start"])
 

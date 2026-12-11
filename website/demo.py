@@ -317,10 +317,18 @@ def demo_sync(world: DemoWorld, store: SiteStore, *, registry: Callable[[], Any]
         return maps
 
     async def get_acts() -> Any:
-        # Synthetic act dates: an act change ten days ago, so the demo's history spans two acts.
-        change = world.now - timedelta(days=10)
-        return [{"id": "demo-act-6", "name": "ACT VI", "episode": "V26", "start": change, "end": change + timedelta(days=70)},
-                {"id": "demo-act-5", "name": "ACT V", "episode": "V26", "start": change - timedelta(days=56), "end": change}]
+        # Synthetic act dates, newest first: an act change ten days ago, so the demo's history spans two acts,
+        # and older acts with no games in them.
+        names = [(episode, f"ACT {act}") for episode in ("V26", "V25") for act in ("VI", "V", "IV", "III", "II", "I")]
+        names += [("EPISODE 9", f"ACT {act}") for act in ("III", "II", "I")]
+        start = world.now - timedelta(days=10)
+        acts = [{"id": "demo-act-0", "name": names[0][1], "episode": names[0][0], "start": start,
+                 "end": start + timedelta(days=70)}]
+        for index, (episode, name) in enumerate(names[1:], start=1):
+            acts.append({"id": f"demo-act-{index}", "name": name, "episode": episode,
+                         "start": start - timedelta(days=56), "end": start})
+            start -= timedelta(days=56)
+        return acts
 
     app = SimpleNamespace(
         settings=SimpleNamespace(affinity="eu"), state=SimpleNamespace(load_accounts=registry or world.registry),

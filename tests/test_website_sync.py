@@ -380,9 +380,11 @@ async def test_profiles_split_games_by_act(world, store):
     ash = member_slug(store, "Ash")
     profile = read(store, lambda view: view.profile(ash["member"]))
 
-    acts = profile["acts"]
-    assert [act["name"] for act in acts] == ["V26 · Act VI", "V26 · Act V"]  # newest first
-    assert acts[0]["current"] and not acts[1]["current"]
+    acts = profile["acts"]  # every act in the calendar, newest first, with or without games
+    assert [act["name"] for act in acts[:2]] == ["V26 · Act VI", "V26 · Act V"]
+    assert acts[-1]["name"] == "Episode 9 · Act I" and acts[-1]["episode"] == "Episode 9" and acts[-1]["act"] == "Act I"
+    assert acts[0]["current"] and not any(act["current"] for act in acts[1:])
+    assert acts[0]["games"] and acts[1]["games"] and not any(act["games"] for act in acts[2:])
     assert sum(act["games"] for act in acts) == len(profile["matches"])
     for act in acts:
         games = [match for match in profile["matches"] if match["act"] == act["id"]]

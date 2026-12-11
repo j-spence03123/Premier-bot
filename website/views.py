@@ -330,9 +330,9 @@ class SiteView:
             match["act"] = self.act_of(match["started_at"])
         games = Counter(match["act"] for match in history if match["act"])
         latest = self.acts[-1]["id"] if self.acts else None
-        acts = [{"id": act["id"], "name": act["name"], "start": act["start"], "end": act["end"],
-                 "games": games[act["id"]], "current": act["id"] == latest}
-                for act in reversed(self.acts) if games[act["id"]]]
+        acts = [{"id": act["id"], "name": act["name"], "episode": act.get("episode"), "act": act.get("act"),
+                 "start": act["start"], "end": act["end"], "games": games[act["id"]], "current": act["id"] == latest}
+                for act in reversed(self.acts)]
         return {
             "member": {"slug": member_slug, "display_name": member["display_name"]},
             "accounts": [self.account_summary(item, last_played) for item in accounts],

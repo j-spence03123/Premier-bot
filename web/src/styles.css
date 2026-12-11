@@ -1154,25 +1154,24 @@ a.pname:hover {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-width: 0;
+  flex-wrap: wrap;
 }
-.act-seg {
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: thin;
+.act-select select {
+  min-width: 260px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  background-color: var(--panel);
 }
-.act-seg button {
-  white-space: nowrap;
-  text-align: left;
+.act-select select optgroup {
+  color: var(--muted);
+  background: var(--panel);
 }
-.act-seg button small {
-  display: block;
-  font-size: 11px;
+.act-select select option {
+  color: var(--text);
   font-weight: 400;
-  color: var(--dim);
-}
-.act-seg button.on {
-  box-shadow: inset 0 -2px 0 var(--blue);
 }
 
 /* History rows (player history card) */
@@ -1777,9 +1776,17 @@ a.pname:hover {
     flex: 1;
   }
   .act-row {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 6px;
+    row-gap: 4px;
+  }
+  .act-select,
+  .act-select select {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+  }
+  .act-row > .small {
+    flex-basis: 100%;
+    padding-left: 2px;
   }
   .prof-head {
     gap: 14px;

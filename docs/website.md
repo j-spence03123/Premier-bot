@@ -13,7 +13,8 @@ W/L chips and play tags.
   Shows main and smurf accounts with rank, last five results and when each last played.
 - **Player profile**: rank, RR, peak, stored record, last ten games, a rank history chart and a filterable match
   history in the style of the player history card, with rank-ups marked. An act picker splits the record, last
-  ten, chart and history by act (newest act first), with **All acts** to see everything; the act each game
+  ten, chart and history by act: a dropdown lists every act, grouped by episode, with **All acts** at the top.
+  It starts on the newest act the account has games in. The act each game
   belongs to comes from the act dates on valorant-api.com, which the bot already caches. Switching between a
   member's main and smurfs switches every stat and keeps the chosen act.
 - **Match**: the match card for both teams, with every player's tags and stats, squad members linked to their

@@ -238,5 +238,6 @@ def test_act_names_and_calendar():
                              {"id": "a", "name": "ACT V", "episode": "V26", "start": start.replace(month=8), "end": start},
                              {"id": "x", "name": "no dates"}, "junk"])
     assert [act["id"] for act in calendar] == ["a", "b"]
-    assert calendar[1] == {"id": "b", "name": "V26 · Act VI", "start": "2026-10-14T00:00:00Z", "end": "2027-01-06T00:00:00Z"}
+    assert calendar[1] == {"id": "b", "name": "V26 · Act VI", "episode": "V26", "act": "Act VI",
+                           "start": "2026-10-14T00:00:00Z", "end": "2027-01-06T00:00:00Z"}
     assert act_calendar(None) == []
