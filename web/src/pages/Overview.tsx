@@ -76,10 +76,13 @@ function FormRow({ form }: { form: SquadForm }) {
           </Stat>
         </div>
       </Card>
-      <Card className="centred" label="Top performer">
+      <Card className={`centred ${form.top ? "mvp" : ""}`} label="Top performer">
         {form.top ? (
           <div className="top-player">
-            <AgentIcon agent={form.top.agent} className="portrait" />
+            <span className="crowned">
+              <AgentIcon agent={form.top.agent} className="portrait" />
+              <Crown />
+            </span>
             <div>
               <Link to={playerPath(form.top.player)} className="top-name">
                 {form.top.player.display_name}
@@ -94,6 +97,15 @@ function FormRow({ form }: { form: SquadForm }) {
         )}
       </Card>
     </div>
+  );
+}
+
+/** The weekly recap's player-of-the-week crown: three points over a band. */
+function Crown() {
+  return (
+    <svg className="crown" viewBox="0 0 30 22" aria-hidden="true">
+      <polygon points="0,22 0,6 8.1,12.1 15,0 21.9,12.1 30,6 30,22" />
+    </svg>
   );
 }
 

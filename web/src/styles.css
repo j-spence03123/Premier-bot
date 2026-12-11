@@ -739,6 +739,30 @@ a.pname:hover {
 .top-name:hover {
   text-decoration: underline;
 }
+/* The top performer in the weekly recap's player-of-the-week gold (GOLD_PANEL, GOLD_EDGE and GOLD in
+   graphics/weekly_awards.py): a gold panel, a gold edge round the portrait, the crown under it and a gold name. */
+.card.mvp {
+  background: #221f18;
+  border-color: #6b5a2a;
+}
+.card.mvp .top-name {
+  color: var(--gold);
+}
+.crowned {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.card.mvp .portrait {
+  border: 2px solid #6b5a2a;
+}
+.crown {
+  width: 24px;
+  height: 18px;
+  fill: var(--gold);
+}
 .rank-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
