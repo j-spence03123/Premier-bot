@@ -10,7 +10,8 @@ W/L chips and play tags.
   recent competitive matches grouped by day. A game several squad members played shows once. Each match is a
   compact row that opens into its match card (the newest starts open): map header, rounds by half, and each
   squad player's row with their play tags, ACS and place in the lobby, K/D/A, HS% and first bloods/deaths.
-- **Players**: everyone in the Discord server with a linked account, the same people `/registeredusers` lists.
+- **Players**: everyone in the Discord server with a linked account, the same people `/registeredusers` lists,
+  highest rank first (by their main account: tier, then RR; unranked last).
   Shows main and smurf accounts with rank, last five results and when each last played.
 - **Player profile**: rank, RR, peak, stored record, last ten games and a filterable match history in the style
   of the player history card, with rank-ups marked, 100 games at a time. An act picker splits the record, last

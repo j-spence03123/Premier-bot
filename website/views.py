@@ -53,6 +53,16 @@ def _when(iso: Any) -> datetime | None:
         return None
 
 
+def _rank_order(player: dict[str, Any]) -> tuple[int, int, str]:
+    """Highest rank first, by each member's main account: tier, then RR; unranked last, then by name."""
+    main = next((account for account in player["accounts"] if account["slot"] == "main"), player["accounts"][0])
+    tier = ((main["rank"] or {}).get("tier") or {}).get("id")
+    rr = (main["rank"] or {}).get("rr")
+    if not isinstance(tier, int) or tier < 3:
+        tier, rr = 0, 0
+    return (-tier, -(rr if isinstance(rr, int) else 0), player["display_name"].casefold())
+
+
 def _result(won: Any) -> str | None:
     return "win" if won is True else "loss" if won is False else None
 
@@ -334,8 +344,9 @@ class SiteView:
             summary = self.account_summary(account, last_played)
             summary["recent"] = [_result(item["row"].get("won")) for item in rows]
             grouped.setdefault(account["member_slug"], []).append(summary)
-        return [{"member": slug, "display_name": member["display_name"], "accounts": grouped[slug]}
-                for slug, member in self.members.items() if slug in grouped]
+        players = [{"member": slug, "display_name": member["display_name"], "accounts": grouped[slug]}
+                   for slug, member in self.members.items() if slug in grouped]
+        return sorted(players, key=_rank_order)
 
     def account_summary(self, account: dict[str, Any], last_played: dict[str, str]) -> dict[str, Any]:
         return {"account": account["slug"], "slot": account["slot"], "riot_id": f"{account['name']}#{account['tag']}",

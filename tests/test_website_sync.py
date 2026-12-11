@@ -184,7 +184,6 @@ async def test_directory_follows_the_server_and_handles_old_registrations(world,
     assert await sync(world, store)
     players = read(store, lambda view: view.players())
     names = [player["display_name"] for player in players]
-    assert names == sorted(names, key=str.casefold)
     assert "Gone" not in names  # registered, but no longer in the server
     dusk = next(player for player in players if player["display_name"] == "Dusk")  # no PUUID in accounts.json
     profile = read(store, lambda view: view.profile(dusk["member"]))
@@ -248,6 +247,18 @@ async def test_match_page_has_both_teams_rounds_and_squad_links(world, store):
     assert bare_page["teams"] == [] and bare_page["rounds"] == [] and bare_page["squad"]
     with pytest.raises(NotFound):
         read(store, lambda view: view.match("00000000-0000-0000-0000-000000000000"))
+
+
+async def test_players_are_listed_by_their_main_accounts_rank(world, store):
+    assert await sync(world, store)
+    players = read(store, lambda view: view.players())
+    mains = [next(account for account in player["accounts"] if account["slot"] == "main") for player in players]
+    order = [((main["rank"] or {}).get("tier") or {}).get("id") or 0 for main in mains]
+    assert order == sorted(order, reverse=True) and len(set(order)) > 1
+    for higher, lower in zip(mains, mains[1:]):
+        if (higher["rank"] or {}).get("tier") and (lower["rank"] or {}).get("tier") \
+                and higher["rank"]["tier"]["id"] == lower["rank"]["tier"]["id"]:
+            assert (higher["rank"]["rr"] or 0) >= (lower["rank"]["rr"] or 0)
 
 
 async def test_overview_form_and_rank_changes_give_their_sample(world, store):
