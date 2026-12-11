@@ -342,7 +342,7 @@ def demo_catalog() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                    for agent_id in AGENTS.values()},
         "agent_names": {agent_id: name for name, agent_id in AGENTS.items()},
         "tiers": {str(tier): f"https://media.valorant-api.com/competitivetiers/{TIER_SET}/{tier}/smallicon.png"
-                  for tier in range(3, 28)},
+                  for tier in (0, *range(3, 28))},
     }, [{"uuid": map_id, "displayName": name, "splash": f"https://media.valorant-api.com/maps/{map_id}/splash.png",
          "listViewIcon": f"https://media.valorant-api.com/maps/{map_id}/listviewicon.png"} for name, map_id in MAPS.items()]
 

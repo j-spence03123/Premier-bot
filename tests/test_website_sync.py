@@ -419,6 +419,13 @@ def test_tier_names():
         "Unrated", "Iron 1", "Iron 3", "Bronze 1", "Immortal 1", "Immortal 3", "Radiant", None]
 
 
+async def test_unrated_has_its_icon_and_the_unused_tiers_have_none(world, store):
+    assert await sync(world, store)
+    unrated, unused, gold = read(store, lambda view: (view.tier(0), view.tier(1), view.tier(12)))
+    assert unrated["name"] == "Unrated" and unrated["icon"].endswith("/0/smallicon.png")
+    assert unused["icon"] is None and gold["icon"].endswith("/12/smallicon.png")
+
+
 # ---------- The bot's card look: tags, lobby places, form ----------
 async def test_feed_lines_carry_the_bots_play_tags_and_lobby_places(world, store):
     assert await sync(world, store)

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
 import { Problem } from "../components/Problem";
@@ -8,18 +8,6 @@ import type { Member, Players as PlayersData } from "../types";
 
 export function Players() {
   const { data, error, loading, reload } = useApi<PlayersData>("/api/players");
-  const [query, setQuery] = useState("");
-
-  const shown = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
-    if (!data) return [];
-    if (!needle) return data.players;
-    return data.players.filter(
-      (member) =>
-        member.display_name.toLocaleLowerCase().includes(needle) ||
-        member.accounts.some((account) => account.riot_id.toLocaleLowerCase().includes(needle)),
-    );
-  }, [data, query]);
 
   if (error && !data) return <Problem error={error} reload={reload} />;
   if (!data) return <Loading label="Loading players" />;
@@ -37,29 +25,14 @@ export function Players() {
         </span>
       </div>
 
-      <div className="toolbar">
-        <label className="search">
-          <span aria-hidden="true">⌕</span>
-          <span className="sr-only">Search players</span>
-          <input type="search" placeholder="Search by name or Riot ID" value={query} onChange={(event) => setQuery(event.target.value)} autoComplete="off" />
-        </label>
-        {query && (
-          <span className="muted small" role="status">
-            {plural(shown.length, "player")} match “{query}”
-          </span>
-        )}
-      </div>
-
-      {shown.length ? (
+      {data.players.length ? (
         <ul className="grid">
-          {shown.map((member) => (
+          {data.players.map((member) => (
             <MemberCard key={member.member} member={member} />
           ))}
         </ul>
       ) : (
-        <Empty title={data.players.length ? "Nobody matches that search" : "No registered players yet"}>
-          {data.players.length ? "Try part of a display name or a Riot ID." : "Members appear here after they use /register."}
-        </Empty>
+        <Empty title="No registered players yet">Members appear here after they use /register.</Empty>
       )}
     </div>
   );

@@ -88,7 +88,8 @@ class SiteView:
     def tier(self, tier: Any, name: str | None = None) -> dict[str, Any] | None:
         if type(tier) is not int:
             return None
-        icon = (self.catalog.get("tiers") or {}).get(str(tier)) if tier >= 3 else None
+        # Ranked tiers and Unrated (0) have icons; 1 and 2 are unused numbers.
+        icon = (self.catalog.get("tiers") or {}).get(str(tier)) if tier >= 3 or tier == 0 else None
         return {"id": tier, "name": tier_name(tier) or name, "icon": icon}
 
     def act_tier(self, tier: Any, name: Any) -> dict[str, Any] | None:
