@@ -70,9 +70,6 @@ export function App() {
           <Route path="*" element={<Empty title="Page not found"><Link to="/">Back to the overview</Link></Empty>} />
         </Routes>
       </main>
-      <footer className="footer">
-        Squad stats from the bot's syncs. Not affiliated with Riot Games. Rank and match data via HenrikDev; art via valorant-api.com.
-      </footer>
     </>
   );
 }

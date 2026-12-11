@@ -240,13 +240,6 @@ a.viewer-name:hover {
 .main {
   min-height: calc(100vh - 140px);
 }
-.footer {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 18px 24px 30px;
-  color: var(--dim);
-  font-size: 12px;
-}
 .page {
   max-width: 1200px;
   margin: 0 auto;
