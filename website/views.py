@@ -217,7 +217,6 @@ class SiteView:
         refs = {}
         kills = deaths = 0
         adr: list[int] = []
-        maps = Counter(match["map"]["name"] for match in matches)
         for match in matches:
             for line in match["squad"]:
                 kills += line["k"] or 0
@@ -232,7 +231,6 @@ class SiteView:
                     icons[line["agent"]["name"]] = line["agent"]
         qualified = {key: values for key, values in acs_by_player.items() if len(values) >= TOP_PERFORMER_MIN_GAMES}
         top = max(qualified, key=lambda key: sum(qualified[key]) / len(qualified[key])) if qualified else None
-        map_name, map_games = maps.most_common(1)[0]
         return {
             "sample": len(matches), "from": matches[-1]["started_at"], "to": matches[0]["started_at"],
             "wins": results.count("win"), "losses": results.count("loss"),
@@ -243,7 +241,6 @@ class SiteView:
             "avg_acs": _mean([value for values in acs_by_player.values() for value in values]),
             "top": {"player": refs[top], "acs": _mean(qualified[top]), "games": len(qualified[top]),
                     "agent": icons[agents[top].most_common(1)[0][0]] if agents.get(top) else None} if top else None,
-            "top_map": {"name": map_name, "games": map_games},
         }
 
     def tier_moves(self, points: list[dict[str, Any]]) -> list[dict[str, Any]]:

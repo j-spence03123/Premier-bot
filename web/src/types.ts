@@ -99,7 +99,6 @@ export interface SquadForm {
   avg_adr: number | null;
   avg_acs: number | null;
   top: { player: PlayerRef; acs: number; games: number; agent: Agent | null } | null;
-  top_map: { name: string; games: number };
 }
 
 export interface RankChange {

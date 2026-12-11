@@ -66,7 +66,7 @@ function FormRow({ form }: { form: SquadForm }) {
           </Stat>
         </div>
       </Card>
-      <Card className="centred" label="Top performer · 3+ games">
+      <Card className="centred" label="Top performer">
         {form.top ? (
           <div className="top-player">
             <AgentIcon agent={form.top.agent} className="portrait" />
@@ -75,7 +75,7 @@ function FormRow({ form }: { form: SquadForm }) {
                 {form.top.player.display_name}
               </Link>
               <div className="muted small">
-                {form.top.acs} ACS over {plural(form.top.games, "game")} · most played map {form.top_map.name}
+                {form.top.acs} ACS over {plural(form.top.games, "game")}
               </div>
             </div>
           </div>
