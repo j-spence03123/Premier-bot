@@ -371,6 +371,7 @@ export function ScoreRow({ player, best, topAcs }: { player: ScoreboardPlayer; b
       </div>
       <div className={`c num xs-hide ps-${ps?.grade ?? "none"}`} title={ps ? GRADE_LABEL[ps.grade] : "No Performance Score"}>
         {psText}
+        {ps && <span className="sr-only"> ({GRADE_LABEL[ps.grade]})</span>}
       </div>
       <div className={`acs xs-hide${gold("acs")}`}>
         <b className="num">{num(player.acs)}</b>

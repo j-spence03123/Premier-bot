@@ -783,17 +783,6 @@ a.pname:hover {
   gap: 10px 16px;
   margin-bottom: -6px;
 }
-.board-legend {
-  margin: 0 0 0 auto;
-  text-align: right;
-}
-.board-legend .gold {
-  color: var(--gold);
-}
-.legend-sep {
-  margin: 0 10px;
-  color: var(--dim);
-}
 /* Riot's Performance Score grades, in the /recent card's colours (PS_GRADE_COLOURS). */
 .ps-merit {
   color: #6ed6a0;

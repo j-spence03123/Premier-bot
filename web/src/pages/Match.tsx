@@ -72,33 +72,22 @@ function TeamBoards({ teams, topAcs, periods }: { teams: Team[]; topAcs: number 
   const players = shown.flatMap((team) => team.players);
   const best = lobbyBest(players);
   const barMax = view === "full" ? topAcs : Math.max(0, ...players.map((player) => player.acs ?? 0)) || null;
-  const graded = players.some((player) => player.ps);
   const pick = (next: View) => {
     setSwitched(true);
     setView(next);
   };
   return (
     <>
-      <div className="board-bar">
-        {periods.length > 0 && (
+      {periods.length > 0 && (
+        <div className="board-bar">
           <Segmented
             label="Scoreboard period"
             value={view}
             onChange={pick}
             options={(["full", ...periods] as View[]).map((value) => ({ value, label: VIEW_LABEL[value] }))}
           />
-        )}
-        {/* The /recent image's key, in its words: PS grades by colour, and gold for the best in the lobby. */}
-        <p className="board-legend muted small">
-          {graded && (
-            <>
-              PS <span className="ps-merit">Merit</span> · <span className="ps-distinction">Distinction</span> · <span className="ps-perfect">500</span>
-              <span className="legend-sep" aria-hidden="true">|</span>
-            </>
-          )}
-          <span className="gold">Gold</span> = best in lobby
-        </p>
-      </div>
+        </div>
+      )}
       {shown.map((team) => (
         <TeamBoard key={team.team} team={team} best={best} topAcs={barMax} view={view} switched={switched} />
       ))}
