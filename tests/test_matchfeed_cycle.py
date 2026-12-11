@@ -31,7 +31,7 @@ def make_cycle(*, accounts=None, feeds=None, rank_states=None, guild=None, chann
         history=SimpleNamespace(match_detail=AsyncMock()),
         images=SimpleNamespace(play_match_image=play_match_image or AsyncMock(
             return_value=SimpleNamespace(fp=BytesIO(b"card"))), rank_change_image=AsyncMock()),
-        record_clutches=Mock(),
+        record_clutches=Mock(), record_recap=Mock(),
     )
     pacer = SimpleNamespace(wait=AsyncMock())
     accounts = accounts if accounts is not None else {"1": {"name": "Alice", "tag": "EU"}}
@@ -190,6 +190,28 @@ async def test_identical_cards_are_rendered_once_and_a_failed_post_is_retried_ne
     assert json.loads(json.dumps(last)) == last
     assert "seen" not in posts[1].feed and "match_counts" not in posts[1].feed and "last_post" not in posts[1].feed
     cycle.app.state.save_matchfeed_progress.assert_called_once_with(cycle.feeds, "1")
+
+
+@pytest.mark.asyncio
+async def test_a_posted_cards_recap_is_saved_for_the_website():
+    recap = {"headline": "Al carries", "body": "@Al did it all.", "ai": True}
+    cycle = make_cycle(play_match_image=AsyncMock(return_value=SimpleNamespace(fp=BytesIO(b"card"), recap=recap)))
+    working = SimpleNamespace(id=7, send=AsyncMock(return_value=SimpleNamespace(id=99)))
+    broken = SimpleNamespace(send=AsyncMock(side_effect=discord.HTTPException(Mock(status=500), "boom")))
+    posts = [feed_post(cycle, "1", working), feed_post(cycle, "2", broken)]
+    detail = {"players": posts[0].players, "metadata": {"map": {"name": "Bind"}, "game_length_in_ms": 1_800_000}}
+
+    await cycle.post_match("m1", STARTED, detail, posts)
+
+    # Only the post that went out is saved; the failed one is retried, and saved, next poll.
+    cycle.app.record_recap.assert_called_once_with("m1", STARTED, "1", recap, "constructive")
+
+    # A recap that can't be saved doesn't undo the post.
+    cycle = make_cycle(play_match_image=AsyncMock(return_value=SimpleNamespace(fp=BytesIO(b"card"), recap=recap)))
+    cycle.app.record_recap.side_effect = OSError("disk full")
+    post = feed_post(cycle, "1", working)
+    await cycle.post_match("m2", STARTED, detail, [post])
+    assert post.feed["seen"] == ["m2"]
 
 
 @pytest.mark.asyncio

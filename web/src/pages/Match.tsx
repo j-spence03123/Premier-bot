@@ -1,6 +1,6 @@
 import { Link, useParams } from "react-router-dom";
 import { useApi } from "../api";
-import { BoardHead, MatchHead, PlayerRow } from "../components/match";
+import { BoardHead, MatchHead, PlayerRow, Recap } from "../components/match";
 import { Problem } from "../components/Problem";
 import { Empty, Loading, SectionTitle } from "../components/ui";
 import { dateTime, duration } from "../format";
@@ -17,6 +17,7 @@ export function Match() {
   return (
     <div className="page">
       <MatchHead map={data.map} meta={meta} result={data.result} score={data.score} rounds={data.rounds} level="h1" />
+      {data.recap && <Recap recap={data.recap} result={data.result} squad={data.squad.map((line) => line.player)} />}
       {data.split && <p className="muted small">Squad players were on both teams; the result is shown for the side with more of them.</p>}
 
       {data.teams.length ? (

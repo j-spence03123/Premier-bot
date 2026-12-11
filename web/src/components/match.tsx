@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { num } from "../format";
-import type { Agent, MapArt, PlayerRef, Result, Round, Score } from "../types";
+import type { Agent, MapArt, MatchRecap, PlayerRef, Result, Round, Score } from "../types";
 import { AgentIcon, Bar, Img, KD, KDA, playerPath, resultKind, RRChange, Tags } from "./ui";
 
 const END_LABEL: Record<NonNullable<Round["end"]>, string> = {
@@ -10,6 +10,36 @@ const END_LABEL: Record<NonNullable<Round["end"]>, string> = {
   d: "spike defused",
   t: "time ran out",
 };
+
+// An "@Name" in a recap; names with spaces are joined by no-break spaces, as the bot's card writes them.
+const MENTION = /(@[^\s@.,!?;:'"()]+(?:\u00a0[^\s@.,!?;:'"()]+)*)/;
+
+/** The match feed's recap: the card's headline and text, with squad members linked to their profiles. */
+export function Recap({ recap, result, squad }: { recap: MatchRecap; result: Result; squad: PlayerRef[] }) {
+  const byName = new Map(squad.map((player) => [player.display_name.toLocaleLowerCase(), player]));
+  return (
+    <div className={`recap ${resultKind(result)}`}>
+      {recap.headline && <p className="recap-headline">{recap.headline}</p>}
+      {recap.body && (
+        <p className="recap-body">
+          {recap.body.split(MENTION).map((part, index) => {
+            if (index % 2 === 0) return part;
+            const player = byName.get(part.slice(1).replace(/\u00a0/g, " ").toLocaleLowerCase());
+            return player ? (
+              <Link key={index} to={playerPath(player)} className="mention">
+                {part}
+              </Link>
+            ) : (
+              <span key={index} className="mention">
+                {part}
+              </span>
+            );
+          })}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /** The match header from the bot's match card: map art, map name, the result and score, and the rounds by half. */
 export function MatchHead({ map, meta, result, score, rounds, level = "h2" }: {

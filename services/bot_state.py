@@ -97,6 +97,12 @@ class BotState:
     def save_clutches(self, value: State) -> None:
         self._write(self.settings.clutches_file, value)
 
+    def load_recaps(self) -> State:
+        return self._read(self.settings.recaps_file)
+
+    def save_recaps(self, value: State) -> None:
+        self._write(self.settings.recaps_file, value)
+
     def load_announced_updates(self) -> State:
         return self._read(self.settings.announced_updates_file)
 

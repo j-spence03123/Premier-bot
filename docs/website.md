@@ -18,6 +18,12 @@ W/L chips and play tags.
   account's peak rank that act: the highest rank and RR reached in its stored RR history. The act each game
   belongs to comes from the act dates on valorant-api.com, which the bot already caches. Switching between a
   member's main and smurfs switches every stat and keeps the chosen act.
+- **Match recaps**: when the match feed posts a card, it saves the card's recap (the headline and text, with the
+  server's names for the squad) to `DATA_DIR/match_recaps.json` for two weeks. The site sync copies them into the
+  site store, which keeps them. The overview shows each match's headline in the feed and the whole recap in its
+  card, and the match page shows it too. Where several servers posted a match, the site shows the recap from
+  `SITE_GUILD_ID`'s server. Nothing asks the AI for a recap on the website's behalf, so matches the feed didn't post
+  (from before this was added, or not in a feed channel) have none.
 - **Match**: the match card for both teams, with every player's tags and stats, squad members linked to their
   profiles.
 

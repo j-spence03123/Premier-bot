@@ -37,6 +37,7 @@ class Settings:
     rankstates_file: Path
     weekly_recaps_file: Path
     clutches_file: Path
+    recaps_file: Path
     update_notes_file: Path
     announced_updates_file: Path
     icon_dir: Path
@@ -124,6 +125,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         rankstates_file=data_dir / "rankstates.json",
         weekly_recaps_file=data_dir / "weekly_recaps.json",
         clutches_file=data_dir / "clutches.json",
+        recaps_file=data_dir / "match_recaps.json",
         update_notes_file=code_dir / "UPDATES.md",
         announced_updates_file=data_dir / "announced_updates.json",
         icon_dir=data_dir / "icons",

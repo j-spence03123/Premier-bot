@@ -10,7 +10,7 @@ import aiohttp
 import anthropic
 
 from config import Settings
-from services import clutch_store
+from services import clutch_store, recap_store
 from services.accounts import AccountService
 from services.agents import AgentService
 from services.ai_recap import CLAUDE_RECAP_DEADLINE_SECONDS, RECAP_DEADLINE_SECONDS, generate_recap
@@ -66,6 +66,12 @@ class App:
         store = clutch_store.record_match(self.state.load_clutches(), match_id, started,
                                           clutch_store.match_clutches(detail, riot_keys), datetime.now(timezone.utc))
         self.state.save_clutches(store)
+
+    def record_recap(self, match_id, started, guild_key, recap, tone):
+        """Save a posted match card's recap for the website."""
+        store = recap_store.record_recap(self.state.load_recaps(), match_id, started, guild_key, recap, tone,
+                                         datetime.now(timezone.utc))
+        self.state.save_recaps(store)
 
     async def preview_weekly_recap(self, guild, previous=False):
         return await self.weekly_recap.preview(guild, datetime.now(timezone.utc), previous=previous,

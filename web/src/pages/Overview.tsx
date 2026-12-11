@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
-import { BoardHead, MatchHead, PlayerRow } from "../components/match";
+import { BoardHead, MatchHead, PlayerRow, Recap } from "../components/match";
 import { Problem } from "../components/Problem";
 import { AgentIcon, Card, Chips, Empty, Loading, Pill, playerPath, RankIcon, resultKind, RRChange, SectionTitle, Stat } from "../components/ui";
 import { average, byDay, clock, dateRange, dateTime, duration, largeIcon, plural, shortDate } from "../format";
@@ -125,7 +125,7 @@ function RankChanges({ changes }: { changes: RankChange[] }) {
 }
 
 function MatchFeed({ matches }: { matches: MatchSummary[] }) {
-  const [open, setOpen] = useState<Set<string>>(() => new Set(matches[0] ? [matches[0].id] : []));
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
   const toggle = (id: string) =>
     setOpen((current) => {
       const next = new Set(current);
@@ -183,7 +183,10 @@ function CompactMatch({ match, onOpen }: { match: MatchSummary; onOpen: () => vo
             <AgentIcon key={line.player.account} agent={line.agent} className="stack-icon" />
           ))}
         </span>
-        <span className="names">{names}</span>
+        <span className="who-text">
+          {match.recap?.headline && <span className="headline">{match.recap.headline}</span>}
+          <span className="names">{names}</span>
+        </span>
       </span>
       <span className="rr">{rr === null ? <span className="dim">–</span> : <RRChange value={rr} suffix="avg RR" />}</span>
       <span className="chev" aria-hidden="true">▼</span>
@@ -203,6 +206,7 @@ function OpenMatch({ match, onClose }: { match: MatchSummary; onClose: () => voi
         ▲
       </button>
       <MatchHead map={match.map} meta={meta} result={match.result} score={match.score} rounds={match.rounds} level="h2" />
+      {match.recap && <Recap recap={match.recap} result={match.result} squad={match.squad.map((line) => line.player)} />}
       <div className="rows">
         <BoardHead />
         {match.squad.map((line) => (

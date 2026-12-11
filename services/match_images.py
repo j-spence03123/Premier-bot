@@ -5,7 +5,7 @@ import logging
 
 import discord
 
-from graphics.match_card import draw_play_result
+from graphics.match_card import card_recap_text, draw_play_result
 from graphics.rank_change import draw_rank_change_card
 from services.ai_recap import generate_recap, recap_with_deadline
 from services.errors import is_unexpected
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 class MatchCardFile(discord.File):
-    __slots__ = ("squad_callback_used",)
+    __slots__ = ("squad_callback_used", "recap")
 
 
 class MatchImageService:
@@ -107,6 +107,7 @@ class MatchImageService:
                 squad_context=squad_context,
             ), self.recap_deadline),
         )
+        written_by_ai = bool(recap)
         if not recap:
             recap = local_matchfeed_recap(detail, focus, representative, recap_context=recap_context,
                                          squad_context=squad_context, tone=tone)
@@ -115,6 +116,8 @@ class MatchImageService:
                                          discord_names)
         card = MatchCardFile(buffer, filename="match.png")
         card.squad_callback_used = squad_callback_used(squad_context, f"{recap['headline']} {recap['recap']}")
+        # The recap as the card shows it, for the website (the match feed saves it once the card is posted).
+        card.recap = {**card_recap_text(recap, focus, discord_names), "ai": written_by_ai}
         return card
 
     async def rank_change_image(self, player_name, from_id, from_name, to_id, to_name, direction,

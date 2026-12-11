@@ -43,6 +43,8 @@ CREATE INDEX IF NOT EXISTS match_players_puuid ON match_players (puuid);
 CREATE TABLE IF NOT EXISTS rank_history (
     puuid TEXT NOT NULL, match_id TEXT NOT NULL, date TEXT NOT NULL, tier INTEGER, tier_name TEXT, rr INTEGER,
     elo INTEGER, change INTEGER, PRIMARY KEY (puuid, match_id));
+CREATE TABLE IF NOT EXISTS recaps (
+    match_id TEXT PRIMARY KEY, headline TEXT NOT NULL, body TEXT NOT NULL, ai INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS history_pages (
     puuid TEXT PRIMARY KEY, matches_page INTEGER, rr_page INTEGER, updated_at TEXT NOT NULL);
 """
@@ -150,7 +152,8 @@ class SiteStore:
         ``region``, ``rank`` or None to keep the saved rank, ``pages``: backfill progress as in
         :meth:`sync_state`, or None to keep it), ``matches``, ``rows``
         (``match_id``, ``puuid``, ``row``), ``details`` (match ID -> scoreboard), ``rank_points`` (each with a
-        ``puuid``) and ``catalog`` (None keeps the saved one).
+        ``puuid``), ``recaps`` (match ID -> the match feed's ``headline``, ``body`` and ``ai``; kept for matches
+        that are stored) and ``catalog`` (None keeps the saved one).
         """
         with self._transaction() as db:
             self._publish(db, snapshot)
@@ -253,6 +256,12 @@ class SiteStore:
                 "ON CONFLICT (match_id, puuid) DO UPDATE SET source = excluded.source, row = excluded.row "
                 "WHERE excluded.source = 'detail' OR match_players.source = 'history'",
                 (item["match_id"], item["puuid"], row.get("source", "history"), _dumps(row)))
+        for match_id, recap in (snapshot.get("recaps") or {}).items():
+            db.execute(
+                "INSERT INTO recaps (match_id, headline, body, ai) SELECT ?, ?, ?, ? "
+                "WHERE EXISTS (SELECT 1 FROM matches WHERE match_id = ?) ON CONFLICT (match_id) DO UPDATE SET "
+                "headline = excluded.headline, body = excluded.body, ai = excluded.ai",
+                (match_id, recap.get("headline") or "", recap.get("body") or "", int(bool(recap.get("ai"))), match_id))
         for point in snapshot.get("rank_points") or []:
             if point["puuid"] not in current_puuids:
                 continue
@@ -271,6 +280,7 @@ class SiteStore:
         for table in ("match_players", "rank_history", "history_pages"):
             db.execute(f"DELETE FROM {table} WHERE puuid NOT IN ({placeholders})", keep)
         db.execute("DELETE FROM matches WHERE match_id NOT IN (SELECT match_id FROM match_players)")
+        db.execute("DELETE FROM recaps WHERE match_id NOT IN (SELECT match_id FROM matches)")
 
         meta = {"schema": SCHEMA_VERSION, "last_success_at": snapshot["synced_at"],
                 "last_attempt_at": snapshot["synced_at"], "last_error": "", "guild_name": snapshot.get("guild_name") or ""}
@@ -375,6 +385,18 @@ class SiteReader:
         match = dict(zip(keys, row))
         match["detail"] = _loads(match["detail"])
         return match
+
+    def recaps(self, match_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """The match feed's recap of each of these matches that has one."""
+        keys = tuple(match_ids)
+        if not keys:
+            return {}
+        try:
+            rows = self.db.execute(f"SELECT match_id, headline, body, ai FROM recaps WHERE match_id IN "
+                                   f"({','.join('?' * len(keys))})", keys).fetchall()
+        except sqlite3.OperationalError:  # a store the bot hasn't updated yet
+            return {}
+        return {match_id: {"headline": headline, "body": body, "ai": bool(ai)} for match_id, headline, body, ai in rows}
 
     def match_rows(self, match_ids: Iterable[str]) -> list[dict[str, Any]]:
         """Squad rows (with RR change) for these matches, for accounts that are currently linked."""

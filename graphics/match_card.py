@@ -433,6 +433,13 @@ def _headline_names(headline, players, discord_names):
     return _swap_names(headline, names, str) if names else headline
 
 
+def card_recap_text(recap, players, discord_names):
+    """A recap's headline and text as the match card shows them, with the server's names for the squad."""
+    body, _ = _recap_mentions(" ".join(str((recap or {}).get("recap") or "").split()), players, discord_names)
+    headline = _headline_names(str((recap or {}).get("headline") or ""), players, discord_names)
+    return {"headline": " ".join(headline.split()), "body": body}
+
+
 def _recap_mentions(text, players, discord_names):
     """Replace unambiguous Riot names with the server names for this card."""
     names = _server_names(players, discord_names)

@@ -83,6 +83,13 @@ export interface MatchSummary {
   rounds: Round[];
   /** The highest ACS in the lobby, which ACS bars are drawn against. */
   top_acs: number | null;
+  /** The match feed's recap, as its card showed it; squad members appear as "@Name". */
+  recap: MatchRecap | null;
+}
+
+export interface MatchRecap {
+  headline: string;
+  body: string;
 }
 
 export interface SquadForm {

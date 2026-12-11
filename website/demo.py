@@ -231,6 +231,33 @@ class DemoWorld:
                     "peak": {"tier": {"id": peak, "name": _tier_name(peak)}, "rr": 40, "season": {"short": "e11a5"}}}
         raise ValorantAPIError(404, f"Demo has no data for {path}")
 
+    def recaps(self, guild_id: str) -> dict[str, Any]:
+        """Match feed recaps, as the bot saves them, for most of the scoreboarded matches (made up, like the rest)."""
+        names = {account["puuid"]: account["member"]["name"] for account in self.accounts.values()}
+        store: dict[str, Any] = {}
+        for index, (match_id, detail) in enumerate(sorted(self.details.items())):
+            if index % 4 == 3:  # some matches have no recap, to show how the site copes
+                continue
+            squad = sorted((p for p in detail["players"] if p["puuid"] in names),
+                           key=lambda p: p["stats"]["score"], reverse=True)
+            team = next(t for t in detail["teams"] if t["team_id"] == squad[0]["team_id"])
+            us, them = team["rounds"]["won"], team["rounds"]["lost"]
+            top, low = names[squad[0]["puuid"]], names[squad[-1]["puuid"]]
+            map_name, kills = detail["metadata"]["map"]["name"], squad[0]["stats"]["kills"]
+            if team["won"]:
+                headline = f"{top} runs {map_name}"
+                body = (f"@{top} dropped {kills} kills and the rest of the lobby never found an answer. "
+                        f"{us}-{them}, and it was never as close as the scoreboard pretends.")
+            else:
+                headline = f"{map_name} goes sideways"
+                body = (f"@{top} put up {kills} kills and still couldn't drag this one over the line. "
+                        + (f"@{low} spent most of it on the respawn screen. " if low != top else "")
+                        + f"{us}-{them}. Back to the range.")
+            store[match_id] = {"started": detail["metadata"]["started_at"], "posts": {guild_id: {
+                "headline": headline, "body": body, "ai": True, "tone": "no_filter",
+                "posted_at": detail["metadata"]["started_at"]}}}
+        return store
+
     def registry(self) -> dict[str, Any]:
         """accounts.json as the bot would have it."""
         registry = {}
@@ -331,7 +358,8 @@ def demo_sync(world: DemoWorld, store: SiteStore, *, registry: Callable[[], Any]
         return acts
 
     app = SimpleNamespace(
-        settings=SimpleNamespace(affinity="eu"), state=SimpleNamespace(load_accounts=registry or world.registry),
+        settings=SimpleNamespace(affinity="eu"), state=SimpleNamespace(load_accounts=registry or world.registry,
+                                                                     load_recaps=lambda: world.recaps(GUILD_ID)),
         api=_DemoApi(world), cache=_DemoCache(), history=SimpleNamespace(match_detail=match_detail),
         assets=SimpleNamespace(icon_maps=get_icon_maps, map_catalog=get_maps, acts=get_acts),
     )

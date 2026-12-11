@@ -141,7 +141,7 @@ class SiteView:
                  "end": item.get("end")} for item in (detail or {}).get("rounds") or []]
 
     def match_summary(self, match: dict[str, Any], lines: list[dict[str, Any]],
-                      puuids: Sequence[str] = ()) -> dict[str, Any]:
+                      puuids: Sequence[str] = (), recap: dict[str, Any] | None = None) -> dict[str, Any]:
         """A match as the feed shows it. ``puuids`` (one per line) let the lines pick up scoreboard-only stats."""
         detail = match.get("detail") if isinstance(match.get("detail"), dict) else None
         lobby = self._lobby(detail)
@@ -164,6 +164,7 @@ class SiteView:
             "split": len({line["team"] for line in lines if line["team"]}) > 1,
             "duration_ms": detail.get("duration_ms") if detail else None, "rounds": self._rounds(detail, side),
             "top_acs": max((player.get("acs") or 0 for player in lobby.values()), default=None) or None,
+            "recap": {"headline": recap["headline"], "body": recap["body"]} if recap else None,
         }
 
     def act_of(self, iso: Any) -> str | None:
@@ -195,10 +196,11 @@ class SiteView:
                 lines.setdefault(item["match_id"], []).append(self.squad_line(item))
                 puuids.setdefault(item["match_id"], []).append(item["puuid"])
         matches = []
+        recaps = self.reader.recaps(match_ids)
         for match_id in match_ids:
             match = self.reader.match(match_id)
             if match and lines.get(match_id):
-                matches.append(self.match_summary(match, lines[match_id], puuids[match_id]))
+                matches.append(self.match_summary(match, lines[match_id], puuids[match_id], recaps.get(match_id)))
         return {"matches": matches, "form": self.squad_form(matches), "rank_changes": self.rank_changes()}
 
     def squad_form(self, matches: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -373,7 +375,8 @@ class SiteView:
         if not match or not items:
             raise NotFound("No such squad match")
         lines = [self.squad_line(item) for item in items]
-        summary = self.match_summary(match, lines, [item["puuid"] for item in items])
+        summary = self.match_summary(match, lines, [item["puuid"] for item in items],
+                                     self.reader.recaps([match_id]).get(match_id))
         side = self._squad_side(lines)
         squad_by_puuid = {item["puuid"]: line for item, line in zip(items, lines)}
         detail = match.get("detail")

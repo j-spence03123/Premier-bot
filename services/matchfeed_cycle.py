@@ -299,8 +299,9 @@ class MatchFeedCycle:
                         detail, post.players, post.team_players, lead, summary_players=post.players, tone=tone,
                         footer=footer, recap_context=recap_context, discord_names=post.discord_names,
                         squad_context=squad_context)
-                    cards[card_key] = card.fp.getvalue(), getattr(card, "squad_callback_used", False)
-                image, callback_used = cards[card_key]
+                    cards[card_key] = (card.fp.getvalue(), getattr(card, "squad_callback_used", False),
+                                       getattr(card, "recap", None))
+                image, callback_used, recap = cards[card_key]
                 content = format_match_notification(post.mentions, post.result_word, post.score, map_name)
                 message = await post.channel.send(
                     content=content,
@@ -320,6 +321,12 @@ class MatchFeedCycle:
                 "recap_context": recap_context, "squad_context": squad_context,
             })
             self.mark_seen(post.guild_key, post.feed, match_id)
+            if recap:
+                try:
+                    self.app.record_recap(match_id, started, post.guild_key, recap, tone)
+                except Exception as exc:  # the post went out; the website just goes without this recap
+                    logger.warning("Could not save the recap of match %s for the website: %s", match_id, exc,
+                                   exc_info=is_unexpected(exc))
 
     # ---------- Rank changes ----------
     async def check_ranks(self) -> tuple[list[RankChange], dict[str, dict[str, Any]]]:

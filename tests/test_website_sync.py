@@ -498,3 +498,30 @@ async def test_profiles_split_games_by_act(world, store):
         db.commit()
     bare = read(store, lambda view: view.profile(ash["member"]))
     assert bare["acts"] == [] and all(match["act"] is None for match in bare["matches"])
+
+
+# ---------- Match feed recaps ----------
+async def test_the_match_feeds_recaps_show_with_their_matches(world, store):
+    assert await sync(world, store)
+    overview = read(store, lambda view: view.overview())
+    recapped = [match for match in overview["matches"] if match["recap"]]
+    assert recapped and any(match["recap"] is None for match in overview["matches"])
+    first = recapped[0]
+    assert set(first["recap"]) == {"headline", "body"} and first["recap"]["body"].startswith("@")
+    assert read(store, lambda view: view.match(first["id"]))["recap"] == first["recap"]
+
+
+async def test_recaps_for_unknown_matches_are_skipped_and_an_unreadable_file_is_not_fatal(world, store):
+    sync_ = demo_sync(world, store)
+    sync_.app.state.load_recaps = lambda: {"not-a-stored-match": {"started": "2026-12-10T00:00:00Z", "posts": {
+        "1": {"headline": "Ghost", "body": "Nobody played this.", "ai": True}}}}
+    assert await sync_.run(NOW)
+    with closing(sqlite3.connect(store.path)) as db:
+        assert db.execute("SELECT COUNT(*) FROM recaps").fetchone()[0] == 0
+
+    def unreadable():
+        raise OSError("disk error")
+
+    sync_ = demo_sync(world, store)
+    sync_.app.state.load_recaps = unreadable
+    assert await sync_.run(NOW)  # the site still updates, just without recaps

@@ -25,6 +25,7 @@ from services.discord_helpers import find_guild_members
 from services.errors import is_unexpected
 from services.match_history import cached_match_detail, match_detail_key, peek_match_detail
 from services.matchfeed_cycle import MATCHFEED_CACHE_SECONDS
+from services.recap_store import pick_recaps
 from services.valorant_api import (
     RequestPacer,
     account_region,
@@ -246,6 +247,7 @@ class SiteSync:
                 "region": region, "rank": data["rank"], "pages": pages.get(data["puuid"] or ""),
             })
         snapshot["matches"] = list(matches.values())
+        snapshot["recaps"] = self.recaps()
         snapshot["catalog"] = await self.catalog()
         return snapshot
 
@@ -339,6 +341,14 @@ class SiteSync:
                     return "later", []
         items = data if isinstance(data, list) else []
         return ("more" if len(items) >= BACKFILL_SIZE else "end"), items
+
+    def recaps(self) -> dict[str, dict[str, Any]]:
+        """The match feed's saved recaps, this server's where it posted one; none rather than a failed sync."""
+        try:
+            return pick_recaps(self.app.state.load_recaps(), self.guild_id)
+        except Exception as exc:
+            logger.warning("Website sync couldn't read the match feed's recaps: %s", exc, exc_info=is_unexpected(exc))
+            return {}
 
     async def catalog(self) -> dict[str, Any] | None:
         """Agent, rank and map art and the act calendar from valorant-api.com (not HenrikDev), or None to keep the
