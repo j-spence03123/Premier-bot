@@ -281,6 +281,8 @@ export interface MatchDetail extends MatchSummary {
 export interface SessionInfo {
   signed_in: boolean;
   display_name: string | null;
+  /** The viewer's own member slug, for the header's link to their profile; null if they have no linked account. */
+  member: string | null;
   site_name: string;
   demo: boolean;
 }

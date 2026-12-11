@@ -1,6 +1,7 @@
 """The website server: Discord sign-in, the members-only API, static files and settings."""
 
 import asyncio
+import json
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -76,7 +77,8 @@ async def test_api_needs_a_signed_in_server_member(tmp_path, site_db, static_dir
     client = await client_for(settings_for(tmp_path, site_db, static_dir))
     try:
         session = await (await client.get("/api/session")).json()
-        assert session == {"signed_in": False, "display_name": None, "site_name": "Premier", "demo": False}
+        assert session == {"signed_in": False, "display_name": None, "member": None, "site_name": "Premier",
+                           "demo": False}
         for path in ("/api/status", "/api/overview", "/api/players", "/api/players/abc", "/api/matches/abc"):
             response = await client.get(path)
             assert response.status == 401, path
@@ -89,6 +91,10 @@ async def test_api_needs_a_signed_in_server_member(tmp_path, site_db, static_dir
 
         session = await (await client.get("/api/session")).json()
         assert session["signed_in"] and session["display_name"] == "Ash"
+        # The header links to the viewer's own profile: Discord ID 1001 is Ash in the demo data.
+        ash = next(player for player in (await (await client.get("/api/players")).json())["players"]
+                   if player["display_name"] == "Ash")
+        assert session["member"] == ash["member"] and "1001" not in json.dumps(session)
         overview = await client.get("/api/overview")
         assert overview.status == 200
         assert overview.headers["Cache-Control"] == "no-store"
@@ -178,9 +184,29 @@ async def test_demo_mode_needs_no_sign_in(tmp_path, site_db, static_dir):
     client = TestClient(TestServer(create_app(settings)))
     await client.start_server()
     try:
-        assert (await (await client.get("/api/session")).json())["demo"] is True
+        session = await (await client.get("/api/session")).json()
+        assert session["demo"] is True and session["member"]
         assert (await client.get("/api/players")).status == 200
         assert (await client.get("/auth/login", allow_redirects=False)).headers["Location"] == "/"
+    finally:
+        await client.close()
+
+
+async def test_a_viewer_without_linked_accounts_gets_no_profile_link(tmp_path, site_db, static_dir):
+    outsider = {"user": {"id": "999", "username": "kit"}, "nick": None}
+    client = await client_for(settings_for(tmp_path, site_db, static_dir), fake_oauth(member=outsider))
+    try:
+        await sign_in(client)
+        session = await (await client.get("/api/session")).json()
+        assert session["signed_in"] and session["member"] is None
+    finally:
+        await client.close()
+    # Before the bot has published anything, there's nothing to link to either.
+    client = await client_for(settings_for(tmp_path, tmp_path / "missing.sqlite3", static_dir))
+    try:
+        await sign_in(client)
+        session = await (await client.get("/api/session")).json()
+        assert session["signed_in"] and session["member"] is None
     finally:
         await client.close()
 

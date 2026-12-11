@@ -50,7 +50,13 @@ export function App() {
           </nav>
           <SyncBadge />
           <div className="viewer">
-            <span className="viewer-name" title="Signed in with Discord">{session.data.display_name}</span>
+            {session.data.member ? (
+              <Link to={`/players/${session.data.member}`} className="viewer-name" title="Your player page">
+                {session.data.display_name}
+              </Link>
+            ) : (
+              <span className="viewer-name" title="Signed in with Discord">{session.data.display_name}</span>
+            )}
             {!session.data.demo && (
               <button type="button" className="button button-quiet button-small" onClick={() => signOut().then(() => window.location.assign("/"))}>
                 Sign out

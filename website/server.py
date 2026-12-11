@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,8 @@ logger = logging.getLogger(__name__)
 
 SESSION_COOKIE = "squad_session"
 STATE_COOKIE = "squad_oauth_state"
+# In demo mode the viewer is Ash, the first member in website/demo.py, so the header links somewhere.
+DEMO_VIEWER_ID = "1001"
 SETTINGS: web.AppKey[SiteSettings] = web.AppKey("settings", SiteSettings)
 SESSIONS: web.AppKey[SessionStore] = web.AppKey("sessions", SessionStore)
 OAUTH: web.AppKey[DiscordOAuth] = web.AppKey("oauth", DiscordOAuth)
@@ -63,7 +66,7 @@ async def _viewer(request: web.Request) -> dict[str, str] | None:
     """The signed-in, confirmed server member making this request, or None."""
     settings = request.app[SETTINGS]
     if settings.demo:
-        return {"display_name": "Demo viewer"}
+        return {"display_name": "Demo viewer", "user_id": DEMO_VIEWER_ID}
     sessions = request.app[SESSIONS]
     cookie = request.cookies.get(SESSION_COOKIE)
     session = await asyncio.get_running_loop().run_in_executor(None, sessions.get, cookie)
@@ -71,14 +74,28 @@ async def _viewer(request: web.Request) -> dict[str, str] | None:
         return None
     if not await confirm_membership(request.app[OAUTH], sessions, session):
         return None
-    return {"display_name": session.display_name}
+    return {"display_name": session.display_name, "user_id": session.user_id}
+
+
+def _member_of(path: Path, discord_id: str) -> str | None:
+    """The viewer's own member slug, for a link to their profile; None if they aren't on the site (yet)."""
+    try:
+        with open_reader(path) as reader:
+            return reader.member_of(discord_id)
+    except (StoreUnavailable, sqlite3.Error):
+        return None
 
 
 async def session_info(request: web.Request) -> web.Response:
     settings = request.app[SETTINGS]
     viewer = await _viewer(request)
+    member = None
+    if viewer is not None:
+        member = await asyncio.get_running_loop().run_in_executor(
+            None, _member_of, settings.site_db_file, viewer["user_id"])
+    # The Discord ID stays here: the page only learns the member slug its own profile link needs.
     return _json({"signed_in": viewer is not None, "display_name": viewer["display_name"] if viewer else None,
-                  "site_name": settings.site_name, "demo": settings.demo})
+                  "member": member, "site_name": settings.site_name, "demo": settings.demo})
 
 
 def _page(build: Callable[[SiteView, web.Request], Any]) -> Callable[[web.Request], Any]:

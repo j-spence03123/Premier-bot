@@ -220,6 +220,18 @@ img {
   font-size: 13px;
   color: var(--muted);
 }
+/* The viewer's name, when they have a profile: a quiet button to their own player page. */
+a.viewer-name {
+  padding: 6px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  color: var(--text);
+  font-weight: 700;
+}
+a.viewer-name:hover {
+  border-color: var(--edge-hover);
+  background: var(--tile);
+}
 .main {
   min-height: calc(100vh - 140px);
 }
@@ -2121,6 +2133,7 @@ button.act-tile:hover {
 .seg button,
 .nav a,
 .link-button,
+a.viewer-name,
 .select select {
   transition:
     border-color 160ms ease,

@@ -313,6 +313,13 @@ class SiteReader:
         row = self.db.execute("SELECT value FROM meta WHERE key = 'catalog'").fetchone()
         return _loads(row[0]) if row else {}
 
+    def member_of(self, discord_id: str) -> str | None:
+        """The slug of the member with this Discord ID, while they're on the site with a linked account."""
+        row = self.db.execute(
+            "SELECT ms.slug FROM member_slugs ms JOIN members m ON m.slug = ms.slug WHERE ms.discord_id = ? "
+            "AND EXISTS (SELECT 1 FROM accounts a WHERE a.member_slug = ms.slug)", (discord_id,)).fetchone()
+        return str(row[0]) if row else None
+
     def members(self) -> list[dict[str, Any]]:
         return [{"slug": slug, "display_name": name, "position": position}
                 for slug, name, position in self.db.execute(
