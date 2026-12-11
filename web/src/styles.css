@@ -1921,3 +1921,209 @@ a.mention:hover {
     border: 1px solid CanvasText;
   }
 }
+
+/* ---------- Motion ----------
+   Short and quiet: things settle into place as they arrive and never move once they're read. Every entrance
+   uses fill-mode "backwards", so nothing keeps a transform afterwards (a lasting transform would trap the chart's
+   tooltip). Reduced motion turns it all off, here and in Overview.tsx's card animation. */
+:root {
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+/* Pages come in a section at a time. */
+.page > * {
+  animation: rise 420ms var(--ease-out) backwards;
+}
+.page > :nth-child(2) {
+  animation-delay: 40ms;
+}
+.page > :nth-child(3) {
+  animation-delay: 80ms;
+}
+.page > :nth-child(4) {
+  animation-delay: 120ms;
+}
+.page > :nth-child(5) {
+  animation-delay: 160ms;
+}
+.page > :nth-child(n + 6) {
+  animation-delay: 200ms;
+}
+
+/* Match rows follow one another down the feed (Overview.tsx numbers them, capped). */
+.feed .mrow {
+  animation: rise 380ms var(--ease-out) backwards;
+  animation-delay: calc(180ms + var(--order, 0) * 30ms);
+}
+/* A row a card has just folded back into fades up in place rather than replaying its entrance. */
+.feed .mrow.returned {
+  animation: fade 200ms ease-out backwards;
+}
+
+/* The open card's height is animated from Overview.tsx; its insides follow it down... */
+.open > * {
+  animation: rise 360ms var(--ease-out) backwards;
+}
+.open > .recap {
+  animation-delay: 60ms;
+}
+.open > .rows {
+  animation-delay: 110ms;
+}
+.open > .foot {
+  animation-delay: 170ms;
+}
+.open .prow {
+  animation: rise 320ms var(--ease-out) backwards;
+}
+.open .prow:nth-child(2) {
+  animation-delay: 140ms;
+}
+.open .prow:nth-child(3) {
+  animation-delay: 170ms;
+}
+.open .prow:nth-child(4) {
+  animation-delay: 200ms;
+}
+.open .prow:nth-child(5) {
+  animation-delay: 230ms;
+}
+.open .prow:nth-child(n + 6) {
+  animation-delay: 260ms;
+}
+/* ...and fade as it folds back up. */
+.open.closing > * {
+  opacity: 0;
+  transition: opacity 160ms ease-in;
+}
+
+/* Hover and switches ease rather than snap. */
+.mrow,
+.hrow,
+.rank-card,
+.button,
+.btn,
+.chev,
+.seg button,
+.nav a,
+.link-button,
+.select select {
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    color 160ms ease,
+    transform 200ms var(--ease-out);
+}
+.mrow:hover .chev {
+  color: var(--text);
+  border-color: var(--edge-hover);
+  transform: translateY(2px);
+}
+.collapse:hover {
+  transform: translateY(-2px);
+}
+.rank-card:hover {
+  transform: translateY(-2px);
+}
+.rank-card {
+  animation: rise 380ms var(--ease-out) backwards;
+}
+.rank-card:nth-child(2) {
+  animation-delay: 60ms;
+}
+.rank-card:nth-child(3) {
+  animation-delay: 120ms;
+}
+.rank-card:nth-child(n + 4) {
+  animation-delay: 0ms;
+}
+
+/* Player cards on the squad page come in one after another. */
+.pcard {
+  animation: rise 400ms var(--ease-out) backwards;
+}
+.pcard:nth-child(2) {
+  animation-delay: 50ms;
+}
+.pcard:nth-child(3) {
+  animation-delay: 100ms;
+}
+.pcard:nth-child(4) {
+  animation-delay: 150ms;
+}
+.pcard:nth-child(n + 5) {
+  animation-delay: 200ms;
+}
+
+/* History rows that "Show more" adds come in rather than appear. */
+.history .hrow:not(.hist-head) {
+  animation: fade 300ms ease-out backwards;
+}
+
+/* W/L chips pop in left to right (ui.tsx numbers them). */
+.chip-wl {
+  animation: pop 260ms var(--ease-out) backwards;
+  animation-delay: calc(200ms + var(--order, 0) * 35ms);
+}
+
+/* Bars fill from the left (a record bar's losses from the right) and slide when the value changes. */
+.bar > span {
+  transform-origin: left center;
+  animation: grow-x 700ms var(--ease-out) backwards 200ms;
+  transition: width 400ms var(--ease-out);
+}
+.bar.split .l {
+  transform-origin: right center;
+}
+
+/* The rank chart draws its line, then shades under it and drops the dot on the latest game. */
+.chart .series-line {
+  stroke-dasharray: 1;
+  animation: draw 900ms var(--ease-out) backwards 150ms;
+}
+.chart .series-area {
+  animation: fade 500ms ease-out backwards 650ms;
+}
+.chart .series-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pop 300ms var(--ease-out) backwards 950ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-delay: 0ms !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}

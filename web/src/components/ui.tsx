@@ -23,7 +23,7 @@ export function Chips({ results, label }: { results: Result[]; label: string }) 
       {results.map((result, index) => {
         const kind = resultKind(result);
         return (
-          <span key={index} className={`chip-wl ${kind}`} title={RESULT_WORD[kind]} aria-hidden="true">
+          <span key={index} className={`chip-wl ${kind}`} style={{ "--order": index } as CSSProperties} title={RESULT_WORD[kind]} aria-hidden="true">
             {kind === "w" ? "W" : kind === "l" ? "L" : "–"}
           </span>
         );

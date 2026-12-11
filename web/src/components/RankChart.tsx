@@ -124,10 +124,13 @@ export function RankChart({ points }: { points: RankPoint[] }) {
           <text className="axis" x={width - PAD.right} y={HEIGHT - 8} textAnchor="end">
             {shortDate(last.point.date)}
           </text>
-          <path className="series-area" d={area} />
-          <path className="series-line" d={line} />
-          {selected && <line className="crosshair" x1={selected.x} x2={selected.x} y1={PAD.top} y2={baseline} />}
-          <circle className="series-dot" cx={(selected ?? last).x} cy={(selected ?? last).y} r={4.5} />
+          {/* Keyed by the games shown, so the line draws in again when the act or account changes, not on a resize. */}
+          <g key={`${first.point.date}-${last.point.date}-${usable.length}`} className="series">
+            <path className="series-area" d={area} />
+            <path className="series-line" d={line} pathLength={1} />
+            {selected && <line className="crosshair" x1={selected.x} x2={selected.x} y1={PAD.top} y2={baseline} />}
+            <circle className="series-dot" cx={(selected ?? last).x} cy={(selected ?? last).y} r={4.5} />
+          </g>
         </svg>
         {selected && (
           <div
