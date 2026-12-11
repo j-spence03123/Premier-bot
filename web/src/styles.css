@@ -775,8 +775,16 @@ a.pname:hover {
   height: 28px;
   flex: none;
 }
+.board-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-bottom: -6px;
+}
 .board-legend {
-  margin: 0 0 -6px;
+  margin: 0 0 0 auto;
   text-align: right;
 }
 .board-legend .gold {
@@ -1286,6 +1294,7 @@ a.mention:hover {
   flex-wrap: wrap;
 }
 .seg {
+  position: relative;
   display: inline-flex;
   gap: 2px;
   padding: 3px;
@@ -1310,6 +1319,29 @@ a.mention:hover {
 .seg button.on {
   background: var(--tile);
   color: var(--text);
+}
+/* Once measured, one highlight sits behind the picked choice and slides to the next pick
+   (Segmented in ui.tsx). Reduced motion turns the slide off with every other transition. */
+.seg button {
+  position: relative;
+  z-index: 1;
+}
+.seg.sliding button.on {
+  background: transparent;
+}
+.seg-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: 5px;
+  background: var(--tile);
+  pointer-events: none;
+}
+.seg-thumb.moved {
+  transition:
+    transform 280ms var(--ease-out),
+    width 280ms var(--ease-out);
 }
 .select select {
   appearance: none;
@@ -2171,6 +2203,11 @@ a.viewer-name,
 }
 .pcard:nth-child(n + 5) {
   animation-delay: 200ms;
+}
+
+/* Switching the scoreboard's period fades the new numbers in. */
+.board.swapped > .prow {
+  animation: fade 240ms ease-out backwards;
 }
 
 /* History rows that "Show more" adds come in rather than appear. */

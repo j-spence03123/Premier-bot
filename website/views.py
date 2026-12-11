@@ -448,11 +448,13 @@ class SiteView:
                         "name": player["name"], "tag": player["tag"], "agent": self.agent(player.get("agent_id"), player.get("agent")),
                         "tier": self.tier(player.get("tier"), player.get("tier_name")),
                         **{key: player.get(key) for key in ("k", "d", "a", "acs", "adr", "hs", "fb", "fd", "prs", "ps")},
+                        "periods": player.get("periods") or {},
                         "tags": player.get("tags") or [], "lobby": lobby.get(player.get("puuid"), {}).get("lobby"),
                         "squad": squad["player"] if squad else None, "rr_change": squad["rr_change"] if squad else None,
                     })
                 teams.append({"team": team["team"], "won": team.get("won"), "rounds_won": team.get("rounds_won"),
                               "rounds_lost": team.get("rounds_lost"), "squad_side": team["team"] == side,
                               "players": players})
-        return {**summary, "region": match.get("region"), "teams": teams}
+        periods = [period for period in (detail or {}).get("periods") or [] if period in ("first", "second", "overtime")]
+        return {**summary, "region": match.get("region"), "teams": teams, "periods": periods if teams else []}
 

@@ -419,6 +419,22 @@ def test_tier_names():
         "Unrated", "Iron 1", "Iron 3", "Bronze 1", "Immortal 1", "Immortal 3", "Radiant", None]
 
 
+async def test_match_pages_split_the_scoreboard_by_half_and_overtime(world, store):
+    assert await sync(world, store)
+    overview = read(store, lambda view: view.overview())
+    pages = [read(store, lambda view, match_id=match["id"]: view.match(match_id)) for match in overview["matches"]]
+    pages = [page for page in pages if page["teams"]]
+    overtime = next(page for page in pages if max(page["score"]["us"], page["score"]["them"]) > 13)
+    regulation = next(page for page in pages if max(page["score"]["us"], page["score"]["them"]) == 13)
+    assert overtime["periods"] == ["first", "second", "overtime"] and regulation["periods"] == ["first", "second"]
+    for player in (player for team in overtime["teams"] for player in team["players"]):
+        periods = player["periods"]
+        assert set(periods) == {"first", "second", "overtime"}
+        # The halves and overtime add up to the match, from the same code as /recent; Riot's PS is match-only.
+        assert sum(stats["k"] for stats in periods.values()) == player["k"]
+        assert all(stats["prs"]["tier"] and "ps" not in stats for stats in periods.values())
+
+
 async def test_unrated_has_its_icon_and_the_unused_tiers_have_none(world, store):
     assert await sync(world, store)
     unrated, unused, gold = read(store, lambda view: (view.tier(0), view.tier(1), view.tier(12)))

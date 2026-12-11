@@ -33,7 +33,9 @@ W/L chips and play tags.
 - **Match**: the match card for both teams, with every player's tags and the `/recent` scoreboard's columns: rank,
   PRS (the bot's performance score, with its tier emblem), PS (Riot's Performance Score, coloured by grade), ACS,
   K, D, A, +/−, K/D, ADR, HS% and first bloods/deaths, with the best in the lobby in gold. Squad members link
-  to their profiles.
+  to their profiles. A segmented control above the scoreboard switches between the full match, each half and
+  overtime (when there was any), worked out by the same code as `/recent`'s halves. Play tags and Riot's PS
+  cover the whole match only, so they show on the full match alone.
 
 Every stat panel says how many games it covers and their date range, so a recent sample never reads as an
 all-time record.

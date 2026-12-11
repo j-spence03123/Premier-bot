@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { kd, kdTone, num, signed } from "../format";
 import { tagStyle } from "../tags";
 import type { Agent, PlayerRef, Result, Tier } from "../types";
@@ -173,6 +173,68 @@ export function Loading({ label = "Loading" }: { label?: string }) {
     <div className="loading" role="status">
       <span className="spinner" aria-hidden="true" />
       {label}…
+    </div>
+  );
+}
+
+/** A segmented control: a row of choices with one picked, and a highlight that slides across to the new pick.
+ *  Arrow keys move between choices, as in a native segmented control. */
+export function Segmented<T extends string>({ options, value, onChange, label }: {
+  options: { value: T; label: ReactNode }[];
+  value: T;
+  onChange: (value: T) => void;
+  label: string;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [thumb, setThumb] = useState<{ x: number; width: number; moved: boolean } | null>(null);
+
+  useLayoutEffect(() => {
+    const root = box.current;
+    if (!root) return;
+    const place = () => {
+      const on = root.querySelector<HTMLButtonElement>("button[aria-checked='true']");
+      if (!on) return;
+      setThumb((last) => ({ x: on.offsetLeft, width: on.offsetWidth, moved: last !== null }));
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [value, options.length]);
+
+  const step = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const move = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+    if (!move) return;
+    event.preventDefault();
+    const next = options[(index + move + options.length) % options.length];
+    if (!next) return;
+    onChange(next.value);
+    box.current?.querySelectorAll<HTMLButtonElement>("button")[options.indexOf(next)]?.focus();
+  };
+
+  return (
+    <div ref={box} className={`seg${thumb ? " sliding" : ""}`} role="radiogroup" aria-label={label}>
+      {thumb && (
+        <span
+          className={`seg-thumb${thumb.moved ? " moved" : ""}`}
+          aria-hidden="true"
+          style={{ width: thumb.width, transform: `translateX(${thumb.x}px)` }}
+        />
+      )}
+      {options.map((option, index) => (
+        <button
+          key={option.value}
+          type="button"
+          role="radio"
+          aria-checked={option.value === value}
+          tabIndex={option.value === value ? 0 : -1}
+          className={option.value === value ? "on" : ""}
+          onClick={() => onChange(option.value)}
+          onKeyDown={(event) => step(event, index)}
+        >
+          {option.label}
+        </button>
+      ))}
     </div>
   );
 }

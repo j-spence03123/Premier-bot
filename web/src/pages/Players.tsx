@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
 import { Problem } from "../components/Problem";
-import { Bar, Chips, Empty, Loading, RankIcon } from "../components/ui";
+import { Bar, Chips, Empty, Loading, RankIcon, Segmented } from "../components/ui";
 import { largeIcon, plural, slotLabels, timeAgo } from "../format";
 import type { Member, Players as PlayersData } from "../types";
 
@@ -57,13 +57,12 @@ function MemberCard({ member }: { member: Member }) {
         </div>
       </div>
       {member.accounts.length > 1 ? (
-        <div className="seg" role="tablist" aria-label={`${member.display_name}'s accounts`}>
-          {member.accounts.map((item, position) => (
-            <button key={item.account} type="button" role="tab" aria-selected={position === index} className={position === index ? "on" : ""} onClick={() => setIndex(position)}>
-              {labels[position]}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label={`${member.display_name}'s accounts`}
+          value={String(index)}
+          onChange={(value) => setIndex(Number(value))}
+          options={member.accounts.map((_, position) => ({ value: String(position), label: labels[position] }))}
+        />
       ) : (
         <div className="seg placeholder" aria-hidden="true">
           <button type="button" tabIndex={-1} disabled>

@@ -13,13 +13,14 @@ from typing import Any
 from graphics.match_card import play_tags
 from utils.formatting import parse_time
 from utils.performance_score import performance_scores, riot_performance, score_tier
+from utils.recent_scoreboard import build_scoreboard, has_half_data, has_overtime
 from utils.rounds import round_ends
 from utils.statistics import _first_blood_counts, _first_death_counts, build_row
 from utils.stored_matches import parse_stored
 
 Row = dict[str, Any]
 # Bumped when the scoreboard document gains fields; stored documents below it are rebuilt from the bot's cache.
-DETAIL_VERSION = 3
+DETAIL_VERSION = 4
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +82,28 @@ def _scores(rating: int | None, riot: tuple[int, str] | None) -> dict[str, Any]:
             "ps": {"score": riot[0], "grade": riot[1]} if riot else None}
 
 
+def period_stats(detail: dict[str, Any]) -> dict[str, dict[str, Row]]:
+    """Each player's stats (and PRS) for the first half, the second half and overtime, by period then PUUID, from
+    the same code as the /recent scoreboard. Empty when the detail has no round-by-round stats; no overtime entry
+    when the match had none. Riot's Performance Score only covers the whole match, so it isn't here."""
+    if not has_half_data(detail):
+        return {}
+    periods: dict[str, dict[str, Row]] = {}
+    for period in ("first", "second", "overtime"):
+        if period == "overtime" and not has_overtime(detail):
+            continue
+        ratings = performance_scores(detail, period)
+        periods[period] = {
+            str(row["player"]["puuid"]).lower(): {
+                **{key: row[key] for key in ("k", "d", "a", "acs", "adr", "fb", "fd")},
+                "hs": row["hs"] if row["head"] + row["body"] + row["leg"] else None,
+                "prs": _scores(ratings.get(row["player"]["puuid"]), None)["prs"],
+            }
+            for row in build_scoreboard(detail, period) if row["player"].get("puuid")
+        }
+    return periods
+
+
 def parse_detail(detail: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Row]] | None:
     """(match, scoreboard document, squad-format rows by PUUID) from a v4 match detail, or None if unusable.
 
@@ -95,6 +118,7 @@ def parse_detail(detail: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
     first_bloods = _first_blood_counts(detail.get("kills"))
     first_deaths = _first_death_counts(detail.get("kills"))
     ratings = performance_scores(detail)
+    periods = period_stats(detail)
     teams = []
     rows: dict[str, Row] = {}
     for team_id in ("Red", "Blue"):
@@ -116,6 +140,7 @@ def parse_detail(detail: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
                 "hs": row["hs"] if shots else None, "fb": row["fb"], "fd": first_deaths.get(player.get("puuid"), 0),
                 "tags": tags.get(puuid or "", []),
                 **_scores(ratings.get(player.get("puuid")), riot_performance(player)),
+                "periods": {period: stats[puuid] for period, stats in periods.items() if puuid in stats},
             })
             if puuid:
                 won = record.get("won") if isinstance(record.get("won"), bool) else None
@@ -153,7 +178,8 @@ def parse_detail(detail: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
         "mode": queue.get("name") if isinstance(queue, dict) else None, "region": meta.get("region") or None,
         "red": red.get("rounds_won"), "blue": blue.get("rounds_won"),
     }
-    document = {"version": DETAIL_VERSION, "duration_ms": _int(meta.get("game_length_in_ms")), "teams": teams, "rounds": rounds}
+    document = {"version": DETAIL_VERSION, "duration_ms": _int(meta.get("game_length_in_ms")), "teams": teams, "rounds": rounds,
+                "periods": list(periods)}
     return match, document, rows
 
 

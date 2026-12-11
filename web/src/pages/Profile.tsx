@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useApi } from "../api";
 import { Problem } from "../components/Problem";
-import { AgentIcon, Bar, Card, Chips, Empty, KD, Loading, Pill, RankIcon, resultKind, RRChange, Stat } from "../components/ui";
+import { AgentIcon, Bar, Card, Chips, Empty, KD, Loading, Pill, RankIcon, resultKind, RRChange, Segmented, Stat } from "../components/ui";
 import { average, byDay, clock, dateRange, dayKey, shortDate, largeIcon, num, plural, seasonLabel, signed, slotLabels, timeAgo } from "../format";
 import type { Act, ActPeak, HistoryMatch, PlayerForm, Profile as ProfileData, Rank, RankPoint, Tier } from "../types";
 
@@ -310,13 +310,16 @@ function MatchHistory({ matches, totals, act }: { matches: HistoryMatch[]; total
       }
       actions={
         <div className="filters" role="group" aria-label="Filter matches">
-          <div className="seg" role="radiogroup" aria-label="Result">
-            {(["all", "win", "loss"] as const).map((value) => (
-              <button key={value} type="button" role="radio" aria-checked={result === value} className={result === value ? "on" : ""} onClick={() => filter(setResult)(value)}>
-                {value === "all" ? "All" : value === "win" ? "Wins" : "Losses"}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            label="Result"
+            value={result}
+            onChange={filter(setResult)}
+            options={[
+              { value: "all", label: "All" },
+              { value: "win", label: "Wins" },
+              { value: "loss", label: "Losses" },
+            ]}
+          />
           <label className="select">
             <span className="sr-only">Map</span>
             <select value={map} onChange={(event) => filter(setMap)(event.target.value)}>

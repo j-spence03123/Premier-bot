@@ -259,6 +259,22 @@ export interface ScoreboardPlayer {
   prs?: { score: number; tier: ScoreTier } | null;
   /** Riot's Performance Score, as the /recent card shows it under PS, with its grade. */
   ps?: { score: number; grade: PsGrade } | null;
+  /** The same columns for each half and overtime, when the match has round-by-round stats. */
+  periods?: Partial<Record<Period, PeriodStats>>;
+}
+
+export type Period = "first" | "second" | "overtime";
+
+export interface PeriodStats {
+  k: number;
+  d: number;
+  a: number;
+  acs: number;
+  adr: number;
+  hs: number | null;
+  fb: number;
+  fd: number;
+  prs: { score: number; tier: ScoreTier } | null;
 }
 
 export type ScoreTier = "elite" | "great" | "good" | "poor" | "bad";
@@ -283,6 +299,8 @@ export interface Round {
 export interface MatchDetail extends MatchSummary {
   region: string | null;
   teams: Team[];
+  /** The periods the scoreboard can be split into, beyond the full match. */
+  periods?: Period[];
 }
 
 export interface SessionInfo {

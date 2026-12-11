@@ -11,6 +11,7 @@ import asyncio
 import random
 import shutil
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -65,6 +66,16 @@ ROUND_ENDS = ("Elimination", "Elimination", "Elimination", "Bomb detonated", "Bo
 
 def _puuid(name: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"clutchboard-demo/{name}"))
+
+
+def _split(total: int, weights: list[int]) -> list[int]:
+    """``total`` shared out in proportion to ``weights``, in whole numbers that add up to it."""
+    whole = sum(weights)
+    shares = [total * weight / whole for weight in weights]
+    parts = [int(share) for share in shares]
+    for index in sorted(range(len(weights)), key=lambda i: shares[i] - parts[i], reverse=True)[:total - sum(parts)]:
+        parts[index] += 1
+    return parts
 
 
 def _tier(elo: int) -> int:
@@ -152,6 +163,7 @@ class DemoWorld:
                 for extra in rng.sample(others, rng.choice((2, 2, 3, 4))):
                     kills.append({"round": index, "time_in_round_in_ms": rng.randint(41000, 90000),
                                   "killer": {"puuid": killer["puuid"]}, "victim": {"puuid": extra["puuid"]}})
+        self._round_stats(match_id, players, rounds, kills)
         detail: dict[str, Any] = {
             "metadata": {"match_id": match_id, "started_at": started.isoformat().replace("+00:00", "Z"),
                          "map": {"id": MAPS[map_name], "name": map_name}, "game_length_in_ms": rounds_total * 105_000,
@@ -181,6 +193,46 @@ class DemoWorld:
             account["points"].append({"match_id": match_id, "date": started + timedelta(minutes=40), "elo": account["elo"],
                                       "tier": tier, "rr": account["elo"] - tier * 100 if tier < 27 else account["elo"] - 2700,
                                       "change": change})
+
+    @staticmethod
+    def _round_stats(match_id: str, players: list[dict[str, Any]], rounds: list[dict[str, Any]],
+                     kills: list[dict[str, Any]]) -> None:
+        """Round-by-round stats, and the rest of each player's kills and assists, so the site can split the
+        scoreboard by half. A generator of its own, seeded from the match, keeps the rest of the demo the same."""
+        rng = random.Random(match_id)
+        count = len(rounds)
+        made = Counter(kill["killer"]["puuid"] for kill in kills)
+        died = Counter(kill["victim"]["puuid"] for kill in kills)
+        for player in players:
+            enemies = [other for other in players if other["team_id"] != player["team_id"]]
+            for _ in range(max(0, player["stats"]["kills"] - made[player["puuid"]])):
+                victim = rng.choice([other for other in enemies if died[other["puuid"]] < other["stats"]["deaths"]]
+                                    or enemies)
+                died[victim["puuid"]] += 1
+                kills.append({"round": rng.randrange(count), "time_in_round_in_ms": rng.randint(41000, 100000),
+                              "killer": {"puuid": player["puuid"]}, "victim": {"puuid": victim["puuid"]}})
+        for player in players:
+            assisted = [kill for kill in kills if kill["killer"]["puuid"] != player["puuid"]
+                        and any(other["puuid"] == kill["killer"]["puuid"] and other["team_id"] == player["team_id"]
+                                for other in players)]
+            for kill in rng.sample(assisted, min(len(assisted), player["stats"]["assists"])):
+                kill.setdefault("assistants", []).append({"puuid": player["puuid"]})
+        by_round = Counter((kill["round"], kill["killer"]["puuid"]) for kill in kills)
+        entries: list[list[dict[str, Any]]] = [[] for _ in range(count)]
+        for player in players:
+            weights = [1 + 3 * by_round[(index, player["puuid"])] for index in range(count)]
+            stats = player["stats"]
+            parts = {key: _split(stats[key], weights) for key in ("score", "headshots", "bodyshots", "legshots")}
+            damage = _split(stats["damage"]["dealt"], weights)
+            enemies = [other for other in players if other["team_id"] != player["team_id"]]
+            for index in range(count):
+                entries[index].append({
+                    "player": {"puuid": player["puuid"]}, "stats": {key: part[index] for key, part in parts.items()},
+                    "damage_events": [{"player": {"puuid": rng.choice(enemies)["puuid"]}, "damage": damage[index]}]
+                    if damage[index] else [],
+                })
+        for index, round_data in enumerate(rounds):
+            round_data["stats"] = entries[index]
 
     @staticmethod
     def _player(rng: random.Random, name: str, tag: str, puuid: str, team: str, agent: str, skill: float,
