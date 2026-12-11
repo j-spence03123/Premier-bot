@@ -49,7 +49,9 @@ async def _security_headers(request: web.Request, response: web.StreamResponse) 
 
 
 def _json(data: Any, status: int = 200) -> web.Response:
-    return web.json_response(data, status=status)
+    response = web.json_response(data, status=status)
+    response.enable_compression()  # a long match history compresses well; skipped if the browser can't take it
+    return response
 
 
 def _error(status: int, code: str, message: str) -> web.Response:

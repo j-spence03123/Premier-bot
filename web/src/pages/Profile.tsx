@@ -4,11 +4,12 @@ import { useApi } from "../api";
 import { Problem } from "../components/Problem";
 import { RankChart } from "../components/RankChart";
 import { AgentIcon, Bar, Card, Chips, Empty, KD, Loading, Pill, RankIcon, resultKind, RRChange, Stat } from "../components/ui";
-import { average, byDay, clock, dateRange, largeIcon, num, plural, seasonLabel, signed, slotLabels, timeAgo } from "../format";
+import { average, byDay, clock, dateRange, dayKey, largeIcon, num, plural, seasonLabel, signed, slotLabels, timeAgo } from "../format";
 import type { Act, HistoryMatch, PlayerForm, Profile as ProfileData, Rank } from "../types";
 
 type ResultFilter = "all" | "win" | "loss";
 const FORM_SAMPLE = 10;
+const HISTORY_PAGE = 100;
 const ALL = "all";
 
 export function Profile() {
@@ -229,6 +230,7 @@ function MatchHistory({ matches, totals, act }: { matches: HistoryMatch[]; total
   const [result, setResult] = useState<ResultFilter>("all");
   const [map, setMap] = useState("");
   const [agent, setAgent] = useState("");
+  const [limit, setLimit] = useState(HISTORY_PAGE);
 
   const maps = useMemo(() => [...new Set(matches.map((match) => match.map.name))].sort(), [matches]);
   const agents = useMemo(() => [...new Set(matches.map((match) => match.agent?.name).filter((name): name is string => !!name))].sort(), [matches]);
@@ -236,6 +238,18 @@ function MatchHistory({ matches, totals, act }: { matches: HistoryMatch[]; total
     (match) => (result === "all" || match.result === result) && (!map || match.map.name === map) && (!agent || match.agent?.name === agent),
   );
   const filtered = result !== "all" || map || agent;
+  // A page always ends with a whole day, so each day's match count stays right.
+  let end = Math.min(limit, shown.length);
+  const day = (index: number) => {
+    const match = shown[index];
+    return match ? dayKey(match.started_at) : null;
+  };
+  while (end > 0 && end < shown.length && day(end) === day(end - 1)) end++;
+  const visible = shown.slice(0, end);
+  const filter = <T,>(set: (value: T) => void) => (value: T) => {
+    set(value);
+    setLimit(HISTORY_PAGE);
+  };
 
   return (
     <Card
@@ -249,6 +263,7 @@ function MatchHistory({ matches, totals, act }: { matches: HistoryMatch[]; total
           <>
             Match history · {totals.matches ? `${plural(totals.matches, "stored match", "stored matches")} · ${dateRange(totals.from, totals.to)}` : "no stored matches"}
             {totals.matches >= totals.limit ? ` (newest ${totals.limit})` : ""}
+            {totals.complete === false ? " · older games still loading" : ""}
           </>
         )
       }
@@ -256,14 +271,14 @@ function MatchHistory({ matches, totals, act }: { matches: HistoryMatch[]; total
         <div className="filters" role="group" aria-label="Filter matches">
           <div className="seg" role="radiogroup" aria-label="Result">
             {(["all", "win", "loss"] as const).map((value) => (
-              <button key={value} type="button" role="radio" aria-checked={result === value} className={result === value ? "on" : ""} onClick={() => setResult(value)}>
+              <button key={value} type="button" role="radio" aria-checked={result === value} className={result === value ? "on" : ""} onClick={() => filter(setResult)(value)}>
                 {value === "all" ? "All" : value === "win" ? "Wins" : "Losses"}
               </button>
             ))}
           </div>
           <label className="select">
             <span className="sr-only">Map</span>
-            <select value={map} onChange={(event) => setMap(event.target.value)}>
+            <select value={map} onChange={(event) => filter(setMap)(event.target.value)}>
               <option value="">All maps</option>
               {maps.map((name) => (
                 <option key={name}>{name}</option>
@@ -272,7 +287,7 @@ function MatchHistory({ matches, totals, act }: { matches: HistoryMatch[]; total
           </label>
           <label className="select">
             <span className="sr-only">Agent</span>
-            <select value={agent} onChange={(event) => setAgent(event.target.value)}>
+            <select value={agent} onChange={(event) => filter(setAgent)(event.target.value)}>
               <option value="">All agents</option>
               {agents.map((name) => (
                 <option key={name}>{name}</option>
@@ -301,7 +316,7 @@ function MatchHistory({ matches, totals, act }: { matches: HistoryMatch[]; total
             <span className="label">ADR</span>
             <span className="label">HS%</span>
           </div>
-          {byDay(shown).map((group) => (
+          {byDay(visible).map((group) => (
             <section key={group.key} aria-label={group.label}>
               <h3 className="date-group">
                 {group.label} · {plural(group.items.length, "match", "matches")}
@@ -311,6 +326,11 @@ function MatchHistory({ matches, totals, act }: { matches: HistoryMatch[]; total
               ))}
             </section>
           ))}
+          {shown.length > visible.length && (
+            <button type="button" className="link-button" onClick={() => setLimit(limit + HISTORY_PAGE)}>
+              Show {Math.min(HISTORY_PAGE, shown.length - visible.length)} more · {shown.length - visible.length} left
+            </button>
+          )}
         </>
       ) : (
         <Empty title={matches.length ? "No matches fit these filters" : act ? `No stored matches in ${act.name}` : "No stored matches for this account"} />

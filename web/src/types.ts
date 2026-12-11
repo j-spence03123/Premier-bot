@@ -210,7 +210,7 @@ export interface Profile {
   selected: string;
   rank: Rank | null;
   form: PlayerForm | null;
-  totals: { matches: number; from: string | null; to: string | null; limit: number };
+  totals: { matches: number; from: string | null; to: string | null; limit: number; complete: boolean | null };
   /** Acts this account has stored games in, newest first. */
   acts: Act[];
   rank_history: RankPoint[];

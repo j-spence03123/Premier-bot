@@ -28,6 +28,7 @@ from services.matchfeed_cycle import MATCHFEED_CACHE_SECONDS
 from services.valorant_api import (
     RequestPacer,
     account_region,
+    is_not_found,
     mmr_history_path,
     mmr_path,
     stored_matches_path,
@@ -56,10 +57,11 @@ SHARED_TTL = MATCHFEED_CACHE_SECONDS
 REUSE_SECONDS = 15 * 60
 # The feed's own match history request; asking for the same thing means sharing its cached copy.
 HISTORY_PARAMS: dict[str, Any] = {"mode": "competitive", "size": 10}
-# Once per account, older games are backfilled from these many pages of these many games.
-BACKFILL_PAGES = 2
+# Older games and RR changes are backfilled a page of this many at a time, until the account's stored history runs
+# out; pages already saved are reused for a day. (The page size must stay the same: saved progress counts pages.)
 BACKFILL_SIZE = 30
 BACKFILL_TTL = 86400
+HISTORY_KINDS = ("matches", "rr")
 # Scoreboards are looked up for matches up to this old; HenrikDev may not have older ones anyway.
 DETAIL_LOOKBACK = timedelta(days=30)
 # A recent match without an RR entry yet makes the sync check the RR history again.
@@ -225,21 +227,24 @@ class SiteSync:
             if parsed:
                 snapshot["details"][match_id] = parsed[1]
 
+        # Older games, page by page, with whatever budget is left after the current data.
+        backfilling: dict[str, tuple[dict[str, Any], str]] = {}
+        for _, account, _, _, region, data in collected:
+            if data["puuid"]:
+                backfilling.setdefault(data["puuid"], (account, region))
+        pages = {puuid: dict(state["pages"].get(puuid) or {kind: 1 for kind in HISTORY_KINDS}) for puuid in backfilling}
+        for puuid, (entries, points) in (await self.backfill(backfilling, pages)).items():
+            for match, row in entries:
+                matches.setdefault(match["match_id"], match)
+                snapshot["rows"].append({"match_id": match["match_id"], "puuid": puuid, "row": row})
+            snapshot["rank_points"].extend({**point, "puuid": puuid} for point in points)
+
         for uid, account, smurf, position, region, data in collected:
             snapshot["accounts"].append({
                 "discord_id": str(uid), "slot": "smurf" if smurf else "main", "position": position,
                 "puuid": data["puuid"], "riot_key": riot_key(account), "name": data["name"], "tag": data["tag"],
-                "region": region, "rank": data["rank"], "backfilled": data["backfilled"],
+                "region": region, "rank": data["rank"], "pages": pages.get(data["puuid"] or ""),
             })
-        # Older games, once per account, with whatever budget is left after the current data.
-        for _, account, _, _, region, data in collected:
-            if data["puuid"] and data["puuid"] not in state["backfilled"]:
-                entries, points, done = await self.backfill(account, region)
-                for match, row in entries:
-                    matches.setdefault(match["match_id"], match)
-                    snapshot["rows"].append({"match_id": match["match_id"], "puuid": data["puuid"], "row": row})
-                snapshot["rank_points"].extend({**point, "puuid": data["puuid"]} for point in points)
-                next(item for item in snapshot["accounts"] if item["puuid"] == data["puuid"])["backfilled"] = done
         snapshot["matches"] = list(matches.values())
         snapshot["catalog"] = await self.catalog()
         return snapshot
@@ -262,7 +267,7 @@ class SiteSync:
         puuid = account_puuid(account) or str(resolved.get("puuid") or "").lower() or next(filter(None, puuids), None)
         # Rows from a history are that player's own, so they're only kept once the account's PUUID is known.
         data = {"puuid": puuid, "name": resolved.get("name") or name, "tag": resolved.get("tag") or tag,
-                "rank": rank, "entries": entries if puuid else [], "points": [], "backfilled": False}
+                "rank": rank, "entries": entries if puuid else [], "points": []}
         if not puuid:
             return data
         ranked = state["ranked"].get(puuid)
@@ -274,32 +279,66 @@ class SiteSync:
             data["points"] = rank_points_v1(rr_history)
         return data
 
-    async def backfill(self, account: dict[str, Any], region: str) -> tuple[list, list, bool]:
-        """(match entries, RR points, finished) from the first pages of the account's stored history."""
+    async def backfill(self, accounts: dict[str, tuple[dict[str, Any], str]],
+                       pages: dict[str, dict[str, int | None]]) -> dict[str, tuple[list, list]]:
+        """PUUID -> (match entries, RR points) from the next pages of each account's stored history.
+
+        ``pages`` holds each account's next page of match and RR history, or None once that history is complete,
+        and is moved on past every page read. Accounts take turns, a page each, so every history fills in at the
+        same pace; when the budget runs out (or a request fails) the rest waits for the next sync.
+        """
+        found: dict[str, tuple[list, list]] = {puuid: ([], []) for puuid in accounts}
+        queue = [(puuid, kind) for puuid in accounts for kind in HISTORY_KINDS if pages[puuid][kind]]
+        while queue:
+            more = []
+            for puuid, kind in queue:
+                account, region = accounts[puuid]
+                page = pages[puuid][kind] or 1
+                status, items = await self.history_page(kind, account, region, page)
+                if status == "later":
+                    continue
+                entries, points = found[puuid]
+                if kind == "matches":
+                    for item in items:
+                        parsed = stored_match(item) if isinstance(item, dict) else None
+                        if parsed:
+                            entries.append(parsed[:2])
+                else:
+                    points.extend(rank_points_v2(items))
+                pages[puuid][kind] = page + 1 if status == "more" else None
+                if status == "more":
+                    more.append((puuid, kind))
+            queue = more
+        return found
+
+    async def history_page(self, kind: str, account: dict[str, Any], region: str, page: int) -> tuple[str, list]:
+        """One page of an account's stored match ("matches") or RR ("rr") history, as ("more", items) when a full
+        page came back, ("end", items) for the last page, or ("later", []) to try again next sync."""
         name, tag = account["name"], account["tag"]
-        entries, points, finished = [], [], True
-        for page in range(1, BACKFILL_PAGES + 1):
-            history = await self.get(stored_matches_path(region, name, tag), BACKFILL_TTL, ttl=BACKFILL_TTL,
-                                     mode="competitive", size=BACKFILL_SIZE, page=page)
-            if history is None:
-                finished = False
-                break
-            for item in history if isinstance(history, list) else []:
-                parsed = stored_match(item) if isinstance(item, dict) else None
-                if parsed:
-                    entries.append(parsed[:2])
-            if not isinstance(history, list) or len(history) < BACKFILL_SIZE:
-                break
-        for page in range(1, BACKFILL_PAGES + 1):
-            rr_history = await self.get(stored_mmr_history_path(region, name, tag), BACKFILL_TTL, ttl=BACKFILL_TTL,
-                                        size=BACKFILL_SIZE, page=page)
-            if rr_history is None:
-                finished = False
-                break
-            points.extend(rank_points_v2(rr_history))
-            if not isinstance(rr_history, list) or len(rr_history) < BACKFILL_SIZE:
-                break
-        return entries, points, finished
+        if kind == "matches":
+            path, params = stored_matches_path(region, name, tag), {"mode": "competitive", "size": BACKFILL_SIZE}
+        else:
+            path, params = stored_mmr_history_path(region, name, tag), {"size": BACKFILL_SIZE}
+        params["page"] = page
+        saved, data = self.app.api.recent(path, BACKFILL_TTL, **params)
+        if not saved:
+            if not self.budget.take():
+                saved, data = self.app.api.recent(path, float("inf"), **params)
+                if not saved:
+                    return "later", []
+            else:
+                if not self.app.api.is_cached(path, **params):
+                    await self.pacer.wait()
+                try:
+                    data = await self.app.api.cached(path, BACKFILL_TTL, **params)
+                except Exception as exc:
+                    if page > 1 and is_not_found(exc):  # the player exists, so this page is past the end
+                        return "end", []
+                    logger.warning("Website sync couldn't backfill %s for %s#%s (page %d): %s", kind, name, tag, page,
+                                   exc, exc_info=is_unexpected(exc))
+                    return "later", []
+        items = data if isinstance(data, list) else []
+        return ("more" if len(items) >= BACKFILL_SIZE else "end"), items
 
     async def catalog(self) -> dict[str, Any] | None:
         """Agent, rank and map art and the act calendar from valorant-api.com (not HenrikDev), or None to keep the

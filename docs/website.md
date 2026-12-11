@@ -12,7 +12,7 @@ W/L chips and play tags.
 - **Players**: everyone in the Discord server with a linked account, the same people `/registeredusers` lists.
   Shows main and smurf accounts with rank, last five results and when each last played.
 - **Player profile**: rank, RR, peak, stored record, last ten games, a rank history chart and a filterable match
-  history in the style of the player history card, with rank-ups marked. An act picker splits the record, last
+  history in the style of the player history card, with rank-ups marked, 100 games at a time. An act picker splits the record, last
   ten, chart and history by act: a dropdown lists every act, grouped by episode, with **All acts** at the top.
   It starts on the newest act the account has games in. The act each game
   belongs to comes from the act dates on valorant-api.com, which the bot already caches. Switching between a
@@ -34,8 +34,11 @@ all-time record.
   `DATA_DIR/site.sqlite3` in a single transaction. It reuses responses the bot already has in its cache
   (`cache.sqlite3`): ranks, stored match history and scoreboards the match feed fetched. It only asks
   HenrikDev for what's missing, at most `SITE_REQUEST_BUDGET` requests per sync, queued behind the bot's own
-  commands by the shared rate limiter. A new account's older games and RR history are backfilled over the
-  next syncs, as the budget allows, and kept after that.
+  commands by the shared rate limiter. Each account's older games and RR history are backfilled a page of 30
+  at a time, as far back as HenrikDev has stored them, with whatever budget is left after the current data:
+  accounts take turns, and each sync carries on where the last one stopped. That can take a few hours for
+  long histories; until it's done the profile says older games are still loading. Full scoreboards and play
+  tags are only fetched for games from the last 30 days; older games show the player's own line.
 - **The website only reads.** `python -m website` serves the built frontend and a small read-only JSON API from
   `site.sqlite3`. **A page view never triggers a HenrikDev request**, and the website needs no HenrikDev key
   or bot token.
@@ -222,5 +225,8 @@ cd web && npm run dev    # http://localhost:5173, proxies /api and /auth to port
   meanwhile.
 - **Ranks or RR changes show as unavailable**: HenrikDev didn't return them. They fill in at a later sync,
   within `SITE_REQUEST_BUDGET`.
+- **Older games are still loading**: the backfill is working through the account's stored history, a few
+  pages per sync. A higher `SITE_REQUEST_BUDGET` speeds it up. HenrikDev only has games from when it first
+  saw the account, so a history may stop earlier than the account's first game.
 
 Premier standings, weekly recaps and playbooks aren't on the site yet.

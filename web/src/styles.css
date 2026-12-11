@@ -302,6 +302,10 @@ img {
   cursor: pointer;
 }
 
+.history .link-button {
+  margin-top: 14px;
+}
+
 /* ---------- Cards ---------- */
 .card {
   background: var(--panel);

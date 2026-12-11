@@ -17,7 +17,9 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 
+from services import site_sync
 from services.site_sync import RequestBudget, SiteSync
+from services.valorant_api import ValorantAPIError
 from website.demo import MEMBERS, DemoWorld, demo_sync
 from website.store import SiteStore, StoreUnavailable, open_reader
 from website.views import NotFound, SiteView, tier_name
@@ -261,7 +263,8 @@ async def test_overview_form_and_rank_changes_give_their_sample(world, store):
 async def test_backfill_runs_once_and_history_is_kept(world, store):
     assert await sync(world, store)
     state = store.sync_state()
-    assert len(state["backfilled"]) == 9
+    assert len(state["pages"]) == 9
+    assert all(pages == {"matches": None, "rr": None} for pages in state["pages"].values())  # every history complete
     with closing(sqlite3.connect(store.path)) as db:
         before = db.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
     # A later sync with no budget at all still publishes, and keeps what it can't refetch.
@@ -271,7 +274,102 @@ async def test_backfill_runs_once_and_history_is_kept(world, store):
     with closing(sqlite3.connect(store.path)) as db:
         assert db.execute("SELECT COUNT(*) FROM matches").fetchone()[0] == before
     ash = member_slug(store, "Ash")
-    assert read(store, lambda view: view.profile(ash["member"]))["rank"] is not None  # carried forward
+    profile = read(store, lambda view: view.profile(ash["member"]))
+    assert profile["rank"] is not None  # carried forward
+    assert profile["totals"]["complete"] is True
+
+
+def _busiest(world, count=1):
+    """The demo accounts with the most matches, as the sync's backfill takes them."""
+    accounts = sorted(world.accounts.values(), key=lambda item: len(item["matches"]), reverse=True)[:count]
+    return {item["puuid"]: ({"name": item["name"], "tag": item["tag"]}, "eu") for item in accounts}, accounts
+
+
+async def test_backfill_pages_through_the_whole_history_across_syncs(world, store, monkeypatch):
+    monkeypatch.setattr(site_sync, "BACKFILL_SIZE", 4)
+    accounts, (busiest,) = _busiest(world)
+    assert len(busiest["matches"]) > 3 * 4 and len(busiest["points"]) > 3 * 4  # several pages of each
+    puuid = busiest["puuid"]
+    pages = {puuid: {"matches": 1, "rr": 1}}
+    sync_ = demo_sync(world, store)
+
+    # Out of budget mid-way: match and RR pages take turns, and the next sync carries on from there.
+    sync_.budget = RequestBudget(3)
+    first = await sync_.backfill(accounts, pages)
+    assert pages[puuid] == {"matches": 3, "rr": 2}
+    assert len(first[puuid][0]) == 8 and len(first[puuid][1]) == 4
+
+    sync_.budget = RequestBudget(1000)
+    rest = await sync_.backfill(accounts, pages)
+    assert pages[puuid] == {"matches": None, "rr": None}
+    games = {match["match_id"] for match, _ in first[puuid][0] + rest[puuid][0]}
+    assert games == {item["meta"]["id"] for item in busiest["matches"]}
+    assert len(first[puuid][1]) + len(rest[puuid][1]) == len(busiest["points"])
+
+    # A finished history costs nothing on later syncs.
+    sync_.budget = RequestBudget(1000)
+    assert await sync_.backfill(accounts, pages) == {puuid: ([], [])}
+    assert sync_.budget.left == 1000
+
+
+async def test_backfill_gives_every_account_a_turn(world, store, monkeypatch):
+    monkeypatch.setattr(site_sync, "BACKFILL_SIZE", 4)
+    accounts, _ = _busiest(world, 2)
+    pages = {puuid: {"matches": 1, "rr": 1} for puuid in accounts}
+    sync_ = demo_sync(world, store)
+    sync_.budget = RequestBudget(4)
+    await sync_.backfill(accounts, pages)
+    assert all(item == {"matches": 2, "rr": 2} for item in pages.values())
+
+
+async def test_backfill_stops_at_the_end_and_retries_failures_next_sync(monkeypatch):
+    monkeypatch.setattr(site_sync, "BACKFILL_SIZE", 2)
+    errors = {}
+
+    async def cached(path, ttl, **params):
+        if params["page"] in errors:
+            raise errors[params["page"]]
+        return [{}] * 2 if params["page"] < 3 else []
+
+    api = SimpleNamespace(recent=lambda path, max_age, **params: (False, None), is_cached=lambda path, **params: False,
+                          cached=cached)
+    sync_ = SiteSync(SimpleNamespace(), SimpleNamespace(api=api), None, "1", budget=RequestBudget(100),
+                     pacer=SimpleNamespace(wait=AsyncMock()))
+    account = {"name": "A", "tag": "B"}
+    assert await sync_.history_page("matches", account, "eu", 1) == ("more", [{}, {}])
+    assert (await sync_.history_page("rr", account, "eu", 3))[0] == "end"  # an empty page
+    errors[2] = ValorantAPIError(404, "Not found")
+    assert await sync_.history_page("matches", account, "eu", 2) == ("end", [])  # past the end
+    errors[1] = ValorantAPIError(404, "Not found")
+    assert await sync_.history_page("matches", account, "eu", 1) == ("later", [])  # the player isn't found
+    errors[2] = ValorantAPIError(503, "Down")
+    assert await sync_.history_page("matches", account, "eu", 2) == ("later", [])
+    pages = {"P": {"matches": 2, "rr": None}}
+    await sync_.backfill({"P": (account, "eu")}, pages)
+    assert pages == {"P": {"matches": 2, "rr": None}}  # tried again next time
+    sync_.budget = RequestBudget(0)
+    assert await sync_.history_page("matches", account, "eu", 3) == ("later", [])
+
+
+async def test_partly_backfilled_accounts_say_older_games_are_still_loading(world, store):
+    assert await sync(world, store)
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("UPDATE history_pages SET matches_page = 4")
+    ash = member_slug(store, "Ash")
+    assert read(store, lambda view: view.profile(ash["member"]))["totals"]["complete"] is False
+    assert store.sync_state()["pages"][next(iter(store.sync_state()["pages"]))]["matches"] == 4
+
+
+def test_the_old_once_only_backfill_carries_on_from_page_three(tmp_path):
+    path = tmp_path / "site.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE backfills (puuid TEXT PRIMARY KEY, done_at TEXT NOT NULL)")
+        db.execute("INSERT INTO backfills VALUES ('p1', '2026-12-01T00:00:00Z')")
+    store = SiteStore(path)
+    assert store.sync_state()["pages"] == {"p1": {"matches": 3, "rr": 3}}
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT name FROM sqlite_master WHERE name = 'backfills'").fetchone() is None
+    assert store.sync_state()["pages"] == {"p1": {"matches": 3, "rr": 3}}  # migrated once
 
 
 # ---------- Request budget ----------

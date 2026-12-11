@@ -17,7 +17,7 @@ from website.store import SiteReader
 RANK_GROUPS = ("Iron", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Ascendant", "Immortal", "Radiant")
 OVERVIEW_MATCHES = 20
 FORM_SAMPLE = 10
-HISTORY_LIMIT = 500
+HISTORY_LIMIT = 5000  # a safety cap: the whole backfilled history fits well within it
 RANK_CHANGES = 8
 TOP_PERFORMER_MIN_GAMES = 3
 RECENT_RESULTS = 5
@@ -340,7 +340,8 @@ class SiteView:
             "rank": self.rank(account["rank"]),
             "form": self.player_form(history[:FORM_SAMPLE]),
             "totals": {"matches": len(history), "from": history[-1]["started_at"] if history else None,
-                       "to": history[0]["started_at"] if history else None, "limit": HISTORY_LIMIT},
+                       "to": history[0]["started_at"] if history else None, "limit": HISTORY_LIMIT,
+                       "complete": self.reader.history_complete(account["puuid"]) if account["puuid"] else None},
             "acts": acts,
             "rank_history": [{"date": point["date"], "match_id": point["match_id"],
                               "tier": self.tier(point["tier"], point["tier_name"]), "rr": point["rr"],

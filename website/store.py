@@ -43,8 +43,11 @@ CREATE INDEX IF NOT EXISTS match_players_puuid ON match_players (puuid);
 CREATE TABLE IF NOT EXISTS rank_history (
     puuid TEXT NOT NULL, match_id TEXT NOT NULL, date TEXT NOT NULL, tier INTEGER, tier_name TEXT, rr INTEGER,
     elo INTEGER, change INTEGER, PRIMARY KEY (puuid, match_id));
-CREATE TABLE IF NOT EXISTS backfills (puuid TEXT PRIMARY KEY, done_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS history_pages (
+    puuid TEXT PRIMARY KEY, matches_page INTEGER, rr_page INTEGER, updated_at TEXT NOT NULL);
 """
+# Backfill progress before history_pages: an account listed here had the first two pages of each history.
+LEGACY_BACKFILLS = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'backfills'"
 
 
 class StoreUnavailable(RuntimeError):
@@ -72,7 +75,24 @@ class SiteStore:
         db.execute("PRAGMA synchronous=NORMAL")
         db.execute("PRAGMA busy_timeout=5000")
         db.executescript(SCHEMA)
+        self._migrate(db)
         return db
+
+    @staticmethod
+    def _migrate(db: sqlite3.Connection) -> None:
+        """Carry the old once-only backfill over to paged progress: those accounts go on from page 3."""
+        if not db.execute(LEGACY_BACKFILLS).fetchone():
+            return
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            if db.execute(LEGACY_BACKFILLS).fetchone():  # another connection may have just done it
+                db.execute("INSERT OR IGNORE INTO history_pages (puuid, matches_page, rr_page, updated_at) "
+                           "SELECT puuid, 3, 3, done_at FROM backfills")
+                db.execute("DROP TABLE backfills")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        db.execute("COMMIT")
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -94,7 +114,8 @@ class SiteStore:
 
         ``known``: PUUID -> stored match IDs; ``detailed``: match IDs with a scoreboard; ``missing_detail``: matches
         without one, newest first; ``outdated_detail``: match IDs whose scoreboard predates ``detail_version``;
-        ``ranked``: PUUID -> match IDs with an RR entry; ``backfilled``: PUUIDs.
+        ``ranked``: PUUID -> match IDs with an RR entry; ``pages``: PUUID -> the next page of its stored ``matches``
+        and ``rr`` history to backfill, None once that history is complete (an account not listed starts at 1).
         """
         db = self._connect()
         try:
@@ -110,12 +131,13 @@ class SiteStore:
             ranked: dict[str, set[str]] = {}
             for puuid, match_id in db.execute("SELECT puuid, match_id FROM rank_history"):
                 ranked.setdefault(puuid, set()).add(match_id)
-            backfilled = {puuid for (puuid,) in db.execute("SELECT puuid FROM backfills")}
+            pages = {puuid: {"matches": matches_page, "rr": rr_page} for puuid, matches_page, rr_page in
+                     db.execute("SELECT puuid, matches_page, rr_page FROM history_pages")}
             outdated = [match_id for (match_id,) in db.execute(
                 "SELECT match_id FROM matches WHERE detail IS NOT NULL AND detail NOT LIKE ? ORDER BY started_at DESC",
                 (f'{{"version":{detail_version},%',))] if detail_version else []
             return {"known": known, "detailed": detailed, "missing_detail": missing, "outdated_detail": outdated,
-                    "ranked": ranked, "backfilled": backfilled}
+                    "ranked": ranked, "pages": pages}
         finally:
             db.close()
 
@@ -125,7 +147,8 @@ class SiteStore:
 
         ``snapshot`` keys: ``synced_at``, ``guild_name``, ``members`` (``discord_id``, ``display_name``, in display
         order), ``accounts`` (``discord_id``, ``slot``, ``position``, ``puuid``, ``riot_key``, ``name``, ``tag``,
-        ``region``, ``rank`` or None to keep the saved rank, ``backfilled``), ``matches``, ``rows``
+        ``region``, ``rank`` or None to keep the saved rank, ``pages``: backfill progress as in
+        :meth:`sync_state`, or None to keep it), ``matches``, ``rows``
         (``match_id``, ``puuid``, ``row``), ``details`` (match ID -> scoreboard), ``rank_points`` (each with a
         ``puuid``) and ``catalog`` (None keeps the saved one).
         """
@@ -197,9 +220,13 @@ class SiteStore:
                  account.get("region"), account["slot"], account["position"], rank))
             if puuid:
                 current_puuids.add(puuid)
-                if account.get("backfilled"):
-                    db.execute("INSERT OR IGNORE INTO backfills (puuid, done_at) VALUES (?, ?)",
-                               (puuid, snapshot["synced_at"]))
+                pages = account.get("pages")
+                if pages:
+                    db.execute(
+                        "INSERT INTO history_pages (puuid, matches_page, rr_page, updated_at) VALUES (?, ?, ?, ?) "
+                        "ON CONFLICT (puuid) DO UPDATE SET matches_page = excluded.matches_page, "
+                        "rr_page = excluded.rr_page, updated_at = excluded.updated_at",
+                        (puuid, pages.get("matches"), pages.get("rr"), snapshot["synced_at"]))
 
         details = snapshot.get("details") or {}
         listed = {match["match_id"] for match in snapshot.get("matches") or []}
@@ -241,7 +268,7 @@ class SiteStore:
         # An unlinked account, or a member who left the server, takes their history with them.
         placeholders = ",".join("?" * len(current_puuids))
         keep = tuple(current_puuids)
-        for table in ("match_players", "rank_history", "backfills"):
+        for table in ("match_players", "rank_history", "history_pages"):
             db.execute(f"DELETE FROM {table} WHERE puuid NOT IN ({placeholders})", keep)
         db.execute("DELETE FROM matches WHERE match_id NOT IN (SELECT match_id FROM match_players)")
 
@@ -289,6 +316,14 @@ class SiteReader:
             row["rank"] = _loads(row["rank"])
             rows.append(row)
         return rows
+
+    def history_complete(self, puuid: str) -> bool | None:
+        """Whether this account's stored match history has been backfilled to the end (None: not known yet)."""
+        try:
+            row = self.db.execute("SELECT matches_page FROM history_pages WHERE puuid = ?", (puuid,)).fetchone()
+        except sqlite3.OperationalError:  # a store the bot hasn't migrated yet
+            return None
+        return None if row is None else row[0] is None
 
     def last_played(self) -> dict[str, str]:
         """Each squad PUUID's latest stored match start time."""
