@@ -200,3 +200,26 @@ def test_peak_rank_is_never_below_the_current_rank():
     assert (higher["peak_tier"], higher["peak_season"]) == (23, "e11a3")
     unrated = current_rank(mmr(0, 24), now)
     assert unrated["peak_tier"] == 24
+
+
+def test_play_tags_never_break_a_scoreboard(monkeypatch):
+    from website import build
+
+    def boom(detail, team_id):
+        raise ValueError("odd match data")
+
+    monkeypatch.setattr(build, "play_tags", boom)
+    assert build._team_tags({}, "Red") == {}
+
+
+def test_website_tag_colours_cover_every_bot_tag():
+    from pathlib import Path
+
+    from graphics.assets import PLAY_TAG_STYLES
+
+    source = (Path(__file__).parent.parent / "web" / "src" / "tags.ts").read_text()
+    for tag, (fill, ink, *solid) in PLAY_TAG_STYLES.items():
+        line = next((row for row in source.splitlines() if row.strip().startswith(f'"{tag}":')), None)
+        assert line, f"{tag} is missing from web/src/tags.ts"
+        assert "#{:02x}{:02x}{:02x}".format(*fill) in line and "#{:02x}{:02x}{:02x}".format(*ink) in line
+        assert ("solid: true" in line) == bool(solid)

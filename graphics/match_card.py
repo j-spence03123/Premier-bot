@@ -444,19 +444,8 @@ def _recap_mentions(text, players, discord_names):
     return text, re.compile(rf"({mentions})(?!\w)")
 
 
-def draw_play_result(detail, queued_players, all_teammates, representative, map_path, ai_recap=None, summary_players=None, tone="no_filter", footer=None, fallback_context="", discord_names=None):
-    meta = detail.get("metadata", {})
-    teams = {t.get("team_id"): t for t in detail.get("teams", [])}
-    team = teams.get(representative.get("team_id"), {})
-    won = bool(team.get("won"))
-    rounds = team.get("rounds") or {}
-    our_score = rounds.get("won", 0)
-    their_score = rounds.get("lost", 0)
-    map_data = meta.get("map") or {}
-    map_name = map_data.get("name", "Unknown")
-    started = parse_time(meta.get("started_at"))
-    duration_ms = meta.get("game_length_in_ms") or 0
-    duration = f"{duration_ms // 60000} min" if duration_ms else "Competitive"
+def _tag_context(detail, all_teammates):
+    """Kills per round, first bloods and first deaths by PUUID, and the team's top and lowest combat score."""
     stats_by_id, kills_per_round, first_bloods, first_deaths = {}, {}, {}, {}
     for kill in detail.get("kills") or []:
         killer = (kill.get("killer") or {}).get("puuid")
@@ -483,6 +472,42 @@ def draw_play_result(detail, queued_players, all_teammates, representative, map_
     scores = [stats.get("score", 0) for stats in stats_by_id.values()]
     top_score = max(scores) if scores else None
     low_score = min(scores) if scores else None
+    return kills_per_round, first_bloods, first_deaths, top_score, low_score
+
+
+def play_tags(detail, team_id):
+    """The play tags (MVP, ENTRY, CLUTCH x2...) each player on ``team_id`` earned, by lower-case PUUID.
+
+    The same tags the match card draws, worked out for the whole team, so the website shows what the bot shows.
+    """
+    players = [p for p in detail.get("players") or []
+               if str(p.get("team_id") or "").casefold() == str(team_id).casefold() and p.get("puuid")]
+    if not players:
+        return {}
+    team = next((t for t in detail.get("teams") or []
+                 if str(t.get("team_id") or "").casefold() == str(team_id).casefold()), {})
+    rounds = team.get("rounds") or {}
+    round_count = max((rounds.get("won") or 0) + (rounds.get("lost") or 0), 1)
+    kills_per_round, first_bloods, first_deaths, top_score, low_score = _tag_context(detail, players)
+    tracked = _build_tracked(detail, players, players, round_count, kills_per_round,
+                             first_bloods, first_deaths, top_score, low_score)
+    return {str(item["p"].get("puuid")).lower(): item["tags"] for item in tracked}
+
+
+def draw_play_result(detail, queued_players, all_teammates, representative, map_path, ai_recap=None, summary_players=None, tone="no_filter", footer=None, fallback_context="", discord_names=None):
+    meta = detail.get("metadata", {})
+    teams = {t.get("team_id"): t for t in detail.get("teams", [])}
+    team = teams.get(representative.get("team_id"), {})
+    won = bool(team.get("won"))
+    rounds = team.get("rounds") or {}
+    our_score = rounds.get("won", 0)
+    their_score = rounds.get("lost", 0)
+    map_data = meta.get("map") or {}
+    map_name = map_data.get("name", "Unknown")
+    started = parse_time(meta.get("started_at"))
+    duration_ms = meta.get("game_length_in_ms") or 0
+    duration = f"{duration_ms // 60000} min" if duration_ms else "Competitive"
+    kills_per_round, first_bloods, first_deaths, top_score, low_score = _tag_context(detail, all_teammates)
     round_count = max(our_score + their_score, 1)
     tracked = _build_tracked(detail, queued_players, all_teammates, round_count, kills_per_round,
                              first_bloods, first_deaths, top_score, low_score)

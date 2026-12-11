@@ -1,9 +1,14 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
+import { BoardHead, MatchHead, PlayerRow } from "../components/match";
 import { Problem } from "../components/Problem";
-import { AgentIcon, Empty, KDA, Loading, MapThumb, Panel, PlayerLink, RankBadge, ResultTag, RRChange, SampleNote, StatTile } from "../components/ui";
-import { dateRange, dateTime, plural, timeAgo } from "../format";
-import type { MatchSummary, Overview as OverviewData, RankChange, SquadForm } from "../types";
+import { AgentIcon, Card, Chips, Empty, Loading, Pill, playerPath, RankIcon, resultKind, RRChange, SectionTitle, Stat } from "../components/ui";
+import { average, byDay, clock, dateRange, dateTime, duration, largeIcon, plural, shortDate } from "../format";
+import type { MatchSummary, Overview as OverviewData, RankChange, SquadForm, SquadLine } from "../types";
+
+const FORM_CHIPS = 10;
+const RANK_CARDS = 3;
 
 export function Overview() {
   const { data, error, loading, reload } = useApi<OverviewData>("/api/overview");
@@ -12,123 +17,216 @@ export function Overview() {
 
   return (
     <div className={`page ${loading ? "refreshing" : ""}`}>
-      <header className="page-head">
-        <div>
-          <p className="eyebrow">Squad overview</p>
-          <h1>Recent form</h1>
+      <h1 className="sr-only">Squad overview</h1>
+      {data.form && <FormRow form={data.form} />}
+      {data.rank_changes.length > 0 && <RankChanges changes={data.rank_changes} />}
+      <SectionTitle title="Matches" note="Newest first · open a match for its card" />
+      {data.matches.length ? (
+        <MatchFeed matches={data.matches} />
+      ) : (
+        <Empty title="No squad matches stored yet">Matches appear here after the next sync once someone plays.</Empty>
+      )}
+    </div>
+  );
+}
+
+function FormRow({ form }: { form: SquadForm }) {
+  // Chips read left to right, oldest to newest, like the bot's history card.
+  const chips = form.results.slice(0, FORM_CHIPS).reverse();
+  const streak = form.streak;
+  return (
+    <div className="row-2">
+      <Card className="centred">
+        <div className="strip">
+          <div className="first">
+            <h2 className="label">
+              Squad form · last {plural(form.sample, "match", "matches")} · {dateRange(form.from, form.to)}
+            </h2>
+            <div className="form-line">
+              <Chips results={chips} label={`Last ${chips.length} results, oldest first`} />
+              <b>
+                <span className="green">{form.wins}W</span> <span className="red">{form.losses}L</span>{" "}
+                {form.other > 0 && <span className="dim small-num">{form.other} other </span>}
+                <span className="dim small-num">of {form.sample}</span>
+              </b>
+            </div>
+          </div>
+          <Stat label="Squad K/D">{form.kd ?? "–"}</Stat>
+          <Stat label="Avg ACS">{form.avg_acs ?? "–"}</Stat>
+          <Stat label="Avg ADR">{form.avg_adr ?? "–"}</Stat>
+          <Stat label="Streak">
+            {streak ? (
+              <span className={streak.result === "win" ? "green" : "red"} title={`${plural(streak.count, streak.result === "win" ? "win" : "loss", streak.result === "win" ? "wins" : "losses")} in a row`}>
+                {streak.result === "win" ? "W" : "L"}
+                {streak.count}
+              </span>
+            ) : (
+              "–"
+            )}
+          </Stat>
         </div>
-        {data.form && (
-          <SampleNote>
-            Last {plural(data.form.sample, "squad match", "squad matches")} · {dateRange(data.form.from, data.form.to)}
-          </SampleNote>
+      </Card>
+      <Card className="centred" label="Top performer · 3+ games">
+        {form.top ? (
+          <div className="top-player">
+            <AgentIcon agent={form.top.agent} className="portrait" />
+            <div>
+              <Link to={playerPath(form.top.player)} className="top-name">
+                {form.top.player.display_name}
+              </Link>
+              <div className="muted small">
+                {form.top.acs} ACS over {plural(form.top.games, "game")} · most played map {form.top_map.name}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="muted small">Nobody has played 3 of these matches yet.</p>
         )}
-      </header>
-
-      {data.form ? <FormTiles form={data.form} /> : null}
-
-      <div className="split">
-        <Panel title="Recent matches" note="Competitive games with at least one registered player. Each match is listed once.">
-          {data.matches.length ? (
-            <ol className="feed">
-              {data.matches.map((match) => (
-                <FeedItem key={match.id} match={match} />
-              ))}
-            </ol>
-          ) : (
-            <Empty title="No squad matches stored yet">Matches appear here after the next sync once someone plays.</Empty>
-          )}
-        </Panel>
-        <Panel title="Rank changes" note="From the RR history stored for each account.">
-          <RankChanges changes={data.rank_changes} />
-        </Panel>
-      </div>
+      </Card>
     </div>
-  );
-}
-
-function FormTiles({ form }: { form: SquadForm }) {
-  const decided = form.wins + form.losses;
-  return (
-    <div className="tiles">
-      <StatTile
-        label="Record"
-        value={
-          <>
-            {form.wins}–{form.losses}
-            {form.other ? <span className="stat-small"> ({form.other} other)</span> : null}
-          </>
-        }
-        detail={decided ? `${Math.round((100 * form.wins) / decided)}% win rate` : "No decided games"}
-      />
-      <StatTile
-        label="Current streak"
-        value={form.streak ? <span className="streak"><ResultTag result={form.streak.result} /> {form.streak.count}</span> : "–"}
-        detail={form.streak ? `${plural(form.streak.count, form.streak.result === "win" ? "win" : "loss", form.streak.result === "win" ? "wins" : "losses")} in a row` : undefined}
-      />
-      <StatTile label="Average ACS" value={form.avg_acs ?? "–"} detail="Across every squad player in these matches" />
-      <StatTile
-        label="Top performer"
-        value={form.top ? <PlayerLink player={form.top.player} /> : "–"}
-        detail={form.top ? `${form.top.acs} ACS over ${plural(form.top.games, "game")}` : "Needs 3+ games in the sample"}
-      />
-      <StatTile label="Most played map" value={form.top_map.name} detail={plural(form.top_map.games, "game")} />
-    </div>
-  );
-}
-
-function FeedItem({ match }: { match: MatchSummary }) {
-  return (
-    <li className={`feed-item outcome-${match.result ?? "none"}`}>
-      <Link to={`/matches/${match.id}`} className="feed-head" aria-label={`${match.map.name} match, ${dateTime(match.started_at)}`}>
-        <MapThumb map={match.map} />
-        <span className="feed-result">
-          <ResultTag result={match.result} />
-          <span className="score">
-            {match.score ? `${match.score.us}–${match.score.them}` : "Score unavailable"}
-          </span>
-        </span>
-        <span className="feed-meta">
-          <time dateTime={match.started_at} title={dateTime(match.started_at)}>{timeAgo(match.started_at)}</time>
-          {!match.has_detail && <span className="chip chip-quiet">no scoreboard</span>}
-          {match.split && <span className="chip chip-quiet" title="Registered players were on both teams">both teams</span>}
-        </span>
-      </Link>
-      <ul className="feed-squad">
-        {match.squad.map((line) => (
-          <li key={line.player.account} className="feed-line">
-            <AgentIcon agent={line.agent} size={28} />
-            <PlayerLink player={line.player} />
-            <KDA k={line.k} d={line.d} a={line.a} />
-            <span className="feed-acs">
-              <span className="num-strong">{line.acs ?? "–"}</span> <span className="muted">ACS</span>
-            </span>
-            <RRChange value={line.rr_change} />
-          </li>
-        ))}
-      </ul>
-    </li>
   );
 }
 
 function RankChanges({ changes }: { changes: RankChange[] }) {
-  if (!changes.length) return <Empty title="No rank changes in the stored history" />;
+  const [all, setAll] = useState(false);
+  const shown = all ? changes : changes.slice(0, RANK_CARDS);
   return (
-    <ul className="rank-changes">
-      {changes.map((change) => (
-        <li key={`${change.player.account}-${change.match_id}`} className={`rank-change rank-change-${change.direction}`}>
-          <PlayerLink player={change.player} />
-          <span className="rank-change-tiers">
-            <RankBadge tier={change.from} size="sm" />
-            <span className="rank-arrow" aria-label={change.direction === "up" ? "ranked up to" : "ranked down to"}>
-              {change.direction === "up" ? "▲" : "▼"}
-            </span>
-            <RankBadge tier={change.to} size="sm" />
-          </span>
-          <span className="muted small">
-            {change.direction === "up" ? "Ranked up" : "Ranked down"} · <time dateTime={change.date}>{timeAgo(change.date)}</time>
-          </span>
-        </li>
+    <>
+      <SectionTitle title="Rank changes" note="From each account's stored RR history" />
+      <div className="rank-row">
+        {shown.map((change) => {
+          const up = change.direction === "up";
+          const match = change.match;
+          return (
+            <Link key={`${change.player.account}-${change.match_id}`} className="rank-card" to={`/matches/${change.match_id}`}>
+              <RankIcon tier={change.to ? { ...change.to, icon: largeIcon(change.to.icon) } : null} />
+              <div>
+                <span className={`status-chip ${up ? "up" : "down"}`}>{up ? "▲ Rank up" : "▼ Derank"}</span>
+                <b className="rank-who">{change.player.display_name}</b>
+                <div className="rank-what">
+                  <span>{change.to?.name ?? "Unknown rank"}</span>{" "}
+                  <span className="muted small">
+                    · {match ? `${match.score ? `${match.score.us}–${match.score.them} ` : ""}${match.result === "win" ? "win" : match.result === "loss" ? "loss" : "game"} on ${match.map} · ` : ""}
+                    {shortDate(change.date)}
+                  </span>
+                </div>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+      {changes.length > RANK_CARDS && (
+        <button type="button" className="link-button" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show ${changes.length - RANK_CARDS} more`}
+        </button>
+      )}
+    </>
+  );
+}
+
+function MatchFeed({ matches }: { matches: MatchSummary[] }) {
+  const [open, setOpen] = useState<Set<string>>(() => new Set(matches[0] ? [matches[0].id] : []));
+  const toggle = (id: string) =>
+    setOpen((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  return (
+    <div className="feed">
+      {byDay(matches).map((group) => (
+        <section key={group.key} aria-label={group.label}>
+          <h3 className="date-group">
+            {group.label} · {plural(group.items.length, "match", "matches")}
+          </h3>
+          {group.items.map((match) =>
+            open.has(match.id) ? (
+              <OpenMatch key={match.id} match={match} onClose={() => toggle(match.id)} />
+            ) : (
+              <CompactMatch key={match.id} match={match} onOpen={() => toggle(match.id)} />
+            ),
+          )}
+        </section>
       ))}
-    </ul>
+    </div>
+  );
+}
+
+/** The lines on the side the match is told from: the squad's team. */
+function sideLines(match: MatchSummary): SquadLine[] {
+  const lead = match.squad[0]?.team;
+  return match.squad.filter((line) => line.team === lead);
+}
+
+function avgRR(match: MatchSummary): number | null {
+  return average(sideLines(match).map((line) => line.rr_change));
+}
+
+function CompactMatch({ match, onOpen }: { match: MatchSummary; onOpen: () => void }) {
+  const kind = resultKind(match.result);
+  const rr = avgRR(match);
+  const names = match.squad.map((line) => line.player.display_name).join(", ");
+  const time = [clock(match.started_at), duration(match.duration_ms)].filter(Boolean).join(" · ");
+  return (
+    <button type="button" className={`mrow ${kind}`} onClick={onOpen} aria-expanded="false" aria-label={`${match.map.name}, ${dateTime(match.started_at)}: show the match card`}>
+      <span className="stripe" aria-hidden="true" />
+      <span className="map">
+        <b>{match.map.name}</b>
+        <span>{time}</span>
+      </span>
+      <Pill result={match.result} us={match.score?.us} them={match.score?.them} />
+      <span className="who">
+        <span className="stack" aria-hidden="true">
+          {match.squad.slice(0, 5).map((line) => (
+            <AgentIcon key={line.player.account} agent={line.agent} className="stack-icon" />
+          ))}
+        </span>
+        <span className="names">{names}</span>
+      </span>
+      <span className="rr">{rr === null ? <span className="dim">–</span> : <RRChange value={rr} suffix="avg RR" />}</span>
+      <span className="chev" aria-hidden="true">▼</span>
+    </button>
+  );
+}
+
+function OpenMatch({ match, onClose }: { match: MatchSummary; onClose: () => void }) {
+  const kind = resultKind(match.result);
+  const rr = avgRR(match);
+  const meta = [match.mode, duration(match.duration_ms), dateTime(match.started_at)].filter(Boolean).join(" · ");
+  const side = sideLines(match);
+  const others = match.squad.filter((line) => !side.includes(line));
+  return (
+    <article className={`open ${kind}`}>
+      <button type="button" className="chev collapse" onClick={onClose} aria-expanded="true" aria-label={`Close the ${match.map.name} card`}>
+        ▲
+      </button>
+      <MatchHead map={match.map} meta={meta} result={match.result} score={match.score} rounds={match.rounds} level="h2" />
+      <div className="rows">
+        <BoardHead />
+        {match.squad.map((line) => (
+          <PlayerRow
+            key={line.player.account}
+            line={{ ...line, name: line.player.display_name, squad: line.player }}
+            topAcs={match.top_acs}
+            quiet={others.includes(line)}
+          />
+        ))}
+        {!match.has_detail && <p className="muted small rows-note">The full scoreboard isn't in yet, so tags, lobby places and first bloods are missing. The bot keeps trying for 30 days.</p>}
+        {match.split && <p className="muted small rows-note">Squad players were on both teams; the result is for the side with more of them.</p>}
+      </div>
+      <div className="foot">
+        <span className="label">
+          {rr !== null && (
+            <>
+              <RRChange value={rr} /> avg RR ·{" "}
+            </>
+          )}
+          {plural(match.squad.length, "squad member")}
+        </span>
+        <Link to={`/matches/${match.id}`}>{match.has_detail ? "Full scoreboard →" : "Match page →"}</Link>
+      </div>
+    </article>
   );
 }

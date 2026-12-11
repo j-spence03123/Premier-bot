@@ -301,3 +301,75 @@ def test_store_reader_reports_a_missing_store(tmp_path):
 def test_tier_names():
     assert [tier_name(tier) for tier in (0, 3, 5, 6, 24, 26, 27, None)] == [
         "Unrated", "Iron 1", "Iron 3", "Bronze 1", "Immortal 1", "Immortal 3", "Radiant", None]
+
+
+# ---------- The bot's card look: tags, lobby places, form ----------
+async def test_feed_lines_carry_the_bots_play_tags_and_lobby_places(world, store):
+    assert await sync(world, store)
+    overview = read(store, lambda view: view.overview())
+    detailed = [match for match in overview["matches"] if match["has_detail"]]
+    lines = [line for match in detailed for line in match["squad"]]
+    assert any(line["tags"] for line in lines)
+    assert all(1 <= line["lobby"] <= 10 and line["fb"] is not None and line["fd"] is not None for line in lines)
+    for match in detailed:
+        assert match["top_acs"] >= max(line["acs"] for line in match["squad"])
+        assert len(match["rounds"]) == match["score"]["us"] + match["score"]["them"]
+    bare = next(match for match in overview["matches"] if not match["has_detail"])
+    assert bare["rounds"] == [] and all(line["tags"] == [] and line["lobby"] is None for line in bare["squad"])
+
+    # The match page shows tags for both teams, and exactly one MVP a side (the top combat score).
+    page = read(store, lambda view: view.match(detailed[0]["id"]))
+    for team in page["teams"]:
+        assert sum("MVP" in player["tags"] for player in team["players"]) == 1
+    places = sorted(player["lobby"] for team in page["teams"] for player in team["players"])
+    assert places[0] == 1 and places[-1] <= 10
+
+
+async def test_overview_form_profile_moves_and_directory_results(world, store):
+    assert await sync(world, store)
+    overview = read(store, lambda view: view.overview())
+    form = overview["form"]
+    assert form["results"] == [match["result"] for match in overview["matches"]]
+    lines = [line for match in overview["matches"] for line in match["squad"]]
+    kills, deaths = sum(line["k"] for line in lines), sum(line["d"] for line in lines)
+    assert form["kd"] == round(kills / deaths, 2) and form["avg_adr"] > 0
+    assert form["top"]["agent"]["name"]
+    change = overview["rank_changes"][0]
+    assert change["match"]["map"] and change["match"]["result"] in ("win", "loss")
+
+    players = read(store, lambda view: view.players())
+    assert all(len(account["recent"]) <= 5 for member in players for account in member["accounts"])
+    ash = member_slug(store, "Ash")
+    assert ash["accounts"][0]["recent"]
+    profile = read(store, lambda view: view.profile(ash["member"]))
+    moves = [match["rank_move"] for match in profile["matches"] if match["rank_move"]]
+    assert moves and all(move["direction"] in ("up", "down") and move["to"]["id"] >= 3 for move in moves)
+
+
+async def test_older_scoreboards_are_rebuilt_from_the_bots_cache_without_requests(world, store):
+    assert await sync(world, store)
+    with closing(sqlite3.connect(store.path)) as db:
+        stored = dict(db.execute("SELECT match_id, detail FROM matches WHERE detail IS NOT NULL"))
+        for match_id, detail in stored.items():  # as an earlier version saved them: no version, no tags
+            document = json.loads(detail)
+            document.pop("version")
+            for team in document["teams"]:
+                for player in team["players"]:
+                    player.pop("tags")
+            db.execute("UPDATE matches SET detail = ? WHERE match_id = ?", (json.dumps(document), match_id))
+        db.commit()
+    assert set(store.sync_state(2)["outdated_detail"]) == set(stored)
+
+    cached = next(iter(stored))  # the bot still has one of them cached; the rest have expired
+    app_sync = demo_sync(world, store)
+    app_sync.app.cache = SimpleNamespace(
+        peek=lambda key: {"data": world.details[cached]} if key == f"matchdetail:{cached}" else None,
+        is_fresh=lambda key: False)
+    app_sync.budget = RequestBudget(0)
+    assert await app_sync.run(NOW)
+
+    assert store.sync_state(2)["outdated_detail"] and cached not in store.sync_state(2)["outdated_detail"]
+    page = read(store, lambda view: view.match(cached))
+    assert any(player["tags"] for team in page["teams"] for player in team["players"])
+    other = next(match_id for match_id in stored if match_id != cached)
+    assert read(store, lambda view: view.match(other))["teams"]  # an outdated scoreboard still shows, untagged

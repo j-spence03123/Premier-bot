@@ -1,10 +1,10 @@
-import { Fragment, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { Link, useParams } from "react-router-dom";
 import { useApi } from "../api";
 import { Problem } from "../components/Problem";
 import { RankChart } from "../components/RankChart";
-import { AgentIcon, Empty, KDA, Loading, Panel, RankBadge, ResultTag, RRChange, SampleNote, StatTile } from "../components/ui";
-import { dateRange, dateTime, kd, num, plural, seasonLabel, shortDate, signed, slotLabels, timeAgo } from "../format";
+import { AgentIcon, Bar, Card, Chips, Empty, KD, Loading, Pill, RankIcon, resultKind, RRChange, Stat } from "../components/ui";
+import { byDay, clock, dateRange, largeIcon, num, plural, seasonLabel, signed, slotLabels, timeAgo } from "../format";
 import type { HistoryMatch, PlayerForm, Profile as ProfileData, Rank } from "../types";
 
 type ResultFilter = "all" | "win" | "loss";
@@ -13,130 +13,144 @@ export function Profile() {
   const { member, account } = useParams();
   const path = `/api/players/${encodeURIComponent(member ?? "")}${account ? `/${encodeURIComponent(account)}` : ""}`;
   const { data, error, loading, reload } = useApi<ProfileData>(path);
-  const navigate = useNavigate();
 
   if (error && (!data || error.status === 404)) return <Problem error={error} reload={reload} />;
   if (!data) return <Loading label="Loading the profile" />;
 
   const labels = slotLabels(data.accounts);
-  const index = Math.max(0, data.accounts.findIndex((item) => item.account === data.selected));
-  const selected = data.accounts[index];
+  const selected = data.accounts.find((item) => item.account === data.selected) ?? data.accounts[0];
+  const [name, tag] = (selected?.riot_id ?? data.member.display_name).split("#");
 
   return (
     <div className={`page ${loading ? "refreshing" : ""}`}>
-      <header className="profile-head">
-        <span className="monogram monogram-lg" aria-hidden="true">{data.member.display_name.slice(0, 1).toLocaleUpperCase()}</span>
-        <div className="profile-title">
-          <p className="eyebrow">{labels[index]} account</p>
-          <h1>{data.member.display_name}</h1>
-          <p className="riot-id">
-            {selected?.riot_id}
-            {selected?.region && <span className="chip chip-quiet">{selected.region.toUpperCase()}</span>}
-          </p>
-        </div>
+      <div className="head-row">
+        <nav className="label crumbs" aria-label="Breadcrumb">
+          <Link to="/players">Players</Link> / <span>{data.member.display_name}</span>
+        </nav>
         {data.accounts.length > 1 && (
-          <nav className="segmented segmented-lg" aria-label="Switch account">
+          <nav className="acct-switch" aria-label="Switch account">
             {data.accounts.map((item, position) => (
-              <button
-                key={item.account}
-                type="button"
-                aria-pressed={item.account === data.selected}
-                className={item.account === data.selected ? "selected" : ""}
-                onClick={() => navigate(`/players/${data.member.slug}/${item.account}`)}
-              >
-                <span>{labels[position]}</span>
-                <span className="segmented-sub">{item.riot_id}</span>
-              </button>
+              <Link key={item.account} to={`/players/${data.member.slug}/${item.account}`} className={item.account === data.selected ? "on" : ""} aria-current={item.account === data.selected ? "page" : undefined}>
+                {labels[position]}
+                <small>{item.riot_id}</small>
+              </Link>
             ))}
           </nav>
         )}
-      </header>
-
-      <div className="profile-top">
-        <RankPanel rank={data.rank} />
-        <FormPanel form={data.form} />
       </div>
 
-      <Panel title="Rank history" note="Rank rating after each competitive game the bot has stored for this account.">
+      <div className="row-2">
+        <RankCard rank={data.rank} name={name ?? ""} tag={tag} region={selected?.region ?? null} memberName={data.member.display_name} />
+        <RecordCard totals={data.totals} matches={data.matches} />
+      </div>
+
+      {data.form && <FormStrip form={data.form} />}
+
+      <Card label="Rank history">
         <RankChart points={data.rank_history} />
-      </Panel>
+      </Card>
 
       <MatchHistory key={data.selected} matches={data.matches} totals={data.totals} />
     </div>
   );
 }
 
-function RankPanel({ rank }: { rank: Rank | null }) {
+function RankCard({ rank, name, tag, region, memberName }: { rank: Rank | null; name: string; tag?: string; region: string | null; memberName: string }) {
+  const tier = rank?.tier ?? null;
+  const ranked = !!tier && tier.id >= 3;
+  const peak = rank?.peak;
+  const notes = [
+    peak ? `Peak ${peak.name ?? "unknown"}${peak.season ? ` · ${seasonLabel(peak.season)}` : ""}` : null,
+    region ? region.toUpperCase() : null,
+    rank?.updated_at ? `checked ${timeAgo(rank.updated_at)}` : null,
+  ].filter(Boolean);
   return (
-    <Panel title="Rank" className="rank-panel" note={rank?.updated_at ? `Checked ${timeAgo(rank.updated_at)}` : undefined}>
-      {rank ? (
-        <div className="rank-block">
-          <RankBadge tier={rank.tier} size="lg" />
-          <dl className="facts">
-            <div>
-              <dt>RR</dt>
-              <dd>{rank.tier && rank.tier.id >= 3 ? `${num(rank.rr)} / 100` : "–"}</dd>
-            </div>
-            <div>
-              <dt>Last game</dt>
-              <dd><RRChange value={rank.last_change} /></dd>
-            </div>
-            <div>
-              <dt>Peak</dt>
-              <dd>
-                {rank.peak ? (
-                  <>
-                    <RankBadge tier={rank.peak} size="sm" />
-                    {rank.peak.season && <span className="peak-season">{seasonLabel(rank.peak.season)}</span>}
-                  </>
-                ) : (
-                  "Unavailable"
-                )}
-              </dd>
-            </div>
-          </dl>
-          {rank.tier && rank.tier.id >= 3 && typeof rank.rr === "number" && (
-            <div className="meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={rank.rr} aria-label="RR towards the next rank">
-              <span style={{ width: `${Math.min(100, Math.max(0, rank.rr))}%` }} />
-            </div>
-          )}
-          {rank.games_needed ? <p className="muted small">{plural(rank.games_needed, "more game")} needed for a rank.</p> : null}
+    <section className="card prof-head">
+      <RankIcon tier={tier ? { ...tier, icon: largeIcon(tier.icon) } : null} />
+      <div className="prof-main">
+        <h1 className="prof-name">
+          {name}
+          {tag && <span>#{tag}</span>}
+          <span className="sr-only"> ({memberName})</span>
+        </h1>
+        {rank ? (
+          <div className="prof-rank">
+            <span>
+              {tier?.name ?? "Unranked"}
+              {ranked && typeof rank.rr === "number" ? ` · ${rank.rr} RR` : ""}
+            </span>
+            {ranked && typeof rank.rr === "number" && <Bar value={rank.rr} max={100} label="RR towards the next rank" />}
+          </div>
+        ) : (
+          <div className="prof-rank muted">Rank unavailable</div>
+        )}
+        <div className="muted small prof-notes">
+          {notes.join(" · ")}
+          {rank?.games_needed ? ` · ${plural(rank.games_needed, "more game")} needed for a rank` : ""}
         </div>
-      ) : (
-        <Empty title="Rank unavailable">The bot couldn't fetch this account's rank yet. It tries again every sync.</Empty>
-      )}
-    </Panel>
+      </div>
+    </section>
   );
 }
 
-function FormPanel({ form }: { form: PlayerForm | null }) {
-  if (!form) {
-    return (
-      <Panel title="Recent form" className="form-panel">
-        <Empty title="No stored matches for this account" />
-      </Panel>
-    );
-  }
+function RecordCard({ totals, matches }: { totals: ProfileData["totals"]; matches: HistoryMatch[] }) {
+  const wins = matches.filter((match) => match.result === "win").length;
+  const losses = matches.filter((match) => match.result === "loss").length;
+  const decided = wins + losses;
+  const share = decided ? Math.round((100 * wins) / decided) : null;
   return (
-    <Panel
-      title="Recent form"
-      className="form-panel"
-      note={<SampleNote>Last {plural(form.sample, "match", "matches")} · {dateRange(form.from, form.to)}</SampleNote>}
-    >
-      <ol className="form-strip" aria-label={`Results, newest first: ${form.wins} wins, ${form.losses} losses`}>
-        {form.results.map((result, index) => (
-          <li key={index}><ResultTag result={result} /></li>
-        ))}
-      </ol>
-      <div className="tiles tiles-tight">
-        <StatTile label="Record" value={`${form.wins}–${form.losses}`} />
-        <StatTile label="K/D" value={form.kd ?? "–"} detail={`${form.kills} / ${form.deaths} / ${form.assists}`} />
-        <StatTile label="ACS" value={num(form.acs)} />
-        <StatTile label="ADR" value={num(form.adr)} />
-        <StatTile label="HS%" value={num(form.hs, "%")} />
-        <StatTile label="Net RR" value={signed(form.rr_net)} detail={form.rr_games < form.sample ? `${form.rr_games} of ${form.sample} games have RR data` : undefined} />
+    <section className="card centred">
+      <h2 className="label">
+        Stored record · {plural(totals.matches, "game")}
+        {totals.matches ? ` · ${dateRange(totals.from, totals.to)}` : ""}
+      </h2>
+      {decided ? (
+        <>
+          <div className="record-big">
+            <span className="green">{wins}W</span> <span className="red">{losses}L</span>
+            <span className="pct"> · {share}% won</span>
+          </div>
+          <span className="bar split" role="img" aria-label={`${wins} wins, ${losses} losses`}>
+            <span className="w" style={{ width: `${share}%` }} />
+            <span className="l" style={{ width: `${100 - (share ?? 0)}%` }} />
+          </span>
+        </>
+      ) : (
+        <p className="muted small">No decided games stored yet.</p>
+      )}
+    </section>
+  );
+}
+
+function FormStrip({ form }: { form: PlayerForm }) {
+  const chips = [...form.results].reverse();
+  return (
+    <Card>
+      <div className="strip">
+        <div className="first">
+          <h2 className="label">
+            Last {form.sample} · {dateRange(form.from, form.to)} · oldest first
+          </h2>
+          <div className="form-line">
+            <Chips results={chips} label={`Last ${chips.length} results, oldest first`} />
+            <b>
+              <span>
+                {form.wins}W {form.losses}L
+              </span>{" "}
+              {form.rr_net !== null && (
+                <span className={form.rr_net > 0 ? "green" : form.rr_net < 0 ? "red" : ""} title={form.rr_games < form.sample ? `${form.rr_games} of ${form.sample} games have RR data` : undefined}>
+                  {signed(form.rr_net)} RR
+                </span>
+              )}
+            </b>
+          </div>
+        </div>
+        <Stat label="K/D">{form.kd ?? "–"}</Stat>
+        <Stat label="Avg ACS">{num(form.acs)}</Stat>
+        <Stat label="Avg ADR">{num(form.adr)}</Stat>
+        <Stat label="Avg HS">{num(form.hs, "%")}</Stat>
       </div>
-    </Panel>
+    </Card>
   );
 }
 
@@ -144,7 +158,6 @@ function MatchHistory({ matches, totals }: { matches: HistoryMatch[]; totals: Pr
   const [result, setResult] = useState<ResultFilter>("all");
   const [map, setMap] = useState("");
   const [agent, setAgent] = useState("");
-  const [open, setOpen] = useState<string | null>(null);
 
   const maps = useMemo(() => [...new Set(matches.map((match) => match.map.name))].sort(), [matches]);
   const agents = useMemo(() => [...new Set(matches.map((match) => match.agent?.name).filter((name): name is string => !!name))].sort(), [matches]);
@@ -154,117 +167,115 @@ function MatchHistory({ matches, totals }: { matches: HistoryMatch[]; totals: Pr
   const filtered = result !== "all" || map || agent;
 
   return (
-    <Panel
-      title="Match history"
-      note={
-        <SampleNote>
-          {totals.matches
-            ? `${plural(totals.matches, "stored match", "stored matches")} · ${dateRange(totals.from, totals.to)}${totals.matches >= totals.limit ? ` (newest ${totals.limit})` : ""}`
-            : "No stored matches"}
-        </SampleNote>
+    <Card
+      className="history"
+      label={
+        <>
+          Match history · {totals.matches ? `${plural(totals.matches, "stored match", "stored matches")} · ${dateRange(totals.from, totals.to)}` : "no stored matches"}
+          {totals.matches >= totals.limit ? ` (newest ${totals.limit})` : ""}
+        </>
+      }
+      actions={
+        <div className="filters" role="group" aria-label="Filter matches">
+          <div className="seg" role="radiogroup" aria-label="Result">
+            {(["all", "win", "loss"] as const).map((value) => (
+              <button key={value} type="button" role="radio" aria-checked={result === value} className={result === value ? "on" : ""} onClick={() => setResult(value)}>
+                {value === "all" ? "All" : value === "win" ? "Wins" : "Losses"}
+              </button>
+            ))}
+          </div>
+          <label className="select">
+            <span className="sr-only">Map</span>
+            <select value={map} onChange={(event) => setMap(event.target.value)}>
+              <option value="">All maps</option>
+              {maps.map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="select">
+            <span className="sr-only">Agent</span>
+            <select value={agent} onChange={(event) => setAgent(event.target.value)}>
+              <option value="">All agents</option>
+              {agents.map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          </label>
+        </div>
       }
     >
-      <div className="filters" role="group" aria-label="Filter matches">
-        <div className="segmented" role="radiogroup" aria-label="Result">
-          {(["all", "win", "loss"] as const).map((value) => (
-            <button key={value} type="button" role="radio" aria-checked={result === value} className={result === value ? "selected" : ""} onClick={() => setResult(value)}>
-              {value === "all" ? "All" : value === "win" ? "Wins" : "Losses"}
-            </button>
-          ))}
-        </div>
-        <label className="select">
-          <span>Map</span>
-          <select value={map} onChange={(event) => setMap(event.target.value)}>
-            <option value="">All maps</option>
-            {maps.map((name) => <option key={name}>{name}</option>)}
-          </select>
-        </label>
-        <label className="select">
-          <span>Agent</span>
-          <select value={agent} onChange={(event) => setAgent(event.target.value)}>
-            <option value="">All agents</option>
-            {agents.map((name) => <option key={name}>{name}</option>)}
-          </select>
-        </label>
-        {filtered && (
-          <span className="muted small" role="status">
-            Showing {shown.length} of {matches.length}
-          </span>
-        )}
-      </div>
-
+      {filtered && (
+        <p className="muted small" role="status">
+          Showing {shown.length} of {matches.length}
+        </p>
+      )}
       {shown.length ? (
-        <div className="table-wrap">
-          <table className="table history">
-            <thead>
-              <tr>
-                <th scope="col">Result</th>
-                <th scope="col">Map</th>
-                <th scope="col">Agent</th>
-                <th scope="col" className="num">Score</th>
-                <th scope="col" className="num">K / D / A</th>
-                <th scope="col" className="num extra">K/D</th>
-                <th scope="col" className="num extra">ACS</th>
-                <th scope="col" className="num extra">ADR</th>
-                <th scope="col" className="num extra">HS%</th>
-                <th scope="col" className="num extra">RR</th>
-                <th scope="col" className="extra">Played</th>
-                <th scope="col" className="toggle-col"><span className="sr-only">More</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((match) => (
-                <Fragment key={match.id}>
-                  <tr className={`row-${match.result ?? "none"}`}>
-                    <td><ResultTag result={match.result} /></td>
-                    <td>
-                      <Link to={`/matches/${match.id}`} className="row-link">{match.map.name}</Link>
-                    </td>
-                    <td>
-                      <span className="agent-cell">
-                        <AgentIcon agent={match.agent} size={26} />
-                        <span className="extra-inline">{match.agent?.name ?? "–"}</span>
-                      </span>
-                    </td>
-                    <td className="num score">{match.score ? `${match.score.us}–${match.score.them}` : "–"}</td>
-                    <td className="num"><KDA k={match.k} d={match.d} a={match.a} /></td>
-                    <td className="num extra">{kd(match.k, match.d)}</td>
-                    <td className="num extra">{num(match.acs)}</td>
-                    <td className="num extra">{num(match.adr)}</td>
-                    <td className="num extra">{num(match.hs, "%")}</td>
-                    <td className="num extra"><RRChange value={match.rr_change} /></td>
-                    <td className="extra"><time dateTime={match.started_at} title={dateTime(match.started_at)}>{shortDate(match.started_at)}</time></td>
-                    <td className="toggle-col">
-                      <button type="button" className="row-toggle" aria-expanded={open === match.id} aria-label="Show match stats" onClick={() => setOpen(open === match.id ? null : match.id)}>
-                        {open === match.id ? "−" : "+"}
-                      </button>
-                    </td>
-                  </tr>
-                  {open === match.id && (
-                    <tr className="row-detail">
-                      <td colSpan={12}>
-                        <dl className="facts facts-inline">
-                          <div><dt>K/D</dt><dd>{kd(match.k, match.d)}</dd></div>
-                          <div><dt>ACS</dt><dd>{num(match.acs)}</dd></div>
-                          <div><dt>ADR</dt><dd>{num(match.adr)}</dd></div>
-                          <div><dt>HS%</dt><dd>{num(match.hs, "%")}</dd></div>
-                          <div><dt>RR</dt><dd><RRChange value={match.rr_change} /></dd></div>
-                          <div><dt>Played</dt><dd>{dateTime(match.started_at)}</dd></div>
-                        </dl>
-                        <Link to={`/matches/${match.id}`} className="button button-quiet">
-                          {match.has_detail ? "Open scoreboard" : "Open match"}
-                        </Link>
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
+        <>
+          <div className="hist-head" aria-hidden="true">
+            <span />
+            <span />
+            <span className="label left">Match</span>
+            <span className="label">Score</span>
+            <span className="label">RR</span>
+            <span className="label">K/D/A</span>
+            <span className="label">K/D</span>
+            <span className="label">ACS</span>
+            <span className="label">ADR</span>
+            <span className="label">HS%</span>
+          </div>
+          {byDay(shown).map((group) => (
+            <section key={group.key} aria-label={group.label}>
+              <h3 className="date-group">
+                {group.label} · {plural(group.items.length, "match", "matches")}
+              </h3>
+              {group.items.map((match) => (
+                <HistoryRow key={match.id} match={match} />
               ))}
-            </tbody>
-          </table>
-        </div>
+            </section>
+          ))}
+        </>
       ) : (
         <Empty title={matches.length ? "No matches fit these filters" : "No stored matches for this account"} />
       )}
-    </Panel>
+    </Card>
+  );
+}
+
+function HistoryRow({ match }: { match: HistoryMatch }) {
+  const kind = resultKind(match.result);
+  const move = match.rank_move;
+  return (
+    <Link to={`/matches/${match.id}`} className={`hrow ${kind}`} aria-label={`${match.map.name} on ${match.agent?.name ?? "an unknown agent"}, ${clock(match.started_at)}: open the match`}>
+      <span className="stripe" aria-hidden="true" />
+      <AgentIcon agent={match.agent} />
+      <span className="map">
+        <b>
+          {match.map.name}
+          {move && (
+            <span className={`rankup ${move.direction}`}>
+              {move.direction === "up" ? "▲" : "▼"} <span className="rk-long">{move.to?.name ?? (move.direction === "up" ? "Rank up" : "Derank")}</span>
+              <span className="rk-short">{move.direction === "up" ? "Rank up" : "Derank"}</span>
+            </span>
+          )}
+        </b>
+        <span>
+          {match.agent?.name ?? "Unknown agent"} · {clock(match.started_at)}
+        </span>
+      </span>
+      <Pill result={match.result} us={match.score?.us} them={match.score?.them} />
+      <span className="c xs-hide">
+        <RRChange value={match.rr_change} />
+      </span>
+      <span className="c blue num">
+        {num(match.k)}/{num(match.d)}/{num(match.a)}
+      </span>
+      <span className="c num xs-hide">
+        <KD k={match.k} d={match.d} />
+      </span>
+      <span className="c num xs-hide">{num(match.acs)}</span>
+      <span className="c num xs-hide">{num(match.adr)}</span>
+      <span className="c num xs-hide">{num(match.hs, "%")}</span>
+    </Link>
   );
 }

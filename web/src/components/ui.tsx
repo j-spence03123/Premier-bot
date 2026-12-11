@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
-import { kda, num, signed } from "../format";
-import type { Agent, MapArt, PlayerRef, Result, Tier } from "../types";
+import { useState, type CSSProperties, type ReactNode } from "react";
+import { kd, kdTone, num, signed } from "../format";
+import { tagStyle } from "../tags";
+import type { Agent, PlayerRef, Result, Tier } from "../types";
 
 /** An image that quietly falls back to `fallback` when it can't load (offline, or art not in the catalogue). */
 export function Img({ src, alt, className, fallback }: { src: string | null | undefined; alt: string; className?: string; fallback?: ReactNode }) {
@@ -10,125 +10,151 @@ export function Img({ src, alt, className, fallback }: { src: string | null | un
   return <img src={src} alt={alt} className={className} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
 
-const RESULT_TEXT: Record<"win" | "loss" | "none", { letter: string; label: string }> = {
-  win: { letter: "W", label: "Win" },
-  loss: { letter: "L", label: "Loss" },
-  none: { letter: "–", label: "Result unknown" },
-};
+export function resultKind(result: Result): "w" | "l" | "n" {
+  return result === "win" ? "w" : result === "loss" ? "l" : "n";
+}
 
-/** A win or loss, readable without colour: a letter and an arrow, with the full word for screen readers. */
-export function ResultTag({ result, long = false }: { result: Result; long?: boolean }) {
-  const kind = result ?? "none";
-  const text = RESULT_TEXT[kind];
+const RESULT_WORD = { w: "Win", l: "Loss", n: "No result" } as const;
+
+/** W/L chips, as on the bot's player history card. Colour is always paired with the letter. */
+export function Chips({ results, label }: { results: Result[]; label: string }) {
   return (
-    <span className={`result result-${kind}`} title={text.label}>
-      <span aria-hidden="true" className="result-icon">
-        {kind === "win" ? "▲" : kind === "loss" ? "▼" : "•"}
-      </span>
-      <span className="result-letter" aria-hidden={long ? undefined : "true"}>
-        {long ? text.label : text.letter}
-      </span>
-      {!long && <span className="sr-only">{text.label}</span>}
+    <span className="chips" role="img" aria-label={label}>
+      {results.map((result, index) => {
+        const kind = resultKind(result);
+        return (
+          <span key={index} className={`chip-wl ${kind}`} title={RESULT_WORD[kind]} aria-hidden="true">
+            {kind === "w" ? "W" : kind === "l" ? "L" : "–"}
+          </span>
+        );
+      })}
     </span>
   );
 }
 
-export function RankBadge({ tier, rr, size = "md", unavailable = "Rank unavailable" }: { tier: Tier | null | undefined; rr?: number | null; size?: "sm" | "md" | "lg"; unavailable?: string }) {
-  if (!tier) return <span className={`rank rank-${size} rank-missing`}>{unavailable}</span>;
+/** The result pill: an arrow and the score, tinted green or red. */
+export function Pill({ result, us, them }: { result: Result; us: number | null | undefined; them: number | null | undefined }) {
+  const kind = resultKind(result);
+  const score = typeof us === "number" && typeof them === "number" ? `${us}-${them}` : kind === "n" ? "–" : RESULT_WORD[kind];
   return (
-    <span className={`rank rank-${size}`}>
-      <Img src={tier.icon} alt="" className="rank-icon" fallback={<span className="rank-icon rank-icon-blank" aria-hidden="true" />} />
-      <span className="rank-text">
-        <span className="rank-name">{tier.name ?? "Unknown rank"}</span>
-        {rr !== undefined && rr !== null && tier.id >= 3 && <span className="rank-rr">{rr} RR</span>}
-      </span>
+    <span className={`pill ${kind}`}>
+      <span aria-hidden="true">{kind === "w" ? "▲" : kind === "l" ? "▼" : "•"}</span> {score}
+      <span className="sr-only">{RESULT_WORD[kind]}</span>
     </span>
   );
 }
 
-export function AgentIcon({ agent, size = 32 }: { agent: Agent | null | undefined; size?: number }) {
+/** A play tag (MVP, ENTRY, CLUTCH x2...) in the bot's colours. */
+export function Tag({ tag }: { tag: string }) {
+  const style = tagStyle(tag);
+  return (
+    <span className={`tag ${style.solid ? "solid" : ""}`} style={{ "--tag-fill": style.fill, "--tag-ink": style.ink } as CSSProperties}>
+      {tag}
+    </span>
+  );
+}
+
+export function Tags({ tags }: { tags: string[] }) {
+  if (!tags.length) return null;
+  return (
+    <span className="tags">
+      {tags.map((tag) => (
+        <Tag key={tag} tag={tag} />
+      ))}
+    </span>
+  );
+}
+
+export function AgentIcon({ agent, className = "portrait" }: { agent: Agent | null | undefined; className?: string }) {
   const name = agent?.name ?? "Unknown agent";
-  const blank = (
-    <span className="agent-icon agent-blank" style={{ width: size, height: size }} aria-label={name} role="img">
-      {name.slice(0, 2)}
-    </span>
-  );
   return (
-    <span className="agent-wrap" title={name}>
-      <Img src={agent?.icon} alt={name} className="agent-icon" fallback={blank} />
-    </span>
+    <Img
+      src={agent?.icon}
+      alt={name}
+      className={className}
+      fallback={
+        <span className={`${className} portrait-blank`} role="img" aria-label={name}>
+          {name.slice(0, 2)}
+        </span>
+      }
+    />
   );
 }
 
-export function MapThumb({ map, className = "map-thumb" }: { map: MapArt; className?: string }) {
-  return (
-    <span className={className}>
-      <Img src={map.list ?? map.splash} alt="" fallback={<span className="map-blank" aria-hidden="true" />} />
-      <span className="map-name">{map.name}</span>
-    </span>
-  );
+export function RankIcon({ tier, className = "rank-icon" }: { tier: Tier | null | undefined; className?: string }) {
+  return <Img src={tier?.icon} alt={tier?.name ?? "Unranked"} className={className} fallback={<span className={`${className} rank-icon-blank`} aria-hidden="true" />} />;
 }
 
 export function playerPath(ref: Pick<PlayerRef, "member" | "account">): string {
   return `/players/${ref.member}/${ref.account}`;
 }
 
-export function PlayerLink({ player, showRiotId = false }: { player: PlayerRef; showRiotId?: boolean }) {
+export function RRChange({ value, suffix }: { value: number | null | undefined; suffix?: string }) {
+  if (value === null || value === undefined) return <span className="dim" title="RR change unavailable">–</span>;
+  const tone = value > 0 ? "green" : value < 0 ? "red" : "";
   return (
-    <Link to={playerPath(player)} className="player-link">
-      <span className="player-name">{player.display_name}</span>
-      {(showRiotId || player.slot === "smurf") && (
-        <span className="player-riot">
-          {player.riot_id}
-          {player.slot === "smurf" && <span className="chip chip-quiet">smurf</span>}
-        </span>
-      )}
-    </Link>
+    <span className={tone}>
+      {signed(value)}
+      {suffix && <small>{suffix}</small>}
+    </span>
   );
 }
 
-export function RRChange({ value }: { value: number | null | undefined }) {
-  if (value === null || value === undefined) return <span className="muted" title="RR change unavailable">–</span>;
-  const kind = value > 0 ? "up" : value < 0 ? "down" : "flat";
-  return (
-    <span className={`rr rr-${kind}`}>
-      <span aria-hidden="true">{kind === "up" ? "▲" : kind === "down" ? "▼" : ""}</span>
-      {signed(value)}
-    </span>
-  );
+export function KD({ k, d }: { k: number | null | undefined; d: number | null | undefined }) {
+  const tone = kdTone(k, d);
+  return <span className={tone === "good" ? "green" : tone === "bad" ? "red" : ""}>{kd(k ?? null, d ?? null)}</span>;
 }
 
 export function KDA({ k, d, a }: { k: number | null; d: number | null; a: number | null }) {
   return (
     <span className="kda" aria-label={`${num(k)} kills, ${num(d)} deaths, ${num(a)} assists`}>
-      {kda(k, d, a)}
+      {num(k)}
+      <span className="sep">/</span>
+      {num(d)}
+      <span className="sep">/</span>
+      {num(a)}
     </span>
   );
 }
 
-export function Panel({ title, note, children, className = "", actions }: { title?: ReactNode; note?: ReactNode; children: ReactNode; className?: string; actions?: ReactNode }) {
+/** A thin horizontal bar, filled to `value` out of `max`. */
+export function Bar({ value, max, tone = "blue", label }: { value: number | null | undefined; max: number; tone?: "blue" | "gold"; label?: string }) {
+  const share = typeof value === "number" && max > 0 ? Math.min(100, Math.max(0, (100 * value) / max)) : 0;
   return (
-    <section className={`panel ${className}`}>
-      {(title || note || actions) && (
-        <header className="panel-head">
-          <div>
-            {title && <h2>{title}</h2>}
-            {note && <p className="panel-note">{note}</p>}
-          </div>
+    <span className="bar" role={label ? "meter" : undefined} aria-label={label} aria-valuemin={label ? 0 : undefined} aria-valuemax={label ? max : undefined} aria-valuenow={label && typeof value === "number" ? value : undefined}>
+      <span className={tone} style={{ width: `${share}%` }} />
+    </span>
+  );
+}
+
+export function Stat({ label, children, className = "" }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <div className={`stat ${className}`}>
+      <div className="label">{label}</div>
+      <b className="num">{children}</b>
+    </div>
+  );
+}
+
+export function Card({ children, className = "", label, actions }: { children: ReactNode; className?: string; label?: ReactNode; actions?: ReactNode }) {
+  return (
+    <section className={`card ${className}`}>
+      {(label || actions) && (
+        <div className="card-head">
+          {label && <h2 className="label">{label}</h2>}
           {actions}
-        </header>
+        </div>
       )}
       {children}
     </section>
   );
 }
 
-export function StatTile({ label, value, detail }: { label: string; value: ReactNode; detail?: ReactNode }) {
+export function SectionTitle({ title, note, tone }: { title: string; note?: ReactNode; tone?: "green" | "red" }) {
   return (
-    <div className="stat">
-      <span className="stat-label">{label}</span>
-      <span className="stat-value">{value}</span>
-      {detail && <span className="stat-detail">{detail}</span>}
+    <div className="section-title">
+      <h2 className={tone ?? ""}>{title}</h2>
+      {note && <span className="label">{note}</span>}
     </div>
   );
 }
@@ -149,8 +175,4 @@ export function Loading({ label = "Loading" }: { label?: string }) {
       {label}…
     </div>
   );
-}
-
-export function SampleNote({ children }: { children: ReactNode }) {
-  return <span className="sample">{children}</span>;
 }

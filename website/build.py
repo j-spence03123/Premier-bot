@@ -6,15 +6,21 @@ the web server replaces them with opaque profile links before anything reaches a
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from typing import Any
 
+from graphics.match_card import play_tags
 from utils.formatting import parse_time
 from utils.rounds import round_ends
 from utils.statistics import _first_blood_counts, _first_death_counts, build_row
 from utils.stored_matches import parse_stored
 
 Row = dict[str, Any]
+# Bumped when the scoreboard document gains fields; stored documents below it are rebuilt from the bot's cache.
+DETAIL_VERSION = 2
+
+logger = logging.getLogger(__name__)
 
 
 def _team(value: Any) -> str:
@@ -59,6 +65,15 @@ def stored_match(item: dict[str, Any]) -> tuple[dict[str, Any], Row, str | None]
     return match, row, puuid
 
 
+def _team_tags(detail: dict[str, Any], team_id: str) -> dict[str, list[str]]:
+    """The bot's play tags for one team; none at all rather than a failed sync if the detail is unusual."""
+    try:
+        return play_tags(detail, team_id)
+    except Exception:
+        logger.warning("Couldn't work out play tags for a match", exc_info=True)
+        return {}
+
+
 def parse_detail(detail: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Row]] | None:
     """(match, scoreboard document, squad-format rows by PUUID) from a v4 match detail, or None if unusable.
 
@@ -75,6 +90,7 @@ def parse_detail(detail: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
     teams = []
     rows: dict[str, Row] = {}
     for team_id in ("Red", "Blue"):
+        tags = _team_tags(detail, team_id)
         record = team_records.get(team_id) or {}
         won_rounds = _int((record.get("rounds") or {}).get("won"))
         lost_rounds = _int((record.get("rounds") or {}).get("lost"))
@@ -90,6 +106,7 @@ def parse_detail(detail: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
                 "agent_id": row["agent_id"] or None, "tier": row["tier"] or None, "tier_name": row["tier_name"] or None,
                 "k": row["k"], "d": row["d"], "a": row["a"], "acs": row["acs"], "adr": row["adr"],
                 "hs": row["hs"] if shots else None, "fb": row["fb"], "fd": first_deaths.get(player.get("puuid"), 0),
+                "tags": tags.get(puuid or "", []),
             })
             if puuid:
                 won = record.get("won") if isinstance(record.get("won"), bool) else None
@@ -127,7 +144,7 @@ def parse_detail(detail: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
         "mode": queue.get("name") if isinstance(queue, dict) else None, "region": meta.get("region") or None,
         "red": red.get("rounds_won"), "blue": blue.get("rounds_won"),
     }
-    document = {"duration_ms": _int(meta.get("game_length_in_ms")), "teams": teams, "rounds": rounds}
+    document = {"version": DETAIL_VERSION, "duration_ms": _int(meta.get("game_length_in_ms")), "teams": teams, "rounds": rounds}
     return match, document, rows
 
 
@@ -172,8 +189,8 @@ def current_rank(data: Any, fetched_at: datetime) -> dict[str, Any] | None:
     tier = current.get("tier") or {}
     if not isinstance(tier, dict) or _int(tier.get("id")) is None:
         return None
-    peak = data.get("peak") if isinstance(data.get("peak"), dict) else {}
-    peak_tier = peak.get("tier") if isinstance(peak.get("tier"), dict) else {}
+    peak: dict[str, Any] = data["peak"] if isinstance(data.get("peak"), dict) else {}
+    peak_tier: dict[str, Any] = peak["tier"] if isinstance(peak.get("tier"), dict) else {}
     rank = {
         "tier": tier["id"], "tier_name": tier.get("name") or None, "rr": _int(current.get("rr")),
         "elo": _int(current.get("elo")), "last_change": _int(current.get("last_change")),

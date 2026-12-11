@@ -89,11 +89,12 @@ class SiteStore:
             db.close()
 
     # ---------- What the sync needs to know before fetching ----------
-    def sync_state(self) -> dict[str, Any]:
+    def sync_state(self, detail_version: int = 0) -> dict[str, Any]:
         """What's already stored, so a sync only fetches what's missing.
 
         ``known``: PUUID -> stored match IDs; ``detailed``: match IDs with a scoreboard; ``missing_detail``: matches
-        without one, newest first; ``ranked``: PUUID -> match IDs with an RR entry; ``backfilled``: PUUIDs.
+        without one, newest first; ``outdated_detail``: match IDs whose scoreboard predates ``detail_version``;
+        ``ranked``: PUUID -> match IDs with an RR entry; ``backfilled``: PUUIDs.
         """
         db = self._connect()
         try:
@@ -110,8 +111,11 @@ class SiteStore:
             for puuid, match_id in db.execute("SELECT puuid, match_id FROM rank_history"):
                 ranked.setdefault(puuid, set()).add(match_id)
             backfilled = {puuid for (puuid,) in db.execute("SELECT puuid FROM backfills")}
-            return {"known": known, "detailed": detailed, "missing_detail": missing, "ranked": ranked,
-                    "backfilled": backfilled}
+            outdated = [match_id for (match_id,) in db.execute(
+                "SELECT match_id FROM matches WHERE detail IS NOT NULL AND detail NOT LIKE ? ORDER BY started_at DESC",
+                (f'{{"version":{detail_version},%',))] if detail_version else []
+            return {"known": known, "detailed": detailed, "missing_detail": missing, "outdated_detail": outdated,
+                    "ranked": ranked, "backfilled": backfilled}
         finally:
             db.close()
 
@@ -198,6 +202,10 @@ class SiteStore:
                                (puuid, snapshot["synced_at"]))
 
         details = snapshot.get("details") or {}
+        listed = {match["match_id"] for match in snapshot.get("matches") or []}
+        for match_id, detail in details.items():
+            if match_id not in listed and detail:  # a stored scoreboard rebuilt in a newer format
+                db.execute("UPDATE matches SET detail = ? WHERE match_id = ?", (_dumps(detail), match_id))
         for match in snapshot.get("matches") or []:
             detail = details.get(match["match_id"])
             db.execute(

@@ -83,3 +83,48 @@ export function seasonLabel(season: string): string {
   const match = /^e(\d+)a(\d+)$/i.exec(season.trim());
   return match ? `Episode ${match[1]} Act ${match[2]}` : season;
 }
+
+/** "21:43" in the reader's own time zone. */
+export function clock(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+/** The reader's local calendar day, for grouping matches: "2026-12-09". */
+export function dayKey(iso: string): string {
+  const date = new Date(iso);
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+}
+
+/** "Dec 09, 2026" in the reader's locale. */
+export function dayLabel(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "2-digit", year: "numeric" });
+}
+
+/** Consecutive items grouped by the local day they started on, keeping their order. */
+export function byDay<T extends { started_at: string }>(items: T[]): { key: string; label: string; items: T[] }[] {
+  const groups: { key: string; label: string; items: T[] }[] = [];
+  for (const item of items) {
+    const key = dayKey(item.started_at);
+    const last = groups[groups.length - 1];
+    if (last && last.key === key) last.items.push(item);
+    else groups.push({ key, label: dayLabel(item.started_at), items: [item] });
+  }
+  return groups;
+}
+
+export function average(values: (number | null | undefined)[]): number | null {
+  const known = values.filter((value): value is number => typeof value === "number");
+  return known.length ? Math.round(known.reduce((total, value) => total + value, 0) / known.length) : null;
+}
+
+/** K/D as the bot's cards colour it: green from 1.1, red under 0.9. */
+export function kdTone(kills: number | null | undefined, deaths: number | null | undefined): "good" | "bad" | "" {
+  if (typeof kills !== "number" || typeof deaths !== "number") return "";
+  const ratio = kills / Math.max(deaths, 1);
+  return ratio >= 1.1 ? "good" : ratio < 0.9 ? "bad" : "";
+}
+
+/** The larger rank icon from valorant-api.com, for anything drawn bigger than a list icon. */
+export function largeIcon(url: string | null | undefined): string | null {
+  return url ? url.replace(/\/smallicon\.png$/, "/largeicon.png") : null;
+}

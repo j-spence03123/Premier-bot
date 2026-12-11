@@ -62,6 +62,11 @@ export interface SquadLine {
   result: Result;
   team: string | null;
   rr_change: number | null;
+  /** Scoreboard-only stats: null (or empty) when the match has no scoreboard yet. */
+  fb: number | null;
+  fd: number | null;
+  tags: string[];
+  lobby: number | null;
 }
 
 export interface MatchSummary {
@@ -74,6 +79,10 @@ export interface MatchSummary {
   score: Score | null;
   squad: SquadLine[];
   split: boolean;
+  duration_ms: number | null;
+  rounds: Round[];
+  /** The highest ACS in the lobby, which ACS bars are drawn against. */
+  top_acs: number | null;
 }
 
 export interface SquadForm {
@@ -84,8 +93,12 @@ export interface SquadForm {
   losses: number;
   other: number;
   streak: { result: Result; count: number } | null;
+  /** Newest first. */
+  results: Result[];
+  kd: number | null;
+  avg_adr: number | null;
   avg_acs: number | null;
-  top: { player: PlayerRef; acs: number; games: number } | null;
+  top: { player: PlayerRef; acs: number; games: number; agent: Agent | null } | null;
   top_map: { name: string; games: number };
 }
 
@@ -96,6 +109,7 @@ export interface RankChange {
   from: Tier | null;
   to: Tier | null;
   direction: "up" | "down";
+  match: { map: string; result: Result; score: Score | null } | null;
 }
 
 export interface Overview {
@@ -112,6 +126,8 @@ export interface AccountSummary {
   region: string | null;
   rank: Rank | null;
   last_played: string | null;
+  /** The last five results, newest first (players directory only). */
+  recent?: Result[];
 }
 
 export interface Member {
@@ -142,6 +158,7 @@ export interface HistoryMatch {
   rr_change: number | null;
   tier: Tier | null;
   has_detail: boolean;
+  rank_move: { direction: "up" | "down"; to: Tier | null } | null;
 }
 
 export interface PlayerForm {
@@ -195,6 +212,8 @@ export interface ScoreboardPlayer {
   hs: number | null;
   fb: number | null;
   fd: number | null;
+  tags: string[];
+  lobby: number | null;
   squad: PlayerRef | null;
   rr_change: number | null;
 }
@@ -217,9 +236,7 @@ export interface Round {
 
 export interface MatchDetail extends MatchSummary {
   region: string | null;
-  duration_ms: number | null;
   teams: Team[];
-  rounds: Round[];
 }
 
 export interface SessionInfo {

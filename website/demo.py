@@ -147,6 +147,11 @@ class DemoWorld:
             victim = rng.choice([p for p in players if p["team_id"] != winner])
             kills.append({"round": index, "time_in_round_in_ms": rng.randint(8000, 40000),
                           "killer": {"puuid": killer["puuid"]}, "victim": {"puuid": victim["puuid"]}})
+            if rng.random() < 0.12:  # now and then a multi-kill, so the 3K / 4K / ACE tags show up
+                others = [p for p in players if p["team_id"] != winner and p is not victim]
+                for extra in rng.sample(others, rng.choice((2, 2, 3, 4))):
+                    kills.append({"round": index, "time_in_round_in_ms": rng.randint(41000, 90000),
+                                  "killer": {"puuid": killer["puuid"]}, "victim": {"puuid": extra["puuid"]}})
         detail: dict[str, Any] = {
             "metadata": {"match_id": match_id, "started_at": started.isoformat().replace("+00:00", "Z"),
                          "map": {"id": MAPS[map_name], "name": map_name}, "game_length_in_ms": rounds_total * 105_000,

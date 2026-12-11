@@ -23,7 +23,7 @@ import discord
 from services.account_registry import account_puuid, iter_linked_accounts
 from services.discord_helpers import find_guild_members
 from services.errors import is_unexpected
-from services.match_history import cached_match_detail, match_detail_key
+from services.match_history import cached_match_detail, match_detail_key, peek_match_detail
 from services.matchfeed_cycle import MATCHFEED_CACHE_SECONDS
 from services.valorant_api import (
     RequestPacer,
@@ -34,7 +34,15 @@ from services.valorant_api import (
     stored_mmr_history_path,
 )
 from utils.riot_id import riot_key
-from website.build import asset_catalog, current_rank, parse_detail, rank_points_v1, rank_points_v2, stored_match
+from website.build import (
+    DETAIL_VERSION,
+    asset_catalog,
+    current_rank,
+    parse_detail,
+    rank_points_v1,
+    rank_points_v2,
+    stored_match,
+)
 from website.store import SiteStore
 
 if TYPE_CHECKING:
@@ -156,7 +164,7 @@ class SiteSync:
             members = await find_guild_members(guild, (uid for uid, _, _ in linked))
         except discord.HTTPException as exc:
             raise SyncFailed(f"Couldn't check the server member list: {exc}") from exc
-        state = await asyncio.get_running_loop().run_in_executor(None, self.store.sync_state)
+        state = await asyncio.get_running_loop().run_in_executor(None, self.store.sync_state, DETAIL_VERSION)
 
         ordered = sorted(members, key=lambda uid: (members[uid].display_name.casefold(), uid))
         snapshot: dict[str, Any] = {
@@ -207,6 +215,15 @@ class SiteSync:
             for puuid, row in rows.items():
                 if puuid in squad:
                     snapshot["rows"].append({"match_id": match_id, "puuid": puuid, "row": row})
+
+        # Scoreboards stored in an older format are rebuilt from match details the bot still has cached: no requests.
+        for match_id in state["outdated_detail"]:
+            if match_id in snapshot["details"]:
+                continue
+            cached = peek_match_detail(self.app.cache, match_id)
+            parsed = parse_detail(cached) if isinstance(cached, dict) else None
+            if parsed:
+                snapshot["details"][match_id] = parsed[1]
 
         for uid, account, smurf, position, region, data in collected:
             snapshot["accounts"].append({

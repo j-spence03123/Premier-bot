@@ -2,8 +2,8 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
 import { Problem } from "../components/Problem";
-import { Empty, Loading, RankBadge, SampleNote } from "../components/ui";
-import { plural, slotLabels, timeAgo } from "../format";
+import { Bar, Chips, Empty, Loading, RankIcon } from "../components/ui";
+import { largeIcon, plural, slotLabels, timeAgo } from "../format";
 import type { Member, Players as PlayersData } from "../types";
 
 export function Players() {
@@ -27,38 +27,31 @@ export function Players() {
 
   return (
     <div className={`page ${loading ? "refreshing" : ""}`}>
-      <header className="page-head">
+      <div className="page-title">
         <div>
-          <p className="eyebrow">Directory</p>
+          <div className="label">Directory{data.status.guild ? ` · ${data.status.guild}` : ""}</div>
           <h1>Players</h1>
         </div>
-        <SampleNote>
+        <span className="label">
           {plural(data.players.length, "member")} · {plural(accounts, "linked account")}
-          {data.status.guild ? ` · ${data.status.guild}` : ""}
-        </SampleNote>
-      </header>
+        </span>
+      </div>
 
       <div className="toolbar">
         <label className="search">
+          <span aria-hidden="true">⌕</span>
           <span className="sr-only">Search players</span>
-          <span aria-hidden="true" className="search-icon">⌕</span>
-          <input
-            type="search"
-            placeholder="Search by name or Riot ID"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            autoComplete="off"
-          />
+          <input type="search" placeholder="Search by name or Riot ID" value={query} onChange={(event) => setQuery(event.target.value)} autoComplete="off" />
         </label>
         {query && (
-          <span className="muted" role="status">
-            {plural(shown.length, "match", "matches")} for “{query}”
+          <span className="muted small" role="status">
+            {plural(shown.length, "player")} match “{query}”
           </span>
         )}
       </div>
 
       {shown.length ? (
-        <ul className="directory">
+        <ul className="grid">
           {shown.map((member) => (
             <MemberCard key={member.member} member={member} />
           ))}
@@ -77,53 +70,56 @@ function MemberCard({ member }: { member: Member }) {
   const labels = slotLabels(member.accounts);
   const account = member.accounts[index] ?? member.accounts[0];
   if (!account) return null;
-  const main = member.accounts[0];
+  const tier = account.rank?.tier ?? null;
+  const ranked = !!tier && tier.id >= 3;
+  const recent = account.recent ?? [];
 
   return (
-    <li className="member-card">
-      <div className="member-head">
-        <span className="monogram" aria-hidden="true">{member.display_name.slice(0, 1).toLocaleUpperCase()}</span>
-        <div>
-          <h2 className="member-name">{member.display_name}</h2>
-          <p className="muted small">Main · {main?.riot_id}</p>
+    <li className="pcard">
+      <div className="pcard-top">
+        <RankIcon tier={tier ? { ...tier, icon: largeIcon(tier.icon) } : null} />
+        <div className="who">
+          <h2>{member.display_name}</h2>
+          <span>{account.riot_id}</span>
         </div>
       </div>
       {member.accounts.length > 1 && (
-        <div className="segmented" role="tablist" aria-label={`${member.display_name}'s accounts`}>
+        <div className="seg" role="tablist" aria-label={`${member.display_name}'s accounts`}>
           {member.accounts.map((item, position) => (
-            <button
-              key={item.account}
-              type="button"
-              role="tab"
-              aria-selected={position === index}
-              className={position === index ? "selected" : ""}
-              onClick={() => setIndex(position)}
-            >
+            <button key={item.account} type="button" role="tab" aria-selected={position === index} className={position === index ? "on" : ""} onClick={() => setIndex(position)}>
               {labels[position]}
             </button>
           ))}
         </div>
       )}
-      <div className="member-account" role={member.accounts.length > 1 ? "tabpanel" : undefined}>
-        <p className="riot-id">
-          {account.riot_id}
-          {account.region && <span className="chip chip-quiet">{account.region.toUpperCase()}</span>}
-        </p>
-        <RankBadge tier={account.rank?.tier} rr={account.rank?.rr} />
-        <dl className="facts">
-          <div>
-            <dt>Last played</dt>
-            <dd>{account.last_played ? timeAgo(account.last_played) : "No stored matches"}</dd>
-          </div>
-          <div>
-            <dt>Peak</dt>
-            <dd>{account.rank?.peak?.name ?? "Unavailable"}</dd>
-          </div>
-        </dl>
-        <Link className="button button-block" to={`/players/${member.member}/${account.account}`}>
-          View {labels[index] === "Main" ? "profile" : `${labels[index]} profile`}
-        </Link>
+      <div>
+        <div className="rankline">
+          {tier ? <span>{tier.name ?? "Unknown rank"}</span> : <span className="muted unranked">Rank unavailable</span>}
+          {ranked && typeof account.rank?.rr === "number" && <span className="muted">{account.rank.rr} / 100 RR</span>}
+        </div>
+        <Bar value={ranked ? account.rank?.rr : 0} max={100} />
       </div>
+      <dl className="facts">
+        <div>
+          <dt className="label">Last {recent.length || 5}</dt>
+          <dd>{recent.length ? <Chips results={[...recent].reverse()} label={`Last ${recent.length} results, oldest first`} /> : <span className="muted">No games</span>}</dd>
+        </div>
+        <div>
+          <dt className="label">Last played</dt>
+          <dd>{account.last_played ? timeAgo(account.last_played) : "No stored matches"}</dd>
+        </div>
+        <div>
+          <dt className="label">Peak</dt>
+          <dd>{account.rank?.peak?.name ?? "Unavailable"}</dd>
+        </div>
+        <div>
+          <dt className="label">Region</dt>
+          <dd>{account.region ? account.region.toUpperCase() : "–"}</dd>
+        </div>
+      </dl>
+      <Link className="btn" to={`/players/${member.member}/${account.account}`}>
+        View {labels[index] === "Main" ? "profile" : `${labels[index]} profile`}
+      </Link>
     </li>
   );
 }

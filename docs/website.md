@@ -2,16 +2,20 @@
 
 A members-only website for the squad: the recent match feed, a player directory, player profiles with rank
 history and match history, and full match scoreboards. It is called **Clutchboard** by default
-(set `SITE_NAME` to rename it).
+(set `SITE_NAME` to rename it). It uses the look of the bot's own cards: the same colours, Roboto, map art,
+W/L chips and play tags.
 
-- **Overview**: recent competitive matches (a game several squad members played shows once, listing all of them),
-  recent rank changes and a summary of recent form.
+- **Overview**: squad form (last results, K/D, ACS, ADR, streak), the top performer, recent rank changes, and
+  recent competitive matches grouped by day. A game several squad members played shows once. Each match is a
+  compact row that opens into its match card (the newest starts open): map header, rounds by half, and each
+  squad player's row with their play tags, ACS and place in the lobby, K/D/A, HS% and first bloods/deaths.
 - **Players**: everyone in the Discord server with a linked account, the same people `/registeredusers` lists.
-  Shows main and smurf accounts with rank and when each last played.
-- **Player profile**: rank, RR, peak, recent form, a rank history chart and a filterable match history for the
-  selected account. Switching between a member's main and smurfs switches every stat.
-- **Match**: map, score, time, both teams' scoreboards and the round-by-round strip, with squad members
-  highlighted and linked to their profiles.
+  Shows main and smurf accounts with rank, last five results and when each last played.
+- **Player profile**: rank, RR, peak, stored record, last ten games, a rank history chart and a filterable match
+  history in the style of the player history card, with rank-ups marked. Switching between a member's main and
+  smurfs switches every stat.
+- **Match**: the match card for both teams, with every player's tags and stats, squad members linked to their
+  profiles.
 
 Every stat panel says how many games it covers and their date range, so a recent sample never reads as an
 all-time record.
@@ -43,6 +47,9 @@ all-time record.
 - **If a sync fails** (Discord or HenrikDev down, an unreadable `accounts.json`), the site keeps the last good
   data and shows a "last sync failed" notice with the time of the last update. Missing ranks, RR changes and
   scoreboards show as unavailable rather than as zeros.
+- **Play tags** (MVP, ENTRY, CLUTCH and the rest) are worked out by the same code that draws the bot's match
+  cards, when a scoreboard is stored. Scoreboards saved by an older version of the site are rebuilt with tags
+  from match details still in the bot's cache (no requests); older ones stay untagged.
 
 ## 1. Create the Discord OAuth2 settings
 
