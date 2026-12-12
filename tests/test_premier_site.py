@@ -126,6 +126,24 @@ def test_conference_labels_read_naturally():
     assert build.conference_label("") is None
 
 
+def test_teams_parse_from_both_henrikdev_shapes():
+    """v1 has the placement at the top; v2 nests it under current_season (as HenrikDev returns it)."""
+    v1 = {"id": "t", "name": "Night Shift", "tag": "NS", "stats": {"wins": 5, "losses": 2},
+          "placement": {"points": 550, "conference": "EU_WEST", "division": 13, "place": 4},
+          "member": [{"puuid": "P1", "name": "Ash", "tag": "NS"}]}
+    v2 = {"id": "t", "name": "Night Shift", "tag": "NS", "member": [{"puuid": "P1", "role": "OWNER"}],
+          "customization": {"image": "https://cdn.henrikdev.xyz/x.png", "primary": "bcbabf"},
+          "current_season": {"enrolled": True, "stats": {"wins": 5, "losses": 2},
+                             "placement": {"points": 550, "conference": "EU_WEST", "division": 13}}}
+    one, two = build.parse_team(v1), build.parse_team(v2)
+    for team in (one, two):
+        assert (team["division_name"], team["region"], team["points"], team["wins"], team["losses"]) == \
+            ("Advanced 3", "EU West", 550, 5, 2)
+    assert one["place"] == 4 and two["place"] is None
+    assert two["icon"]["url"].startswith("https://cdn.henrikdev.xyz/") and two["members"][0]["puuid"] == "p1"
+    assert build.parse_team({"status": 404}) is None
+
+
 def test_sides_swap_at_half_time_and_alternate_in_overtime():
     sides = [build.attacking_team(index, "Red") for index in range(28)]
     assert sides[:12] == ["Red"] * 12 and sides[12:24] == ["Blue"] * 12

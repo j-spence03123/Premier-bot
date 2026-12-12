@@ -89,8 +89,9 @@ def parse_team(data: Any) -> dict[str, Any] | None:
     """The configured Premier team from /v1/premier/{team} or /v2/premier/teams/..., or None when unusable."""
     if not isinstance(data, dict) or not (data.get("name") or data.get("id")):
         return None
-    placement = _dict(data.get("placement"))
-    stats = _dict(data.get("stats"))
+    season = _dict(data.get("current_season"))  # v2 nests this season's placement and record here
+    placement = _dict(data.get("placement")) or _dict(season.get("placement"))
+    stats = _dict(data.get("stats")) or _dict(season.get("stats"))
     members = []
     for member in data.get("member") or data.get("members") or []:
         if isinstance(member, dict) and (member.get("puuid") or member.get("name")):
@@ -105,7 +106,8 @@ def parse_team(data: Any) -> dict[str, Any] | None:
         "place": _int(placement.get("place")),
         "wins": _int(stats.get("wins")) if stats else _int(data.get("wins")),
         "losses": _int(stats.get("losses")) if stats else _int(data.get("losses")),
-        "icon": _icon(data.get("customization")), "members": members, "enrolled": bool(data.get("enrolled", True)),
+        "icon": _icon(data.get("customization")), "members": members,
+        "enrolled": bool(data.get("enrolled", season.get("enrolled", True))),
     }
 
 

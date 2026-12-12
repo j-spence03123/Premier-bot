@@ -55,9 +55,9 @@ async def scout_team(sync: SiteSync, name: str, tag: str, now: datetime) -> dict
 
     team_path = f"/valorant/v1/premier/{quote(name)}/{quote(tag)}"
     team_v2 = f"/valorant/v2/premier/teams/{region}/{quote(name)}/{quote(tag)}"
-    team_raw = await sync.get(team_v2, 86400, ttl=86400)
+    team_raw = await sync.get(team_path, 86400, ttl=86400)  # v1 first: v2 leaves out the standing
     if not isinstance(team_raw, dict):
-        team_raw = await sync.get(team_path, 86400, ttl=86400)
+        team_raw = await sync.get(team_v2, 86400, ttl=86400)
     team = parse_team(team_raw)
     if team is None:
         raise LookupError(f"No Premier team called {name}#{tag} was found")

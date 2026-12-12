@@ -71,9 +71,10 @@ class PremierSync:
         premier["seasons"] = parse_seasons(seasons) if isinstance(seasons, list) else None
         if paths is None:
             return premier
-        team_raw = await sync.get(paths[0], TEAM_MAX_AGE, ttl=TEAM_MAX_AGE)
+        # v1 first: it has the standing and members' names, which v2 leaves out.
+        team_raw = await sync.get(paths[1], TEAM_MAX_AGE, ttl=TEAM_MAX_AGE)
         if not isinstance(team_raw, dict):
-            team_raw = await sync.get(paths[1], TEAM_MAX_AGE, ttl=TEAM_MAX_AGE)
+            team_raw = await sync.get(paths[0], TEAM_MAX_AGE, ttl=TEAM_MAX_AGE)
         team = parse_team(team_raw) or stored.get("team")
         premier["team"] = parse_team(team_raw)
         history_raw = await sync.get(paths[1] + "/history", HISTORY_MAX_AGE, ttl=HISTORY_MAX_AGE)
