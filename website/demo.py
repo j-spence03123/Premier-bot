@@ -384,7 +384,7 @@ class _DemoGuild:
         return self.members.get(user_id)
 
     async def fetch_member(self, user_id: int) -> Any:
-        raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "Unknown Member")  # type: ignore[arg-type]
+        raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "Unknown Member")
 
 
 def demo_catalog() -> tuple[dict[str, Any], list[dict[str, Any]]]:

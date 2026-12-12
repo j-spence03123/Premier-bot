@@ -16,9 +16,10 @@ def test_recaps_are_kept_per_server_and_dropped_after_retention():
     assert set(store) == {"m1"} and set(store["m1"]["posts"]) == {"10", "20"}
     assert store["m1"]["posts"]["20"]["tone"] == "kind" and store["m1"]["posts"]["10"]["ai"] is True
 
-    # The website's own server wins; otherwise the latest post.
+    # Only the website's own server's recaps are published, never another server's.
     assert pick_recaps(store, "10") == {"m1": {"headline": "Close one", "body": "Text.", "ai": True}}
-    assert pick_recaps(store, "99")["m1"]["headline"] == "Other server"
+    assert pick_recaps(store, "20")["m1"]["headline"] == "Other server"
+    assert pick_recaps(store, "99") == {}
     assert pick_recaps({"bad": "entry", "m3": {"posts": {"1": {}}}}, "1") == {} and pick_recaps(None, "1") == {}
 
     record_recap(store, "m4", NOW + RETENTION, "10", {"headline": "Later", "body": "."}, "kind",

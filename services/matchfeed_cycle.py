@@ -6,7 +6,7 @@ import io
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 MATCHFEED_CACHE_SECONDS = 100
 SEEN_LIMIT = 1000  # match IDs remembered per feed
+RANK_CHANGE_RETRY = timedelta(hours=24)  # how long a rank change that couldn't be posted in a server is retried
 MENTIONS_ONLY_USERS = discord.AllowedMentions(users=True, roles=False, everyone=False)
 
 
@@ -47,7 +48,7 @@ class FeedPost:
     team_id: str
     players: list         # linked players on the posted team that are in this server, with is_smurf set
     team_players: list    # everyone on that team
-    result_word: str      # "won" or "lost"
+    result_word: str      # "won", "lost" or "drew"
     score: str            # e.g. "13-7"
     discord_names: dict   # riot key -> Discord display name
     squad_members: dict   # Discord user ID -> in-game name, for squad lore callbacks
@@ -71,6 +72,23 @@ class RankChange:
     def direction(self) -> str:
         return "up" if self.to_id > self.from_id else "down"
 
+    @classmethod
+    def from_saved(cls, saved: Any) -> RankChange | None:
+        """A change saved with ``asdict``, or None if the saved copy is unusable."""
+        if not isinstance(saved, dict):
+            return None
+        try:
+            return cls(**{field.name: saved[field.name] for field in fields(cls) if field.name in saved})
+        except TypeError:
+            return None
+
+
+class MemberLookupFailed(Exception):
+    """Discord couldn't say whether a linked user is in a server, so the caller should retry next poll."""
+
+
+_UNRESOLVED = object()  # a member lookup that failed this poll
+
 
 def linked_accounts(accounts: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Linked accounts by riot key: ``{"account", "user_ids", "is_smurf"}``, merging an account linked twice."""
@@ -93,9 +111,19 @@ def eligible_feeds(feeds: dict[str, Any], match_id: str, started: datetime) -> l
 
 
 def match_result(team_record: dict[str, Any]) -> tuple[str, str]:
-    """("won" or "lost", "13-7") for a team in a match detail's ``teams`` list."""
+    """("won", "lost" or "drew", "13-7") for a team in a match detail's ``teams`` list.
+
+    Like the match card, a team that didn't win with level round scores drew.
+    """
     rounds = team_record.get("rounds") or {}
-    return ("won" if team_record.get("won") else "lost"), f"{rounds.get('won', 0)}-{rounds.get('lost', 0)}"
+    won, lost = rounds.get("won", 0), rounds.get("lost", 0)
+    if team_record.get("won"):
+        word = "won"
+    elif "won" in rounds and "lost" in rounds and won == lost:
+        word = "drew"
+    else:
+        word = "lost"
+    return word, f"{won}-{lost}"
 
 
 def remember_last_post(feed: dict[str, Any], post: FeedPost, message: Any, card: dict[str, Any]) -> None:
@@ -109,6 +137,12 @@ def remember_last_post(feed: dict[str, Any], post: FeedPost, message: Any, card:
         "channel_id": channel_id if type(channel_id) is int else None,
         "message_id": message_id if type(message_id) is int else None,
     }
+
+
+def _change_id(saved: Any) -> tuple[Any, ...]:
+    """What makes a saved rank change the same announcement, so a change is never queued twice in a server."""
+    saved = saved if isinstance(saved, dict) else {}
+    return saved.get("riot_key"), saved.get("from_id"), saved.get("to_id")
 
 
 def match_map_name(detail: dict[str, Any]) -> str:
@@ -129,19 +163,23 @@ class MatchFeedCycle:
         self.pacer = pacer or RequestPacer()
         self.histories: dict[str, list] = {}       # riot key -> stored matches
         self.rank_histories: dict[str, list] = {}  # riot key -> MMR history
-        self._members: dict[tuple[int, str], Any] = {}  # (guild ID, user ID) -> member, or None if not in the server
+        # (guild ID, user ID) -> member, None if not in the server, or _UNRESOLVED if Discord couldn't say
+        self._members: dict[tuple[int, str], Any] = {}
+        self._rank_cards: dict[str, bytes | None] = {}  # saved rank change -> its card, or None if it didn't render
 
     async def run(self) -> None:
         candidates = await self.collect_candidates()
         for match_id, candidate in sorted(candidates.items(), key=lambda item: item[1]["started"]):
             await self.process_match(match_id, candidate)
         # Rank checks come after the match posts so a rank-up card never arrives before its match.
+        now = datetime.now(timezone.utc)
         changes, updates = await self.check_ranks()
-        for change in changes:
-            await self.post_rank_change(change)
+        # Queue the changes in every server before saving the new ranks, so a crash can't lose an announcement.
+        self.queue_rank_changes(changes, now)
         if updates:
             self.rank_states.update(updates)
             self.app.state.save_rank_states(self.rank_states)
+        await self.post_pending_rank_changes(now)
 
     # ---------- API ----------
     async def fetch(self, path: str, **params: Any) -> Any:
@@ -225,7 +263,8 @@ class MatchFeedCycle:
                          team_groups: dict[str, dict[str, Any]]) -> FeedPost | None:
         """What to post in one server, or None. Marks the match seen when the server has nobody in it.
 
-        Returns None without marking it seen when the server or channel can't be reached, so it is retried.
+        Returns None without marking it seen when the server, channel or any player's membership can't be
+        resolved, so it is retried next poll.
         """
         if not team_groups:
             self.mark_seen(guild_key, feed, match_id)
@@ -238,30 +277,32 @@ class MatchFeedCycle:
             return None
 
         teams = []
-        for team_id, group in team_groups.items():
-            mentions: list[str] = []
-            member_ids: dict[str, str] = {}
-            discord_names: dict[str, str] = {}
-            for key in group["account_keys"]:
-                for user_id in sorted(self.linked[key]["user_ids"]):
-                    member = await self.guild_member(guild, user_id)
-                    if not member:
-                        continue
-                    member_ids.setdefault(key, user_id)
-                    mentions.append(user_id)
-                    display_name = getattr(member, "display_name", None)
-                    if display_name:
-                        discord_names.setdefault(key, display_name)
-            if member_ids:
-                teams.append((team_id, group, list(dict.fromkeys(mentions)), member_ids, discord_names))
+        try:
+            for team_id, group in team_groups.items():
+                mentions: list[str] = []
+                member_ids: dict[str, str] = {}
+                discord_names: dict[str, str] = {}
+                for key in group["account_keys"]:
+                    for user_id in sorted(self.linked[key]["user_ids"]):
+                        member = await self.guild_member(guild, user_id)
+                        if not member:
+                            continue
+                        member_ids.setdefault(key, user_id)
+                        mentions.append(user_id)
+                        display_name = getattr(member, "display_name", None)
+                        if display_name:
+                            discord_names.setdefault(key, display_name)
+                if member_ids:
+                    teams.append((team_id, group, list(dict.fromkeys(mentions)), member_ids, discord_names))
+        except MemberLookupFailed:
+            return None  # posting now could leave someone out, or skip the match for good
         if not teams:
             self.mark_seen(guild_key, feed, match_id)
             return None
 
         team_records = {str(team.get("team_id")): team for team in detail.get("teams", [])}
         # When the server has players on both teams, post for the side with more of them, then the winners.
-        teams.sort(key=lambda team: (len(team[1]["account_keys"]), bool(team_records.get(team[0], {}).get("won"))),
-                   reverse=True)
+        teams.sort(key=lambda team: (len(team[3]), bool(team_records.get(team[0], {}).get("won"))), reverse=True)
         team_id, group, mentions, member_ids, discord_names = teams[0]
         result_word, score = match_result(team_records.get(team_id, {}))
         players, squad_members = [], {}
@@ -387,35 +428,87 @@ class MatchFeedCycle:
             count, act_record = count_rank_entry(act_record, history, change.to_id)
         return rank_card_context(match_text, count, change.to_name), act_record
 
-    async def post_rank_change(self, change: RankChange) -> None:
-        try:
-            card = await self.app.images.rank_change_image(
-                change.name, change.from_id, change.from_name, change.to_id, change.to_name, change.direction,
-                change.from_rr, change.to_rr, change.rr_change, context=change.context,
-            )
-            image = card.fp.getvalue()
-        except Exception as exc:
-            logger.warning("Could not render rank change card for %s: %s", change.name, exc, exc_info=is_unexpected(exc))
-            return
-        verb = "ranked up" if change.direction == "up" else "deranked"
+    def queue_rank_changes(self, changes: list[RankChange], now: datetime) -> None:
+        """Add each change to every server's pending rank changes, which are kept until that server gets it."""
         for guild_key, feed in self.feeds.items():
-            guild = self.client.get_guild(int(guild_key))
-            if guild is None:
+            pending = list(feed.get("pending_rank_changes") or [])
+            queued = {_change_id(entry.get("change")) for entry in pending if isinstance(entry, dict)}
+            added = False
+            for change in changes:
+                saved = asdict(change)
+                if _change_id(saved) not in queued:
+                    pending.append({"change": saved, "detected_at": now.isoformat()})
+                    added = True
+            if added:
+                feed["pending_rank_changes"] = pending
+                self.app.state.save_matchfeed_progress(self.feeds, guild_key)
+
+    async def post_pending_rank_changes(self, now: datetime) -> None:
+        """Try each server's pending rank changes, keeping those that couldn't be delivered for the next poll."""
+        for guild_key, feed in self.feeds.items():
+            pending = feed.get("pending_rank_changes")
+            if not pending:
                 continue
+            remaining = []
+            for entry in pending:
+                change = RankChange.from_saved(entry.get("change")) if isinstance(entry, dict) else None
+                detected = parse_time(entry.get("detected_at")) if isinstance(entry, dict) else None
+                if change is None or not isinstance(detected, datetime) or detected.tzinfo is None:
+                    continue
+                if now - detected > RANK_CHANGE_RETRY:
+                    logger.warning("Gave up posting the rank change for %s in guild %s", change.name, guild_key)
+                    continue
+                if not await self.deliver_rank_change(guild_key, feed, change):
+                    remaining.append(entry)
+            if remaining != pending:
+                feed["pending_rank_changes"] = remaining
+                self.app.state.save_matchfeed_progress(self.feeds, guild_key)
+
+    async def deliver_rank_change(self, guild_key: str, feed: dict[str, Any], change: RankChange) -> bool:
+        """Post a rank change in one server. True once it is done with there: posted, or the player isn't a
+        member. False when it should be retried: the server, a member, the card or the channel was unavailable."""
+        guild = self.client.get_guild(int(guild_key))
+        if guild is None:
+            return False
+        try:
             users = [user_id for user_id in change.user_ids if await self.guild_member(guild, user_id)]
-            if not users:
-                continue
-            channel = await self.feed_channel(guild_key, feed)
-            if channel is None:
-                continue
+        except MemberLookupFailed:
+            return False
+        if not users:
+            return True
+        image = await self.rank_change_card(change)
+        if image is None:
+            return False
+        channel = await self.feed_channel(guild_key, feed)
+        if channel is None:
+            return False
+        verb = "ranked up" if change.direction == "up" else "deranked"
+        try:
+            await channel.send(
+                content=" ".join(f"<@{user_id}>" for user_id in users) + f" {verb}!",
+                file=discord.File(io.BytesIO(image), filename="rank-change.png"),
+                allowed_mentions=MENTIONS_ONLY_USERS,
+            )
+        except discord.HTTPException as exc:
+            logger.warning("Could not post rank change for %s in guild %s: %s", change.name, guild_key, exc)
+            return False
+        return True
+
+    async def rank_change_card(self, change: RankChange) -> bytes | None:
+        """The change's card, rendered once per poll however many servers post it; None if it can't be drawn."""
+        key = json.dumps(asdict(change), sort_keys=True)
+        if key not in self._rank_cards:
             try:
-                await channel.send(
-                    content=" ".join(f"<@{user_id}>" for user_id in users) + f" {verb}!",
-                    file=discord.File(io.BytesIO(image), filename="rank-change.png"),
-                    allowed_mentions=MENTIONS_ONLY_USERS,
+                card = await self.app.images.rank_change_image(
+                    change.name, change.from_id, change.from_name, change.to_id, change.to_name, change.direction,
+                    change.from_rr, change.to_rr, change.rr_change, context=change.context,
                 )
-            except discord.HTTPException as exc:
-                logger.warning("Could not post rank change for %s in guild %s: %s", change.name, guild_key, exc)
+                self._rank_cards[key] = card.fp.getvalue()
+            except Exception as exc:
+                logger.warning("Could not render rank change card for %s: %s", change.name, exc,
+                               exc_info=is_unexpected(exc))
+                self._rank_cards[key] = None
+        return self._rank_cards[key]
 
     # ---------- Discord and feed state ----------
     async def feed_channel(self, guild_key: str, feed: dict[str, Any]) -> Any:
@@ -426,7 +519,11 @@ class MatchFeedCycle:
             return None
 
     async def guild_member(self, guild: Any, user_id: str) -> Any:
-        """The server member for a linked user, or None if they aren't in that server."""
+        """The server member for a linked user, or None when Discord confirms they aren't in that server.
+
+        Raises MemberLookupFailed when Discord can't be asked, so an outage is never taken for the user having
+        left. The failure holds for the rest of this poll; the next poll asks again.
+        """
         cache_key = (guild.id, user_id)
         if cache_key not in self._members:
             member = guild.get_member(int(user_id))
@@ -437,9 +534,12 @@ class MatchFeedCycle:
                     member = None
                 except discord.HTTPException as exc:
                     logger.warning("Could not resolve match feed member %s in %s: %s", user_id, guild.id, exc)
-                    member = None
+                    member = _UNRESOLVED
             self._members[cache_key] = member
-        return self._members[cache_key]
+        member = self._members[cache_key]
+        if member is _UNRESOLVED:
+            raise MemberLookupFailed(user_id)
+        return member
 
     def mark_seen(self, guild_key: str, feed: dict[str, Any], match_id: str) -> None:
         feed["seen"] = (list(feed.get("seen", [])) + [str(match_id)])[-SEEN_LIMIT:]

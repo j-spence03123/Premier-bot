@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -62,6 +62,11 @@ def test_match_result_reads_the_team_record():
     assert match_result({}) == ("lost", "0-0")
 
 
+def test_level_round_scores_are_a_draw_like_on_the_card():
+    assert match_result({"won": False, "rounds": {"won": 12, "lost": 12}}) == ("drew", "12-12")
+    assert match_result({"rounds": {"won": 0}}) == ("lost", "0-0")  # a missing score isn't taken for a draw
+
+
 def test_rank_change_direction():
     change = RankChange("a#eu", ["1"], "A", 15, "Plat 1", 14, "Gold 3", 10, 80, -18)
     assert change.direction == "down"
@@ -118,6 +123,46 @@ async def test_build_post_picks_the_side_with_more_linked_players():
     assert len(post.team_players) == 3 and sorted(post.mentions) == ["2", "3"]
     assert post.squad_members == {"2": "Bob", "3": "Cat"}
     cycle.app.state.save_matchfeed_progress.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_build_post_counts_only_the_players_in_this_server_when_picking_a_side():
+    # Blue has more linked players overall, but only Bob of them is in this server, level with Alice on Red.
+    accounts = {"1": {"name": "Alice", "tag": "EU"}, "2": {"name": "Bob", "tag": "EU"}, "3": {"name": "Cat", "tag": "EU"},
+                "4": {"name": "Dan", "tag": "EU"}}
+    members = {1: SimpleNamespace(display_name="Al"), 2: SimpleNamespace(display_name="Bo")}
+    guild = SimpleNamespace(id=1, get_member=members.get,
+                            fetch_member=AsyncMock(side_effect=discord.NotFound(Mock(status=404), "gone")))
+    cycle = make_cycle(accounts=accounts, guild=guild)
+    players = [player("Alice", "Red"), player("Bob", "Blue"), player("Cat", "Blue"), player("Dan", "Blue")]
+    detail = {"players": players, "teams": [{"team_id": "Red", "won": True, "rounds": {"won": 13, "lost": 9}},
+                                            {"team_id": "Blue", "won": False, "rounds": {"won": 9, "lost": 13}}]}
+    post = await cycle.build_post("1", cycle.feeds["1"], "m1", detail,
+                                  matchfeed_cycle.group_registered_players(players, cycle.linked))
+    assert post.team_id == "Red" and post.mentions == ["1"]
+
+
+@pytest.mark.asyncio
+async def test_build_post_retries_next_poll_when_discord_cannot_say_who_is_in_the_server():
+    outage = discord.HTTPException(Mock(status=503), "unavailable")
+    guild = SimpleNamespace(id=1, get_member=Mock(return_value=None), fetch_member=AsyncMock(side_effect=outage))
+    cycle = make_cycle(guild=guild)
+    players = [player("Alice", "Red")]
+    groups = matchfeed_cycle.group_registered_players(players, cycle.linked)
+    feed = cycle.feeds["1"]
+
+    assert await cycle.build_post("1", feed, "m1", {"players": players}, groups) is None
+    assert "seen" not in feed
+    cycle.app.state.save_matchfeed_progress.assert_not_called()
+    # The failure is remembered for the rest of the poll rather than asked again.
+    assert await cycle.build_post("1", feed, "m1", {"players": players}, groups) is None
+    guild.fetch_member.assert_awaited_once()
+
+    # Next poll Discord answers, and the match is posted.
+    guild.fetch_member = AsyncMock(return_value=SimpleNamespace(display_name="Al"))
+    cycle = make_cycle(guild=guild, feeds={"1": feed})
+    post = await cycle.build_post("1", feed, "m1", {"players": players}, groups)
+    assert post is not None and post.mentions == ["1"]
 
 
 @pytest.mark.asyncio
@@ -249,3 +294,80 @@ async def test_a_derank_is_posted_to_servers_with_the_player():
     assert channel.send.await_args.kwargs["content"] == "<@1> deranked!"
     cycle.app.state.save_rank_states.assert_called_once()
     assert cycle.rank_states["alice#eu"]["tier_id"] == 11
+
+
+def rank_api(tier_id, tier_name):
+    async def api(path, ttl, **params):
+        if "stored-matches" in path:
+            return []
+        return {"current": {"tier": {"id": tier_id, "name": tier_name}, "rr": 80, "last_change": -20}}
+    return api
+
+
+@pytest.mark.asyncio
+async def test_a_rank_change_stays_pending_in_a_server_until_it_is_delivered_there():
+    feeds = {"1": {"channel_id": 2, "started_at": "2026-11-01T00:00:00Z"},
+             "2": {"channel_id": 3, "started_at": "2026-11-01T00:00:00Z"}}
+    cycle = make_cycle(rank_states={"alice#eu": {"tier_id": 12, "tier_name": "Gold 1", "rr": 5}}, feeds=feeds,
+                       api=rank_api(11, "Silver 3"))
+    cycle.app.images.rank_change_image.return_value = SimpleNamespace(fp=BytesIO(b"rank"))
+    working = SimpleNamespace(send=AsyncMock())
+    broken = SimpleNamespace(send=AsyncMock(side_effect=discord.HTTPException(Mock(status=500), "boom")))
+    cycle.client.get_channel.side_effect = {2: working, 3: broken}.get
+
+    await cycle.run()
+
+    working.send.assert_awaited_once()
+    cycle.app.images.rank_change_image.assert_awaited_once()  # one render for both servers
+    assert feeds["1"]["pending_rank_changes"] == []
+    assert [entry["change"]["to_name"] for entry in feeds["2"]["pending_rank_changes"]] == ["Silver 3"]
+    assert cycle.rank_states["alice#eu"]["tier_id"] == 11  # the rank still moves on
+
+    # Next poll the rank hasn't changed again, so only server 2's pending announcement goes out.
+    rank_states = cycle.rank_states
+    cycle = make_cycle(rank_states=rank_states, feeds=feeds, api=rank_api(11, "Silver 3"))
+    cycle.app.images.rank_change_image.return_value = SimpleNamespace(fp=BytesIO(b"rank"))
+    fixed = SimpleNamespace(send=AsyncMock())
+    cycle.client.get_channel.side_effect = {2: working, 3: fixed}.get
+    await cycle.run()
+    working.send.assert_awaited_once()
+    assert fixed.send.await_args.kwargs["content"] == "<@1> deranked!"
+    assert feeds["2"]["pending_rank_changes"] == []
+    cycle.app.state.save_matchfeed_progress.assert_called_with(feeds, "2")
+
+
+@pytest.mark.asyncio
+async def test_pending_rank_changes_wait_out_outages_and_drop_for_players_who_left():
+    change = RankChange("alice#eu", ["1"], "Alice", 12, "Gold 1", 13, "Gold 2", 90, 10, 20)
+    now = STARTED + timedelta(hours=1)
+    entry = {"change": matchfeed_cycle.asdict(change), "detected_at": STARTED.isoformat()}
+
+    async def pending_after(guild=None, *, client_guild=True, render=None, at=now):
+        cycle = make_cycle(guild=guild, feeds={"1": {"channel_id": 2, "pending_rank_changes": [dict(entry)]}})
+        if not client_guild:
+            cycle.client.get_guild.return_value = None
+        cycle.app.images.rank_change_image.side_effect = render
+        cycle.app.images.rank_change_image.return_value = SimpleNamespace(fp=BytesIO(b"rank"))
+        await cycle.post_pending_rank_changes(at)
+        return cycle.feeds["1"]["pending_rank_changes"]
+
+    outage = discord.HTTPException(Mock(status=503), "unavailable")
+    unreachable = SimpleNamespace(id=1, get_member=Mock(return_value=None), fetch_member=AsyncMock(side_effect=outage))
+    left = SimpleNamespace(id=1, get_member=Mock(return_value=None),
+                           fetch_member=AsyncMock(side_effect=discord.NotFound(Mock(status=404), "gone")))
+    assert len(await pending_after(unreachable)) == 1        # Discord couldn't say: retried
+    assert len(await pending_after(client_guild=False)) == 1  # the server isn't available: retried
+    assert len(await pending_after(render=RuntimeError("no font"))) == 1  # the card didn't render: retried
+    assert await pending_after(left) == []                     # confirmed gone: nothing to announce there
+    assert await pending_after(unreachable, at=STARTED + matchfeed_cycle.RANK_CHANGE_RETRY + timedelta(minutes=1)) == []
+    assert await pending_after() == []                         # delivered
+
+
+def test_a_rank_change_is_queued_once_per_server_and_bad_saved_copies_are_ignored():
+    change = RankChange("alice#eu", ["1"], "Alice", 12, "Gold 1", 13, "Gold 2", 90, 10, 20)
+    cycle = make_cycle()
+    cycle.queue_rank_changes([change], STARTED)
+    cycle.queue_rank_changes([change], STARTED)  # e.g. found again after a crash before the rank was saved
+    assert len(cycle.feeds["1"]["pending_rank_changes"]) == 1
+    assert RankChange.from_saved(matchfeed_cycle.asdict(change)) == change
+    assert RankChange.from_saved({"riot_key": "a#eu"}) is None and RankChange.from_saved("junk") is None

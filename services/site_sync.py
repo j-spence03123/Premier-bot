@@ -343,7 +343,7 @@ class SiteSync:
         return ("more" if len(items) >= BACKFILL_SIZE else "end"), items
 
     def recaps(self) -> dict[str, dict[str, Any]]:
-        """The match feed's saved recaps, this server's where it posted one; none rather than a failed sync."""
+        """The match feed's saved recaps that this server posted; none rather than a failed sync."""
         try:
             return pick_recaps(self.app.state.load_recaps(), self.guild_id)
         except Exception as exc:

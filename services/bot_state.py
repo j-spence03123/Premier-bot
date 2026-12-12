@@ -63,7 +63,7 @@ class BotState:
         self._write(self.settings.matchfeeds_file, value)
 
     def save_matchfeed_progress(self, snapshot: State, guild_key: str) -> bool:
-        """Save a feed's seen matches and counts without replacing newer admin settings."""
+        """Save a feed's seen matches, counts and pending rank changes without replacing newer admin settings."""
         updated = snapshot.get(guild_key)
         latest = self.load_matchfeeds()
         current = latest.get(guild_key)
@@ -76,6 +76,10 @@ class BotState:
             current["match_counts"] = updated["match_counts"]
         if "last_post" in updated:
             current["last_post"] = updated["last_post"]
+        if "pending_rank_changes" in updated:
+            current["pending_rank_changes"] = list(updated["pending_rank_changes"])
+            if not current["pending_rank_changes"]:
+                del current["pending_rank_changes"]
         self.save_matchfeeds(latest)
         return True
 

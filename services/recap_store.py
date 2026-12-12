@@ -38,16 +38,19 @@ def _recent(started: Any, cutoff: datetime) -> bool:
 
 
 def pick_recaps(store: Any, guild_key: str) -> dict[str, dict[str, Any]]:
-    """``{match_id: {"headline", "body", "ai"}}``: this server's recap of each match, else the latest one posted."""
+    """``{match_id: {"headline", "body", "ai"}}``: this server's recap of each match it posted one for.
+
+    Only ``guild_key``'s own recaps are picked: another server's recap uses that server's names and tone, so a match
+    this server didn't post a recap for goes without one.
+    """
     picked: dict[str, dict[str, Any]] = {}
     for match_id, entry in (store if isinstance(store, dict) else {}).items():
         posts = entry.get("posts") if isinstance(entry, dict) else None
         if not isinstance(posts, dict):
             continue
-        usable = {key: post for key, post in posts.items() if isinstance(post, dict) and (post.get("headline") or post.get("body"))}
-        if not usable:
+        post = posts.get(str(guild_key))
+        if not isinstance(post, dict) or not (post.get("headline") or post.get("body")):
             continue
-        post = usable.get(str(guild_key)) or max(usable.values(), key=lambda item: str(item.get("posted_at") or ""))
         picked[str(match_id)] = {"headline": post.get("headline") or "", "body": post.get("body") or "",
                                  "ai": bool(post.get("ai"))}
     return picked
