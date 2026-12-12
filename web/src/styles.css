@@ -1106,7 +1106,6 @@ a.pname:hover {
 }
 .recap-body {
   margin: 0;
-  max-width: 78ch;
   color: var(--body);
   font-size: 15px;
   line-height: 1.55;
