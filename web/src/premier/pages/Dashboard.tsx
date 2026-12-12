@@ -43,14 +43,14 @@ function DashboardView({ data }: { data: DashboardData }) {
             </p>
           </div>
         </div>
-        {qual && (
+        {qual && qual.points != null && qual.required != null && (
           <div className="qual" aria-label="Playoff qualification">
             <div className="qual-top">
               <span className="label">Premier points</span>
               <b className="num qual-points">{qual.points}<span className="dim">/{qual.required}</span></b>
             </div>
             <span className="qual-bar" role="progressbar" aria-valuemin={0} aria-valuemax={qual.required} aria-valuenow={qual.points} aria-label="Points towards playoffs">
-              <span style={{ width: `${qual.progress}%` }} className={qual.qualified ? "done" : ""} />
+              <span style={{ width: `${qual.progress ?? 0}%` }} className={qual.qualified ? "done" : ""} />
             </span>
             <span className="small">
               {qual.qualified ? (

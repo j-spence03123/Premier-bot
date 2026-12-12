@@ -140,7 +140,7 @@ export interface Dashboard {
   stage: Stage | null;
   record: Record;
   points: number | null;
-  qualification: { points: number; required: number; needed: number; progress: number; qualified: boolean } | null;
+  qualification: { points: number | null; required: number | null; needed: number | null; progress: number | null; qualified: boolean } | null;
   hero: { map: MapArt | null; week: string | null } | null;
   recent: MatchRow[];
   next: { week: WeekRef; window: Window } | null;
