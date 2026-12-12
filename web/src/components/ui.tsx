@@ -4,10 +4,10 @@ import { tagStyle } from "../tags";
 import type { Agent, PlayerRef, Result, Tier } from "../types";
 
 /** An image that quietly falls back to `fallback` when it can't load (offline, or art not in the catalogue). */
-export function Img({ src, alt, className, fallback }: { src: string | null | undefined; alt: string; className?: string; fallback?: ReactNode }) {
+export function Img({ src, alt, className, fallback, style }: { src: string | null | undefined; alt: string; className?: string; fallback?: ReactNode; style?: CSSProperties }) {
   const [failed, setFailed] = useState(false);
   if (!src || failed) return <>{fallback ?? null}</>;
-  return <img src={src} alt={alt} className={className} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+  return <img src={src} alt={alt} className={className} style={style} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
 
 export function resultKind(result: Result): "w" | "l" | "n" {

@@ -62,7 +62,7 @@ export function TeamBadge({ team, size = 40, className = "" }: { team: TeamBadge
     </span>
   );
   if (!team?.icon?.url) return monogram;
-  return <Img src={team.icon.url} alt={label} className={`team-badge team-badge-img ${className}`} fallback={monogram} />;
+  return <Img src={team.icon.url} alt={label} className={`team-badge team-badge-img ${className}`} style={{ width: size, height: size }} fallback={monogram} />;
 }
 
 /** Wide map art with the page's dark gradient over it. Falls back to a plain panel when the art can't load. */

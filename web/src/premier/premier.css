@@ -381,6 +381,8 @@
   overflow: hidden;
 }
 .team-badge-img {
+  display: block;
+  max-width: none;
   object-fit: cover;
   background: var(--tile);
 }
