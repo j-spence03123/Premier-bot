@@ -107,27 +107,63 @@ async def register_account(ctx, interaction, target, riot_id, region, *, smurf=F
     msg += '\nNow /rank and /player work without typing your name.' if is_self else '\nThey can now use /rank and /player without typing their name.'
     await interaction.followup.send(msg)
 
-async def unregister(ctx, interaction, riot_id=""):
-    accounts = ctx.state.load_accounts()
-    user_id = str(interaction.user.id)
+def _unlink(accounts, user_id, riot_id):
+    """Remove one smurf (by Riot ID) or the whole registration. Returns what was removed, or None if nothing matched:
+    "smurf", "all" (main and smurfs) or "main" (a main without smurfs)."""
     main = accounts.get(user_id)
     if main is None:
-        return await interaction.response.send_message("You don't have an account registered.", ephemeral=True)
+        return None
     if riot_id.strip():
         target = riot_id.strip().casefold()
         smurfs = main.get("smurfs", [])
         remaining = [account for account in smurfs if riot_key(account) != target]
         if len(remaining) == len(smurfs):
-            return await interaction.response.send_message(
-                "That Riot ID isn't one of your registered smurfs. Use /accounts to check.", ephemeral=True,
-            )
+            return None
         accounts[user_id] = {**main, "smurfs": remaining}
-        message = 'Your smurf was unlinked.'
-    else:
-        accounts.pop(user_id)
-        message = 'Your main account and registered smurfs were unlinked.' if main.get("smurfs") else 'Your account was unlinked.'
+        return "smurf"
+    accounts.pop(user_id)
+    return "all" if main.get("smurfs") else "main"
+
+
+async def unregister(ctx, interaction, riot_id=""):
+    accounts = ctx.state.load_accounts()
+    user_id = str(interaction.user.id)
+    if user_id not in accounts:
+        return await interaction.response.send_message("You don't have an account registered.", ephemeral=True)
+    removed = _unlink(accounts, user_id, riot_id)
+    if removed is None:
+        return await interaction.response.send_message(
+            "That Riot ID isn't one of your registered smurfs. Use /accounts to check.", ephemeral=True,
+        )
     ctx.state.save_accounts(accounts)
+    message = {"smurf": "Your smurf was unlinked.", "all": "Your main account and registered smurfs were unlinked.",
+               "main": "Your account was unlinked."}[removed]
     await interaction.response.send_message(message, ephemeral=True)
+
+
+async def deregister(ctx, interaction, member, riot_id=""):
+    """Administrators: unlink another user's accounts, or one of their smurfs."""
+    if not interaction.guild or not interaction.permissions.administrator:
+        return await interaction.response.send_message('Only server administrators can use this command.', ephemeral=True)
+    accounts = ctx.state.load_accounts()
+    user_id = str(member.id)
+    mention = f"<@{member.id}>"
+    if user_id not in accounts:
+        return await interaction.response.send_message(f"{mention} doesn't have an account registered.", ephemeral=True,
+                                                       allowed_mentions=discord.AllowedMentions.none())
+    smurf = riot_id.strip()
+    removed = _unlink(accounts, user_id, riot_id)
+    if removed is None:
+        return await interaction.response.send_message(
+            f"{smurf} isn't one of {mention}'s registered smurfs. Use /registeredusers to check.", ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    ctx.state.save_accounts(accounts)
+    message = {"smurf": f"Unlinked the smurf {smurf} from {mention}.",
+               "all": f"Unlinked {mention}'s main account and registered smurfs.",
+               "main": f"Unlinked {mention}'s account."}[removed]
+    logger.info("%s deregistered %s (%s)", interaction.user.id, member.id, smurf or "all accounts")
+    await interaction.response.send_message(message, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 async def accounts_cmd(ctx, interaction):
     accounts = ctx.state.load_accounts()

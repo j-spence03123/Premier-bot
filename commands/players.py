@@ -43,6 +43,14 @@ class PlayersCog(commands.Cog):
     async def unregister(self, interaction: discord.Interaction, riot_id: str=''):
         return await player_handlers.unregister(self.runtime, interaction, riot_id)
 
+    @app_commands.command(name='deregister', description="Unlink a member's VALORANT accounts or one of their smurfs (administrators only)")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.guild_only()
+    @app_commands.describe(member='Member to unlink (anyone, even if they have left the server)',
+                           riot_id='Riot ID of one smurf to remove (leave blank to unlink all their accounts)')
+    async def deregister(self, interaction: discord.Interaction, member: discord.User, riot_id: str=''):
+        return await player_handlers.deregister(self.runtime, interaction, member, riot_id)
+
     @app_commands.command(name='accounts', description='Show registered Valorant accounts')
     async def accounts_cmd(self, interaction: discord.Interaction):
         return await player_handlers.accounts_cmd(self.runtime, interaction)

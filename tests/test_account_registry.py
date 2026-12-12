@@ -167,3 +167,52 @@ async def test_registeredusers_groups_accounts_and_excludes_other_servers():
     assert "Elsewhere" not in call.args[0]
     assert call.kwargs["ephemeral"] is True
     assert call.kwargs["allowed_mentions"].users is False
+
+
+@pytest.mark.asyncio
+async def test_administrators_can_deregister_someone_elses_accounts():
+    accounts = {
+        "7": {"name": "Main", "tag": "EU", "smurfs": [{"name": "Alt", "tag": "EU"}, {"name": "Other", "tag": "EU"}]},
+        "8": {"name": "Solo", "tag": "EU"},
+    }
+    save = Mock()
+
+    def interaction(admin=True, guild=True):
+        return SimpleNamespace(user=SimpleNamespace(id=1), guild=object() if guild else None,
+                               permissions=SimpleNamespace(administrator=admin),
+                               response=SimpleNamespace(send_message=AsyncMock()))
+
+    async def deregister(member_id, riot_id="", **kwargs):
+        ask = interaction(**kwargs)
+        await player_handlers.deregister(context(accounts, save), ask, SimpleNamespace(id=member_id), riot_id)
+        call = ask.response.send_message.await_args
+        assert call.kwargs["ephemeral"] is True
+        return call.args[0]
+
+    assert "Only server administrators" in await deregister(7, admin=False)
+    assert "Only server administrators" in await deregister(7, guild=False)
+    save.assert_not_called()
+
+    assert await deregister(9) == "<@9> doesn't have an account registered."
+    assert "isn't one of <@7>'s registered smurfs" in await deregister(7, "Nobody#EU")
+    save.assert_not_called()
+
+    assert await deregister(7, " alt#eu ") == "Unlinked the smurf alt#eu from <@7>."
+    assert [smurf["name"] for smurf in accounts["7"]["smurfs"]] == ["Other"]
+    assert await deregister(7) == "Unlinked <@7>'s main account and registered smurfs."
+    assert await deregister(8) == "Unlinked <@8>'s account."
+    assert accounts == {} and save.call_count == 3
+
+
+@pytest.mark.asyncio
+async def test_unregister_still_unlinks_your_own_accounts():
+    accounts = {"1": {"name": "Main", "tag": "EU", "smurfs": [{"name": "Alt", "tag": "EU"}]}}
+    save = Mock()
+    send = AsyncMock()
+    interaction = SimpleNamespace(user=SimpleNamespace(id=1), response=SimpleNamespace(send_message=send))
+    await unregister(context(accounts, save), interaction, "nope#eu")
+    assert "isn't one of your registered smurfs" in send.await_args.args[0] and not save.called
+    await unregister(context(accounts, save), interaction)
+    assert send.await_args.args[0] == "Your main account and registered smurfs were unlinked." and accounts == {}
+    await unregister(context(accounts, save), interaction)
+    assert send.await_args.args[0] == "You don't have an account registered."
