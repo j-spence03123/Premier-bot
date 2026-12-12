@@ -9,6 +9,9 @@ The bot posts new entries here to every match feed channel the next time it star
 - On its very first run the bot posts only the newest entry, so older history is never spammed.
 -->
 
+## 2026-12-12
+New Premier section on the website: schedule and availability, lineup builder synced with /agent, map stats, playbook, scouting and season history. Queue reminders now show who's available.
+
 ## 2026-12-11 b
 Website tweaks and fixes.
 
