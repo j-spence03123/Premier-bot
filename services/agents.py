@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from functools import partial
 
@@ -52,8 +53,9 @@ def find_lineup_week(season, *, map_name="", label=""):
 class AgentService:
     """Saves agent picks per map and week, and renders the lineup card."""
 
-    def __init__(self, *, load_agents, save_agents, load_season, assets):
+    def __init__(self, *, load_agents, save_agents, load_season, assets, lock_agents=None):
         self.load_agents = load_agents
+        self.lock_agents = lock_agents or nullcontext
         self.save_agents = save_agents
         self.load_season = load_season
         self.assets = assets
@@ -85,6 +87,10 @@ class AgentService:
     def assign(self, map_name, user_id, agent, *, guild_id=None):
         """Save a pick. Returns (error message or None, number of picks on that map)."""
         week = find_lineup_week(self.load_season(), map_name=map_name)
+        with self.lock_agents():
+            return self._assign(map_name, user_id, agent, week, guild_id)
+
+    def _assign(self, map_name, user_id, agent, week, guild_id):
         data = self.load_agents()
         storage_key = pick_storage_key(data, map_name, week, guild_id)
         picks = data.setdefault(storage_key, {})

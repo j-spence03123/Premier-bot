@@ -102,9 +102,10 @@ async def import_lineup(ctx, interaction, sheet):
             imported.append(label)
         if not updates:
             raise DocImportError("None of the map columns match the maps in /schedule.")
-        agents = ctx.state.load_agents()
-        agents.update(updates)
-        ctx.state.save_agents(agents)
+        with ctx.state.lock_agents():
+            agents = ctx.state.load_agents()
+            agents.update(updates)
+            ctx.state.save_agents(agents)
     except (DocImportError, JsonStoreError) as exc:
         return await interaction.followup.send(f"Lineup import stopped. {exc}"[:1900], ephemeral=True,
                                                allowed_mentions=discord.AllowedMentions.none())

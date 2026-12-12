@@ -17,6 +17,7 @@ from services.matchfeed_cycle import MatchFeedCycle
 from services.site_sync import RequestBudget, SiteSync
 from services.valorant_api import background_requests
 from utils.queue_schedule import next_queue_start
+from website.premier_state import STATUSES, PremierState
 from website.store import SiteStore
 
 if TYPE_CHECKING:
@@ -106,14 +107,36 @@ class QueueReminderWorker(Worker):
             f"Queue reminder · {label}", "Queue window starts in about 30 minutes.", self.client.get_guild(int(guild_id))
         )
         mentions = " ".join(f"<@{uid}>" for uid in picked_user_ids)
+        answers = await asyncio.get_running_loop().run_in_executor(None, self.website_availability, guild_id,
+                                                                   queue_start)
         send_args = {
-            "content": "Players with agent picks:" + (f" {mentions}" if mentions else " nobody has picked an agent yet."),
+            "content": "Players with agent picks:" + (f" {mentions}" if mentions else " nobody has picked an agent yet.")
+            + (f"\n{answers}" if answers else ""),
             "embed": embed,
             "allowed_mentions": discord.AllowedMentions(users=[discord.Object(id=uid) for uid in picked_user_ids]),
         }
         if lineup_file:
             send_args["file"] = lineup_file
         await channel.send(**send_args)
+
+
+    def website_availability(self, guild_id: str, queue_start: datetime) -> str | None:
+        """The website's availability answers for this queue window, as one line; None when there are none."""
+        settings = self.app.settings
+        path = getattr(settings, "premier_state_file", None)
+        if str(getattr(settings, "site_guild_id", None) or "") != str(guild_id) or path is None or not path.exists():
+            return None
+        window = queue_start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            answers = PremierState(path).availability([window]).get(window) or {}
+        except Exception as exc:  # the reminder matters more than the extra line
+            logger.warning("Website availability unavailable for the queue reminder: %s", exc)
+            return None
+        counts = {status: sum(value == status for value in answers.values()) for status in STATUSES}
+        if not any(counts.values()):
+            return None
+        return (f"Website availability: {counts['available']} available, {counts['maybe']} maybe, "
+                f"{counts['unavailable']} unavailable.")
 
 
 class MatchFeedWorker(Worker):
@@ -156,6 +179,7 @@ class SiteSyncWorker(Worker):
         settings = app.settings
         self.interval = settings.site_sync_seconds
         self.store = SiteStore(settings.site_db_file) if settings.site_guild_id else None
+        self.premier_state = PremierState(settings.premier_state_file) if settings.site_guild_id else None
 
     async def _run(self) -> None:
         if self.store is None:
@@ -167,7 +191,7 @@ class SiteSyncWorker(Worker):
         settings = self.app.settings
         assert self.store is not None and settings.site_guild_id
         await SiteSync(self.client, self.app, self.store, settings.site_guild_id,
-                       budget=RequestBudget(settings.site_request_budget)).run()
+                       budget=RequestBudget(settings.site_request_budget), premier_state=self.premier_state).run()
 
 
 WORKERS = (QueueReminderWorker, MatchFeedWorker, WeeklyRecapWorker, SiteSyncWorker)

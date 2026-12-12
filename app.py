@@ -100,7 +100,7 @@ def build_app(settings: Settings) -> App:
     return App(
         settings=settings, state=state, cache=cache, henrik=henrik, api=api, claude=claude, history=history,
         assets=assets, images=images, premier=premier,
-        agents=AgentService(load_agents=state.load_agents, save_agents=state.save_agents,
+        agents=AgentService(load_agents=state.load_agents, save_agents=state.save_agents, lock_agents=state.lock_agents,
                             load_season=premier.load_season, assets=assets),
         accounts=AccountService(load_accounts=state.load_accounts),
         playbooks=playbooks,

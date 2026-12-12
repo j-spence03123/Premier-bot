@@ -302,12 +302,17 @@ def act_calendar(acts: Any) -> list[dict[str, Any]]:
 def asset_catalog(icon_maps: Any, maps: Any, acts: Any = None) -> dict[str, Any]:
     """Agent, rank and map art URLs and the act calendar, from valorant-api.com catalogues the bot already caches."""
     icon_maps = icon_maps if isinstance(icon_maps, dict) else {}
-    agents = {agent_id: {"name": name, "icon": (icon_maps.get("agents") or {}).get(agent_id)}
+    roles, portraits = icon_maps.get("agent_roles") or {}, icon_maps.get("agent_portraits") or {}
+    colours = icon_maps.get("agent_colours") or {}
+    agents = {agent_id: {"name": name, "icon": (icon_maps.get("agents") or {}).get(agent_id),
+                         "role": (roles.get(agent_id) or {}).get("name"), "role_icon": (roles.get(agent_id) or {}).get("icon"),
+                         "portrait": portraits.get(agent_id), "colours": colours.get(agent_id) or []}
               for agent_id, name in (icon_maps.get("agent_names") or {}).items()}
     tiers = {str(tier): url for tier, url in (icon_maps.get("tiers") or {}).items() if url}
     map_art = {}
     for row in maps if isinstance(maps, list) else []:
         if isinstance(row, dict) and row.get("uuid"):
             map_art[str(row["uuid"]).lower()] = {"name": row.get("displayName"), "splash": row.get("splash"),
-                                                 "list": row.get("listViewIcon")}
+                                                 "list": row.get("listViewIcon"), "minimap": row.get("displayIcon"),
+                                                 "premier": row.get("premierBackgroundImage")}
     return {"agents": agents, "tiers": tiers, "maps": map_art, "acts": act_calendar(acts)}

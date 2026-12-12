@@ -14,15 +14,28 @@ import uuid
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote
 
 import discord
 
 from services.site_sync import RequestBudget, SiteSync
 from services.valorant_api import ValorantAPIError
+from website.demo_premier import (
+    AGENT_TABLE,
+    PREMIER_MAPS,
+    ROLE_IDS,
+    TEAM_ID,
+    TEAM_NAME,
+    TEAM_TAG,
+    PremierWorld,
+    seed_state,
+    write_files,
+)
+from website.premier_state import STATE_DB_NAME, PremierState
 from website.store import SiteStore
 
 SEED = 20261210
@@ -58,7 +71,14 @@ MEMBERS: list[dict[str, Any]] = [
     {"id": "1006", "name": "Flint", "accounts": [("FlintDemo", 1.0, 1500, ["Viper", "Omen"])]},
     # Registered, but no longer in the server: the website must not list them.
     {"id": "1099", "name": "Gone", "accounts": [("GoneDemo", 1.0, 1400, ["Sage"])], "left_server": True},
+    # Night Shift's other Premier players (website/demo_premier.py). They play no generated competitive games, so
+    # the rest of the demo stays as it was.
+    {"id": "1007", "name": "Vale", "accounts": [("ValeDemo", 1.0, 1560, ["Killjoy", "Cypher"])], "premier_only": True},
+    {"id": "1008", "name": "Rune", "accounts": [("RuneDemo", 0.95, 1490, ["KAY/O", "Fade"])], "premier_only": True},
+    {"id": "1009", "name": "Moss", "accounts": [("MossDemo", 0.92, 1410, ["Viper", "Harbor"])], "premier_only": True},
+    {"id": "1010", "name": "Pip", "accounts": [("PipDemo", 1.0, 1530, ["Neon", "Raze"])], "premier_only": True},
 ]
+ADMINS = {"1001"}  # the demo viewer manages the Premier team, as a server administrator would
 OPPONENT_NAMES = ("Quartz", "Halcyon", "Mirage", "Ruckus", "Static", "Tundra", "Vesper", "Wraith", "Zephyr", "Orbit",
                   "Pylon", "Kestrel", "Lumen", "Nyx", "Basalt", "Cobalt", "Drift", "Fable", "Gale", "Ivory")
 ROUND_ENDS = ("Elimination", "Elimination", "Elimination", "Bomb detonated", "Bomb defused", "Round timer expired")
@@ -101,7 +121,7 @@ class DemoWorld:
                     "member": member, "main": index == 0, "matches": [], "points": [],
                 }
         self.details: dict[str, dict[str, Any]] = {}
-        playing = [member for member in MEMBERS if not member.get("left_server")]
+        playing = [member for member in MEMBERS if not member.get("left_server") and not member.get("premier_only")]
         start = now - timedelta(days=24)
         moment = start
         number = 0
@@ -350,8 +370,19 @@ class DemoWorld:
 
 
 class _DemoApi:
-    def __init__(self, world: DemoWorld):
+    def __init__(self, world: DemoWorld, premier: PremierWorld | None = None):
         self.world = world
+        self.premier = premier
+
+    def response(self, path: str, params: dict[str, Any]) -> Any:
+        if "/premier/" in path:
+            if self.premier is None:
+                raise ValorantAPIError(404, "Demo: no Premier data")
+            return self.premier.response(path, params)
+        return self.world.response(path, params)
+
+    async def get(self, path: str, **params: Any) -> Any:
+        return self.response(path, params)
 
     def recent(self, path: str, max_age: float, **params: Any) -> tuple[bool, Any]:
         return False, None
@@ -360,7 +391,7 @@ class _DemoApi:
         return False
 
     async def cached(self, path: str, ttl: Any, **params: Any) -> Any:
-        return self.world.response(path, params)
+        return self.response(path, params)
 
 
 class _DemoCache:
@@ -378,33 +409,46 @@ class _DemoGuild:
     name = "Demo squad (synthetic)"
 
     def __init__(self) -> None:
-        self.members = {int(m["id"]): SimpleNamespace(display_name=m["name"]) for m in MEMBERS if not m.get("left_server")}
+        self.members = {int(m["id"]): SimpleNamespace(display_name=m["name"], guild_permissions=SimpleNamespace(
+            administrator=m["id"] in ADMINS)) for m in MEMBERS if not m.get("left_server")}
 
     def get_member(self, user_id: int) -> Any:
         return self.members.get(user_id)
 
     async def fetch_member(self, user_id: int) -> Any:
-        raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "Unknown Member")
+        raise discord.NotFound(cast(Any, SimpleNamespace(status=404, reason="Not Found")), "Unknown Member")
 
 
 def demo_catalog() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The valorant-api.com catalogues the bot would have cached, for the demo's agents, ranks and maps."""
+    agents = {**{name: agent_id for name, (agent_id, _, _) in AGENT_TABLE.items()}, **AGENTS}
+    media = "https://media.valorant-api.com"
     return {
-        "agents": {agent_id: f"https://media.valorant-api.com/agents/{agent_id}/displayicon.png"
-                   for agent_id in AGENTS.values()},
-        "agent_names": {agent_id: name for name, agent_id in AGENTS.items()},
-        "tiers": {str(tier): f"https://media.valorant-api.com/competitivetiers/{TIER_SET}/{tier}/smallicon.png"
+        "agents": {agent_id: f"{media}/agents/{agent_id}/displayicon.png" for agent_id in agents.values()},
+        "agent_names": {agent_id: name for name, agent_id in agents.items()},
+        "agent_roles": {agent_id: {"name": AGENT_TABLE[name][1],
+                                   "icon": f"{media}/agents/roles/{ROLE_IDS[AGENT_TABLE[name][1]]}/displayicon.png"}
+                        for name, agent_id in agents.items() if name in AGENT_TABLE},
+        "agent_portraits": {agent_id: f"{media}/agents/{agent_id}/fullportrait.png" for agent_id in agents.values()},
+        "agent_colours": {agent_id: list(AGENT_TABLE[name][2]) for name, agent_id in agents.items() if name in AGENT_TABLE},
+        "tiers": {str(tier): f"{media}/competitivetiers/{TIER_SET}/{tier}/smallicon.png"
                   for tier in (0, *range(3, 28))},
-    }, [{"uuid": map_id, "displayName": name, "splash": f"https://media.valorant-api.com/maps/{map_id}/splash.png",
-         "listViewIcon": f"https://media.valorant-api.com/maps/{map_id}/listviewicon.png"} for name, map_id in MAPS.items()]
+    }, [{"uuid": map_id, "displayName": name, "splash": f"{media}/maps/{map_id}/splash.png",
+         "listViewIcon": f"{media}/maps/{map_id}/listviewicon.png", "displayIcon": f"{media}/maps/{map_id}/displayicon.png",
+         "premierBackgroundImage": f"{media}/maps/{map_id}/premierbackgroundimage.png"}
+        for name, map_id in {**PREMIER_MAPS, **MAPS}.items()]
 
 
 def demo_sync(world: DemoWorld, store: SiteStore, *, registry: Callable[[], Any] | None = None,
-              guild: Any = None) -> SiteSync:
+              guild: Any = None, premier: PremierWorld | None = None, premier_state: PremierState | None = None,
+              season: Callable[[], Any] | None = None) -> SiteSync:
     """A real ``SiteSync`` wired to the demo world's fake HenrikDev, Discord server and asset catalogues."""
     icon_maps, maps = demo_catalog()
+    premier = premier or PremierWorld(world.now, world.accounts)
 
     async def match_detail(match_id: str, region: str | None = None) -> Any:
+        if match_id in premier.details:
+            return premier.details[match_id]
         if match_id not in world.details:
             raise ValorantAPIError(404, "Demo: no scoreboard for this match")
         return world.details[match_id]
@@ -433,15 +477,19 @@ def demo_sync(world: DemoWorld, store: SiteStore, *, registry: Callable[[], Any]
         return acts
 
     app = SimpleNamespace(
-        settings=SimpleNamespace(affinity="eu"), state=SimpleNamespace(load_accounts=registry or world.registry,
-                                                                     load_recaps=lambda: world.recaps(GUILD_ID)),
-        api=_DemoApi(world), cache=_DemoCache(), history=SimpleNamespace(match_detail=match_detail),
+        settings=SimpleNamespace(affinity="eu", team_id=TEAM_ID, team_name=TEAM_NAME, team_tag=TEAM_TAG),
+        state=SimpleNamespace(load_accounts=registry or world.registry, load_recaps=lambda: world.recaps(GUILD_ID),
+                              load_queue_schedules=lambda: {GUILD_ID: premier.queue_schedule()}),
+        premier=SimpleNamespace(load_season=season or premier.season_file),
+        api=_DemoApi(world, premier), cache=_DemoCache(), history=SimpleNamespace(match_detail=match_detail),
         assets=SimpleNamespace(icon_maps=get_icon_maps, map_catalog=get_maps, acts=get_acts),
     )
     server = _DemoGuild() if guild is None else guild
     client = SimpleNamespace(get_guild=lambda guild_id: server)
+    # No AI in the demo: pages show the insights worked out from the statistics.
     return SiteSync(client, app, store, GUILD_ID, budget=RequestBudget(100_000),  # type: ignore[arg-type]
-                    pacer=SimpleNamespace(wait=no_wait))  # type: ignore[arg-type]
+                    pacer=SimpleNamespace(wait=no_wait), premier_state=premier_state,  # type: ignore[arg-type]
+                    ai_insights=False)
 
 
 async def publish_demo(folder: Path, *, now: datetime | None = None, failed_sync: bool = False) -> Path:
@@ -451,8 +499,25 @@ async def publish_demo(folder: Path, *, now: datetime | None = None, failed_sync
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
     store = SiteStore(folder / "site.sqlite3")
-    if not await demo_sync(DemoWorld(now), store).run(now):
+    world = DemoWorld(now)
+    premier = PremierWorld(now, world.accounts)
+    state = PremierState(folder / STATE_DB_NAME)
+    write_files(folder, premier, GUILD_ID)
+    # The bot has been syncing all along: replay a sync at the end of each earlier stage, so the site remembers
+    # each stage's name and division as it would have seen them then, then sync now.
+    for stage in premier.stages[:-1]:
+        moment = stage["end"].astimezone(timezone.utc) - timedelta(hours=6)
+        premier.at = moment
+        if stage is premier.stages[-2]:
+            state.request_scout("Ghost Signal", "GST", "1001")  # a team that doesn't exist: the request fails
+        sync = demo_sync(world, store, premier=premier, premier_state=state, season=partial(premier.season_file, moment))
+        if not await sync.run(moment):
+            raise RuntimeError("The demo sync failed; see the log above")
+    premier.at = now
+    state.request_scout("Atlas", "ATL", "1001")
+    if not await demo_sync(world, store, premier=premier, premier_state=state).run(now):
         raise RuntimeError("The demo sync failed; see the log above")
+    seed_state(state, premier, GUILD_ID)
     if failed_sync:
         store.record_failure((now + timedelta(minutes=5)).isoformat().replace("+00:00", "Z"),
                              "Demo: a later sync failed")

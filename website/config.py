@@ -12,6 +12,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from website.premier_state import STATE_DB_NAME
 from website.store import SITE_DB_NAME
 
 CODE_DIR = Path(__file__).resolve().parent.parent
@@ -31,6 +32,19 @@ class SiteSettings:
     port: int = 8090
     site_name: str = DEFAULT_SITE_NAME
     demo: bool = False
+    data_dir: Path = Path(".")  # the bot's data folder: agent picks, playbooks and the website's own Premier state
+
+    @property
+    def agents_file(self) -> Path:
+        return self.data_dir / "agents.json"
+
+    @property
+    def playbook_file(self) -> Path:
+        return self.data_dir / "playbooks.json"
+
+    @property
+    def premier_state_file(self) -> Path:
+        return self.data_dir / STATE_DB_NAME
 
     @property
     def redirect_uri(self) -> str:
@@ -73,6 +87,7 @@ def load_site_settings(environ: Mapping[str, str] | None = None) -> SiteSettings
         host=value("SITE_HOST", "127.0.0.1"),
         port=int(port),
         site_name=value("SITE_NAME", DEFAULT_SITE_NAME)[:40],
+        data_dir=data_dir,
     )
 
 
@@ -80,6 +95,6 @@ def demo_settings(folder: Path, port: int = 8090) -> SiteSettings:
     """Settings for the local demo: synthetic data in ``folder`` and no sign-in."""
     return SiteSettings(
         site_db_file=folder / SITE_DB_NAME, session_db_file=folder / "site_sessions.sqlite3",
-        static_dir=CODE_DIR / "web" / "dist", guild_id="0", client_id="", client_secret="",
-        public_url=f"http://127.0.0.1:{port}", port=port, demo=True,
+        static_dir=CODE_DIR / "web" / "dist", guild_id="1", client_id="", client_secret="",
+        public_url=f"http://127.0.0.1:{port}", port=port, demo=True, data_dir=folder,
     )

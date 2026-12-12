@@ -7,6 +7,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from website.premier_state import STATE_DB_NAME
 from website.store import SITE_DB_NAME
 
 REGIONS = ("eu", "na", "ap", "kr", "latam", "br")
@@ -54,6 +55,7 @@ class Settings:
     site_db_file: Path = Path(SITE_DB_NAME)
     site_sync_seconds: int = 300
     site_request_budget: int = 12      # HenrikDev requests one website sync may make for data the bot lacks
+    premier_state_file: Path = Path(STATE_DB_NAME)  # availability, lineups and notes entered on the website
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -143,4 +145,5 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         site_db_file=data_dir / SITE_DB_NAME,
         site_sync_seconds=numbers["SITE_SYNC_SECONDS"],
         site_request_budget=numbers["SITE_REQUEST_BUDGET"],
+        premier_state_file=data_dir / STATE_DB_NAME,
     )

@@ -160,7 +160,7 @@ async def test_site_sync_worker_runs_a_sync(settings, monkeypatch, tmp_path):
     runs = []
 
     class FakeSync:
-        def __init__(self, client, app, store, guild_id, *, budget):
+        def __init__(self, client, app, store, guild_id, *, budget, premier_state=None):
             runs.append((guild_id, budget.left))
 
         async def run(self):

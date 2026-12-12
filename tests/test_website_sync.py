@@ -281,7 +281,7 @@ async def test_overview_form_and_rank_changes_give_their_sample(world, store):
 async def test_backfill_runs_once_and_history_is_kept(world, store):
     assert await sync(world, store)
     state = store.sync_state()
-    assert len(state["pages"]) == 9
+    assert len(state["pages"]) == 13  # every linked demo account, the Premier-only players included
     assert all(pages == {"matches": None, "rr": None} for pages in state["pages"].values())  # every history complete
     with closing(sqlite3.connect(store.path)) as db:
         before = db.execute("SELECT COUNT(*) FROM matches").fetchone()[0]

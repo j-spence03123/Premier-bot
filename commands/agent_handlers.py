@@ -70,10 +70,13 @@ async def clearagent(ctx, interaction, map_name=''):
     picked_map = ctx.agents.resolve_map(map_name)
     if not picked_map:
         return await interaction.response.send_message(NO_MAP, ephemeral=True)
-    data = ctx.state.load_agents()
     week = find_lineup_week(ctx.premier.load_season(), map_name=picked_map)
-    key = pick_storage_key(data, picked_map, week, interaction.guild_id)
-    if data.get(key, {}).pop(str(interaction.user.id), None) is None:
+    with ctx.state.lock_agents():
+        data = ctx.state.load_agents()
+        key = pick_storage_key(data, picked_map, week, interaction.guild_id)
+        removed = data.get(key, {}).pop(str(interaction.user.id), None)
+        if removed is not None:
+            ctx.state.save_agents(data)
+    if removed is None:
         return await interaction.response.send_message(f"You hadn't picked an agent for {picked_map}.", ephemeral=True)
-    ctx.state.save_agents(data)
     await interaction.response.send_message(f'Cleared your pick for {picked_map}.', ephemeral=True)

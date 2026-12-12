@@ -8,6 +8,8 @@ import { Overview } from "./pages/Overview";
 import { Players } from "./pages/Players";
 import { Profile } from "./pages/Profile";
 import { SignIn } from "./pages/SignIn";
+import { PremierHome, premierRoutes } from "./premier/routes";
+import { PremierLayout } from "./premier/Layout";
 import type { SessionInfo, SyncStatus } from "./types";
 
 const STATUS_REFRESH_MS = 120_000;
@@ -47,6 +49,7 @@ export function App() {
           <nav className="nav" aria-label="Main">
             <NavLink to="/" end>Overview</NavLink>
             <NavLink to="/players">Players</NavLink>
+            <NavLink to="/premier">Premier</NavLink>
           </nav>
           <SyncBadge />
           <div className="viewer">
@@ -67,6 +70,10 @@ export function App() {
           <Route path="/players/:member" element={<Profile />} />
           <Route path="/players/:member/:account" element={<Profile />} />
           <Route path="/matches/:matchId" element={<Match />} />
+          <Route path="/premier" element={<PremierLayout />}>
+            <Route index element={<PremierHome />} />
+            {premierRoutes}
+          </Route>
           <Route path="*" element={<Empty title="Page not found"><Link to="/">Back to the overview</Link></Empty>} />
         </Routes>
       </main>

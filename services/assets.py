@@ -53,7 +53,15 @@ class AssetService:
                 return (agent.get("displayIcon"), agent.get("bustPortrait"),
                         agent.get("killfeedPortrait"), agent.get("fullPortrait"))
 
+            def role(agent):
+                data = agent.get("role") or {}
+                return {"name": data.get("displayName"), "icon": data.get("displayIcon")} if data else None
+
             return {
+                "agent_roles": {a["uuid"].lower(): role(a) for a in agents},
+                "agent_portraits": {a["uuid"].lower(): a.get("fullPortrait") or a.get("bustPortrait") for a in agents},
+                "agent_colours": {a["uuid"].lower(): ["#" + c[:6] for c in (a.get("backgroundGradientColors") or [])
+                                                      if isinstance(c, str) and len(c) >= 6][:4] for a in agents},
                 "agents": {a["uuid"].lower(): next((url for url in portraits(a) if url), None) for a in agents},
                 "agent_icon_urls": {a["uuid"].lower(): list(dict.fromkeys(url for url in portraits(a) if url))
                                     for a in agents},
@@ -62,7 +70,7 @@ class AssetService:
             }
 
         try:
-            return await self.cache.get("icons:maps6", 7 * 86400, fetch)
+            return await self.cache.get("icons:maps7", 7 * 86400, fetch)
         except Exception as exc:
             logger.warning("Agent and rank icon catalog unavailable (%s); trying the older saved copy", exc, exc_info=is_unexpected(exc))
             return await self.cache.get("icons:maps2", None, fetch)

@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 SITE_DB_NAME = "site.sqlite3"  # in DATA_DIR, next to the bot's other state
 
 SCHEMA = """
@@ -47,6 +47,16 @@ CREATE TABLE IF NOT EXISTS recaps (
     match_id TEXT PRIMARY KEY, headline TEXT NOT NULL, body TEXT NOT NULL, ai INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS history_pages (
     puuid TEXT PRIMARY KEY, matches_page INTEGER, rr_page INTEGER, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS premier_matches (
+    match_id TEXT PRIMARY KEY, started_at TEXT NOT NULL, map_name TEXT, kind TEXT, points INTEGER,
+    version INTEGER NOT NULL, doc TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS premier_matches_started ON premier_matches (started_at);
+CREATE TABLE IF NOT EXISTS premier_stages (
+    id TEXT PRIMARY KEY, label TEXT, start_at TEXT NOT NULL, end_at TEXT NOT NULL, points_required INTEGER,
+    division INTEGER, division_name TEXT, conference TEXT, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS scout_reports (team_key TEXT PRIMARY KEY, report TEXT NOT NULL, fetched_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS insights (
+    key TEXT PRIMARY KEY, facts_hash TEXT NOT NULL, body TEXT NOT NULL, source TEXT NOT NULL, generated_at TEXT NOT NULL);
 """
 # Backfill progress before history_pages: an account listed here had the first two pages of each history.
 LEGACY_BACKFILLS = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'backfills'"
@@ -138,8 +148,13 @@ class SiteStore:
             outdated = [match_id for (match_id,) in db.execute(
                 "SELECT match_id FROM matches WHERE detail IS NOT NULL AND detail NOT LIKE ? ORDER BY started_at DESC",
                 (f'{{"version":{detail_version},%',))] if detail_version else []
+            premier = {match_id: version for match_id, version in
+                       db.execute("SELECT match_id, version FROM premier_matches")}
+            team = db.execute("SELECT value FROM meta WHERE key = 'premier_team'").fetchone()
+            scouts = {key: fetched for key, fetched in db.execute("SELECT team_key, fetched_at FROM scout_reports")}
             return {"known": known, "detailed": detailed, "missing_detail": missing, "outdated_detail": outdated,
-                    "ranked": ranked, "pages": pages}
+                    "ranked": ranked, "pages": pages,
+                    "premier": {"matches": premier, "team": _loads(team[0]) if team else None, "scouts": scouts}}
         finally:
             db.close()
 
@@ -282,11 +297,79 @@ class SiteStore:
         db.execute("DELETE FROM matches WHERE match_id NOT IN (SELECT match_id FROM match_players)")
         db.execute("DELETE FROM recaps WHERE match_id NOT IN (SELECT match_id FROM matches)")
 
+        if snapshot.get("premier") is not None:
+            self._publish_premier(db, snapshot["premier"], snapshot["synced_at"])
+        if snapshot.get("managers") is not None:
+            self._set_meta(db, {"managers": _dumps(sorted(snapshot["managers"]))})
+
         meta = {"schema": SCHEMA_VERSION, "last_success_at": snapshot["synced_at"],
                 "last_attempt_at": snapshot["synced_at"], "last_error": "", "guild_name": snapshot.get("guild_name") or ""}
         if snapshot.get("catalog"):
             meta["catalog"] = _dumps(snapshot["catalog"])
         self._set_meta(db, meta)
+
+    def _publish_premier(self, db: sqlite3.Connection, premier: dict[str, Any], synced_at: str) -> None:
+        """Merge the Premier part of a sync. Documents and stages are kept for good; the team, seasons and match
+        list replace the saved ones only when this sync managed to fetch them."""
+        for doc in premier.get("matches") or []:
+            db.execute(
+                "INSERT INTO premier_matches (match_id, started_at, map_name, kind, points, version, doc) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (match_id) DO UPDATE SET started_at = excluded.started_at, "
+                "map_name = excluded.map_name, kind = excluded.kind, points = COALESCE(excluded.points, points), "
+                "version = excluded.version, doc = excluded.doc",
+                (doc["match_id"], doc["started_at"], doc["map_name"], doc["kind"], doc.get("points"), doc["version"],
+                 _dumps(doc)))
+        for match_id, change in (premier.get("points") or {}).items():
+            db.execute("UPDATE premier_matches SET points = COALESCE(?, points), kind = COALESCE(?, kind) "
+                       "WHERE match_id = ?", (change.get("points"), change.get("kind"), match_id))
+        team = premier.get("team")
+        meta = {"premier_configured": _dumps(bool(premier.get("configured"))),
+                "premier_schedule": _dumps(premier.get("schedule")), "premier_synced_at": synced_at}
+        if team:
+            meta["premier_team"] = _dumps(team)
+        if premier.get("history") is not None:
+            meta["premier_history"] = _dumps(premier["history"])
+        self._set_meta(db, meta)
+        if not team:
+            row = db.execute("SELECT value FROM meta WHERE key = 'premier_team'").fetchone()
+            team = _loads(row[0]) if row else None
+        season = ((premier.get("schedule") or {}).get("season") or {})
+        for item in premier.get("seasons") or []:
+            current = item["start"] <= synced_at < item["end"]
+            db.execute(
+                "INSERT INTO premier_stages (id, label, start_at, end_at, points_required, division, division_name, "
+                "conference, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET "
+                "label = COALESCE(excluded.label, label), start_at = excluded.start_at, end_at = excluded.end_at, "
+                "points_required = COALESCE(excluded.points_required, points_required), "
+                "division = COALESCE(excluded.division, division), "
+                "division_name = COALESCE(excluded.division_name, division_name), "
+                "conference = COALESCE(excluded.conference, conference), updated_at = excluded.updated_at",
+                (item["id"], (season.get("stage") or None) if current else None, item["start"], item["end"],
+                 item.get("points_required"), (team or {}).get("division") if current else None,
+                 (team or {}).get("division_name") if current else None,
+                 (team or {}).get("conference") if current else None, synced_at))
+            conference = (team or {}).get("conference")
+            if current and conference:
+                windows = [window for window in item.get("windows") or [] if window.get("conference") == conference]
+                self._set_meta(db, {"premier_windows": _dumps(windows)})
+        for key, report in (premier.get("scouts") or {}).items():
+            db.execute("INSERT INTO scout_reports VALUES (?, ?, ?) ON CONFLICT (team_key) DO UPDATE SET "
+                       "report = excluded.report, fetched_at = excluded.fetched_at",
+                       (key, _dumps(report), report.get("fetched_at") or synced_at))
+
+    def save_insight(self, key: str, facts_hash: str, body: str, source: str, generated_at: str) -> None:
+        """An AI insight for ``key``, valid while the facts it was written from hash to ``facts_hash``."""
+        with self._transaction() as db:
+            db.execute("INSERT INTO insights VALUES (?, ?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET "
+                       "facts_hash = excluded.facts_hash, body = excluded.body, source = excluded.source, "
+                       "generated_at = excluded.generated_at", (key, facts_hash, body, source, generated_at))
+
+    def insight_hashes(self) -> dict[str, str]:
+        db = self._connect()
+        try:
+            return {key: value for key, value in db.execute("SELECT key, facts_hash FROM insights")}
+        finally:
+            db.close()
 
     @staticmethod
     def _set_meta(db: sqlite3.Connection, values: dict[str, str]) -> None:
@@ -425,6 +508,56 @@ class SiteReader:
         return [dict(zip(columns, values)) for values in self.db.execute(
             f"SELECT {', '.join(columns)} FROM rank_history WHERE puuid IN ({','.join('?' * len(keys))}) "
             "ORDER BY date, match_id", keys)]
+
+    # ---------- Premier ----------
+    def meta_json(self, key: str) -> Any:
+        row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        try:
+            return _loads(row[0]) if row else None
+        except ValueError:
+            return None
+
+    def premier_docs(self) -> list[dict[str, Any]]:
+        """Every stored Premier match document, newest first, with the points from the latest match list."""
+        try:
+            rows = self.db.execute("SELECT doc, points, kind FROM premier_matches ORDER BY started_at DESC").fetchall()
+        except sqlite3.OperationalError:  # a store from before Premier pages
+            return []
+        docs = []
+        for doc, points, kind in rows:
+            item = _loads(doc)
+            item["points"] = points
+            item["kind"] = kind or item.get("kind")
+            docs.append(item)
+        return docs
+
+    def premier_stages(self) -> list[dict[str, Any]]:
+        columns = ("id", "label", "start", "end", "points_required", "division", "division_name", "conference")
+        try:
+            return [dict(zip(columns, row)) for row in self.db.execute(
+                "SELECT id, label, start_at, end_at, points_required, division, division_name, conference "
+                "FROM premier_stages ORDER BY start_at")]
+        except sqlite3.OperationalError:
+            return []
+
+    def scout_reports(self) -> dict[str, dict[str, Any]]:
+        try:
+            return {key: _loads(report) for key, report in self.db.execute("SELECT team_key, report FROM scout_reports")}
+        except sqlite3.OperationalError:
+            return {}
+
+    def insights(self) -> dict[str, dict[str, Any]]:
+        try:
+            return {key: {"hash": hash_, "body": body, "source": source, "generated_at": at}
+                    for key, hash_, body, source, at in self.db.execute(
+                        "SELECT key, facts_hash, body, source, generated_at FROM insights")}
+        except sqlite3.OperationalError:
+            return {}
+
+    def member_ids(self) -> dict[str, str]:
+        """Member slug -> Discord ID, for the web server's own checks; never sent to a browser."""
+        return {slug: discord_id for discord_id, slug in self.db.execute(
+            "SELECT ms.discord_id, ms.slug FROM member_slugs ms JOIN members m ON m.slug = ms.slug")}
 
 
 @contextmanager

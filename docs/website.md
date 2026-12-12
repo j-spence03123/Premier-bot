@@ -1,7 +1,8 @@
 # Squad website
 
 A members-only website for the squad: the recent match feed, a player directory, player profiles with rank
-history and match history, and full match scoreboards. It is called **Premier** by default
+history and match history, full match scoreboards, and a [Premier section](#premier-section) for the team's
+schedule, lineup, maps, playbook, scouting and history. It is called **Premier** by default
 (set `SITE_NAME` to rename it). It uses the look of the bot's own cards: the same colours, Roboto, map art,
 W/L chips and play tags.
 
@@ -39,6 +40,92 @@ W/L chips and play tags.
 
 Every stat panel says how many games it covers and their date range, so a recent sample never reads as an
 all-time record.
+
+## Premier section
+
+The **Premier** tab is the team's hub for VALORANT Premier: its own pages under `/premier`, with a second row of
+tabs (Dashboard, Matchday, Maps, Roster, Playbook, History) and a stage picker on the right. The picked stage is
+kept in the address (`?stage=`) and remembered in the browser, so links, refreshes and back/forward all keep it.
+All art is VALORANT's own (map splashes, agent portraits, role, rank and minimap images from valorant-api.com, and
+team logos from HenrikDev's CDN), loaded by address; nothing is redrawn or embedded.
+
+| Page | Address | What it shows |
+|---|---|---|
+| Dashboard | `/premier` | Division, standing, Premier points against the playoff line, record, round difference, last five, recent matches, the next queue window with a countdown and who's in. On a match day `/premier` opens **Matchday** instead. |
+| Schedule | `/premier/schedule` | The stage's weeks from `season.json` and this server's queue times (`/schedule`), each window with everyone's availability. Members answer Available / Maybe / Unavailable. Times show in the browser's zone (or a picked one), worked out per date so daylight saving is right. **Add to calendar** downloads an `.ics` file. |
+| Matchday | `/premier/matchday` | Countdown, queue state, the lineup as portrait cards with each player's answer, the map briefing (record, pistols, sides, best composition, recent games there), the map's playbook and a link to scouting. |
+| Maps | `/premier/maps`, `/premier/maps/:map` | Premier record per map (this stage, the previous one or all), sortable. A map's page adds attack/defence, pistol conversion, compositions (with a small-sample warning under three games), agent picks, each player's numbers, recent games, notes and its strategies. |
+| Roster | `/premier/roster` | The starting five (portraits of this week's agents), substitutes, the captain, and the next window's answers. |
+| Lineup | `/premier/lineup` | The lineup builder (below). |
+| Player | `/premier/player/:id` | Premier-only stats: ACS, K/D, ADR, KAST, first kills and deaths, opening duels, clutch %, HS%, an ACS chart with the average line, agent pool, maps and recent games. **Compare with** puts a teammate's numbers beside them. |
+| Playbook | `/premier/playbook` | The same strategies as the bot's `/playbook` and the Google Sheet import, by map and side, with search, favourites and the tactical minimap (players, smokes, utility, arrows, numbered steps). |
+| Scouting | `/premier/scout` | Reports on opponents (below) and your head-to-head with them. |
+| Match | `/premier/match/:id` | Score, rounds by half with who attacked, both scoreboards (whole match, attack or defence), turning points, economy, clutches, the match summary, and the team's notes and VOD link. |
+| History | `/premier/history` | Best finish, titles, playoff runs, overall record, division by stage, and every stage's record, points and finish, or every match. |
+
+### Where the data comes from
+
+- **The bot collects; page views never call HenrikDev.** Each site sync also reads the team set by `TEAM_ID`
+  (or `TEAM_NAME` and `TEAM_TAG`), its Premier match history and the season's stages, and parses each new
+  Premier match once, inside the same `SITE_REQUEST_BUDGET`. Matches already parsed aren't fetched again. If
+  that part fails, the site keeps the Premier data it had.
+- **Sides** come from where the spike was planted (attackers plant), swapping after round 12 and every overtime
+  round. Buys come from each team's loadout value: eco under 5,000, semi-eco under 10,000, semi-buy under 20,000,
+  otherwise full. Pistols are rounds 1 and 13. Draws count as neither a win nor a loss.
+- **Stages** are kept as the bot saw them, with their division at the time, so history stays right after a
+  promotion. Points are 100 for a league win and 25 for a loss, against the stage's playoff line (600 by
+  default). Finishes are worked out from playoff results; a manager can correct one on the History page.
+- **Insights** (the short notes on the dashboard, maps, players, matches and scouting) are computed from the
+  stats in Python. When the bot's recap AI is configured (`RECAP_PROVIDER` / `GROQ_API_KEY`), the sync asks it
+  to word at most three new ones per sync, from those facts only, and throws away any answer with a number that
+  isn't in the facts. Answers are cached against the facts, so nothing is asked again until the numbers change,
+  and never on a page view. Otherwise, or until then, the plain version shows.
+
+### What members and managers can change
+
+Changes are saved by the website into `DATA_DIR/premier_state.sqlite3` (availability, the lineup layout, notes,
+favourites, team settings, scouting requests), kept apart from the synced data so a sync never overwrites them.
+Agent picks and strategies stay in the bot's own files, so Discord and the site always agree.
+
+| | Member on the roster | Manager (a server administrator) |
+|---|---|---|
+| Set their own availability | yes | yes |
+| Pick their own agent for a week | yes | yes |
+| Favourite strategies | yes | yes |
+| Edit the lineup order, bench and anyone's agent | | yes |
+| Add, edit and delete strategies | | yes |
+| Match and map notes, VOD links | | yes |
+| Queue scouting lookups | | yes |
+| Captain, stage finish corrections | | yes |
+
+Managers are the server's administrators, the same people who can run the bot's admin commands; the bot
+publishes who they are with each sync. Every change is checked on the server. Saves need the page's CSRF token
+and must come from the site's own address.
+
+**The lineup builder.** Drag players between slots and the bench, or use each slot's menus (agent, swap, bench)
+from the keyboard. It warns about players who answered Unavailable or Maybe, or haven't answered, and about
+missing roles, and won't save the same player or agent twice. It shows how the chosen five agents have done on
+the week's map. With **Sync with Discord picks** on (the default), saving writes the agents into `agents.json`,
+the file `/agent` and the reminders use, so a pick made in Discord shows on the site and the other way round.
+Both take the same file lock. A save names the version it started from: if someone changed the lineup in
+between (on the site or in Discord), it's refused and the page shows the newer lineup. With the toggle off, a
+manager's lineup is a draft that only the website shows.
+
+**Scouting.** Searching for a team doesn't look it up: it queues a request, and the bot runs one per sync
+inside the request budget (at most five queued, and a team scouted in the last six hours isn't fetched
+again). The report covers the team's last two seasons, up to 12 recent matches: record, form, map record,
+attack/defence, likely lineup and agent preferences, all marked as predicted from those matches. Results
+against you come from your own match history, marked as confirmed. Discord's `/scout` works as before, and the two
+share cached HenrikDev responses, so scouting a team in one makes it cheaper in the other.
+
+**Queue reminders** now end with the website's answers for that window, e.g.
+"Website availability: 4 available, 1 maybe, 1 unavailable."
+
+### Not configured yet
+
+Without `TEAM_ID` or `TEAM_NAME`/`TEAM_TAG` the Premier pages say so and show the schedule only. Without
+`season.json` there are no weeks to plan. Pages with nothing to show yet (no matches this stage, a map never
+played) say that rather than showing zeros.
 
 ## How it works
 
@@ -220,6 +307,23 @@ git pull
 sudo systemctl restart premier-bot premier-site
 ```
 
+### Deploying the Premier section
+
+No new settings or packages are needed: it reuses `TEAM_ID` (or `TEAM_NAME`/`TEAM_TAG`), `season.json`, the queue
+schedule and the recap AI settings the bot already has. After the update, both services restart as usual. On its
+first sync the bot adds the Premier tables to `site.sqlite3` (new tables only; nothing existing is changed) and
+fetches the team's Premier matches within the normal request budget, so a long history fills in over a few
+syncs. The website creates `DATA_DIR/premier_state.sqlite3` the first time someone saves something, and from
+then on writes to it, `agents.json` and `playbooks.json`, so the site's user must be able to write to
+`DATA_DIR` (it already runs as the bot's user).
+
+### Rolling back
+
+Check out the previous version and restart both services, as for any update. The older code ignores the new
+tables in `site.sqlite3` and the new `premier_state.sqlite3`, so nothing needs deleting and nothing is lost;
+updating again picks them up where they were. Agent picks and strategies saved from the website stay in
+`agents.json` and `playbooks.json`, where the bot keeps using them.
+
 ## Local demo (no credentials)
 
 To review every page with clearly labelled synthetic data, without Discord or HenrikDev:
@@ -232,7 +336,10 @@ python -m website --demo --demo-failed-sync   # also shows the "last sync failed
 ```
 
 The demo generates a made-up squad (every Riot tag is `DEMO`) and runs it through the real sync code into
-`.demo/site.sqlite3`. It skips sign-in and shows a banner saying the data is synthetic. It includes the
+`.demo/site.sqlite3`. Its Premier team is **Night Shift** (#NS), Advanced 3 in EU West, with Ash (Jett, the
+captain and a manager), Bramble (Sova), Cinder (Omen), Vale (Killjoy) and Rune (KAY/O), and Moss and Pip on the
+bench, over four stages: a title in Stage 2, a semi-final in Stage 3, and today as a match day in Stage 4. It
+uses no real credentials and makes no HenrikDev or AI calls; anything saved in it stays in `.demo/`. It skips sign-in and shows a banner saying the data is synthetic. It includes the
 awkward cases: a member with a main and two smurfs, an older registration without a PUUID, a player whose rank
 can't be fetched, matches with no scoreboard, and a registered player who has left the server, so isn't listed.
 
@@ -258,4 +365,13 @@ cd web && npm run dev    # http://localhost:5173, proxies /api and /auth to port
   pages per sync. A higher `SITE_REQUEST_BUDGET` speeds it up. HenrikDev only has games from when it first
   saw the account, so a history may stop earlier than the account's first game.
 
-Premier standings, weekly recaps and playbooks aren't on the site yet.
+- **The Premier pages say the team isn't configured**: set `TEAM_ID` (or `TEAM_NAME` and `TEAM_TAG`) for the
+  bot and restart it. The team appears after the next sync.
+- **"Agent picks are being saved by someone else"**: the bot or another manager held the `agents.json` lock for
+  more than five seconds. Try again.
+- **A lineup save says someone changed it**: it was changed in Discord or by another manager after the page
+  loaded. The page now shows the newer lineup; make the change again.
+- **A scouting request stays queued**: the bot runs one per sync. It fails with a message if HenrikDev has no
+  team by that name and tag.
+
+Weekly recaps aren't on the site yet.

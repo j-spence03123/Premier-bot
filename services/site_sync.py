@@ -25,6 +25,7 @@ from services.discord_helpers import find_guild_members
 from services.errors import is_unexpected
 from services.match_history import cached_match_detail, match_detail_key, peek_match_detail
 from services.matchfeed_cycle import MATCHFEED_CACHE_SECONDS
+from services.premier_sync import AI_INSIGHTS_PER_SYNC, PremierSync, write_insight
 from services.recap_store import pick_recaps
 from services.valorant_api import (
     RequestPacer,
@@ -45,6 +46,7 @@ from website.build import (
     rank_points_v2,
     stored_match,
 )
+from website.premier_state import PremierState
 from website.store import SiteStore
 
 if TYPE_CHECKING:
@@ -88,6 +90,12 @@ class RequestBudget:
         return True
 
 
+def _is_manager(member: Any) -> bool:
+    """Team managers on the website are the server's administrators, as for /assignagent and the imports."""
+    permissions = getattr(member, "guild_permissions", None)
+    return bool(getattr(permissions, "administrator", False))
+
+
 def _iso(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -96,7 +104,10 @@ class SiteSync:
     """One website sync."""
 
     def __init__(self, client: discord.Client, app: App, store: SiteStore, guild_id: str, *,
-                 budget: RequestBudget, pacer: RequestPacer | None = None):
+                 budget: RequestBudget, pacer: RequestPacer | None = None,
+                 premier_state: PremierState | None = None, ai_insights: bool = True):
+        self.premier_state = premier_state
+        self.ai_insights = ai_insights
         self.client = client
         self.app = app
         self.store = store
@@ -122,7 +133,38 @@ class SiteSync:
             return False
         logger.info("Website sync published %d members and %d accounts (%d requests left, %d deferred)",
                     len(snapshot["members"]), len(snapshot["accounts"]), self.budget.left, self.budget.skipped)
+        if self.ai_insights:
+            try:
+                await self.write_insights(now)
+            except Exception as exc:
+                logger.warning("Premier insights weren't refreshed: %s", exc, exc_info=is_unexpected(exc))
         return True
+
+    async def write_insights(self, now: datetime) -> int:
+        """Ask the AI to word the insights whose facts changed since they were last written, a few per sync.
+        Pages show the plain-statistics version of any insight without a current AI version."""
+        from website.premier_views import insight_requests
+        from website.store import open_reader
+        loop = asyncio.get_running_loop()
+
+        def wanted() -> list[tuple[str, dict[str, Any], str]]:
+            with open_reader(self.store.path) as reader:
+                return insight_requests(reader)
+
+        requests = await loop.run_in_executor(None, wanted)
+        known = await loop.run_in_executor(None, self.store.insight_hashes)
+        written = 0
+        for key, facts, digest in requests:
+            if written >= AI_INSIGHTS_PER_SYNC:
+                break
+            if known.get(key) == digest:
+                continue
+            answer = await write_insight(self.app, facts)
+            if answer is None:
+                return written  # AI is off or unavailable: try again next sync
+            await loop.run_in_executor(None, self.store.save_insight, key, digest, answer[0], answer[1], _iso(now))
+            written += 1
+        return written
 
     # ---------- API ----------
     async def get(self, path: str, max_age: float, ttl: float | None = SHARED_TTL, **params: Any) -> Any:
@@ -249,7 +291,21 @@ class SiteSync:
         snapshot["matches"] = list(matches.values())
         snapshot["recaps"] = self.recaps()
         snapshot["catalog"] = await self.catalog()
+        snapshot["managers"] = [str(uid) for uid, member in members.items() if _is_manager(member)]
+        snapshot["premier"] = await self.collect_premier(now, squad | set(backfilling), state.get("premier") or {})
         return snapshot
+
+    async def collect_premier(self, now: datetime, squad: set[str], stored: dict[str, Any]) -> dict[str, Any] | None:
+        """The Premier part of the snapshot, or None (keeping the last good Premier data) if it fails."""
+        try:
+            premier = PremierSync(self, self.premier_state)
+            data = await premier.collect(now, squad, stored)
+            data["scouts"] = await premier.scouts(now, stored.get("scouts") or {})
+            return data
+        except Exception as exc:
+            logger.warning("Website sync couldn't collect Premier data; keeping the last good copy: %s", exc,
+                           exc_info=is_unexpected(exc))
+            return None
 
     async def collect_account(self, account: dict[str, Any], region: str, state: dict[str, Any],
                               now: datetime) -> dict[str, Any]:

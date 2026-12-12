@@ -1,6 +1,8 @@
 """Access the bot's JSON-backed state files."""
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -130,6 +132,13 @@ class BotState:
             if before and current and schedule(before) == schedule(current):
                 current["last_reminder_date"] = config.get("last_reminder_date")
         self.save_queue_schedules(latest)
+
+    @contextmanager
+    def lock_agents(self) -> Iterator[None]:
+        """Hold agents.json's lock around a load-change-save, so a lineup saved on the website meanwhile isn't lost."""
+        from website.premier_state import agents_lock
+        with agents_lock(self.settings.agents_file):
+            yield
 
     def load_agents(self) -> State:
         return self._read(self.settings.agents_file)

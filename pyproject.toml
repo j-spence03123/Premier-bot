@@ -35,7 +35,7 @@ files = [
     "utils/premier_seasons.py", "services/valorant_api.py", "services/cache.py", "services/json_store.py",
     "services/bot_state.py", "services/errors.py", "services/discord_helpers.py", "services/match_history.py",
     "services/matchfeed.py", "services/clutch_store.py", "services/matchfeed_cycle.py", "services/background_tasks.py",
-    "services/site_sync.py", "website",
+    "services/site_sync.py", "services/premier_sync.py", "services/scouting.py", "website",
 ]
 follow_imports = "silent"
 ignore_missing_imports = true
