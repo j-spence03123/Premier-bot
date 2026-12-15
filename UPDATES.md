@@ -9,6 +9,9 @@ The bot posts new entries here to every match feed channel the next time it star
 - On its very first run the bot posts only the newest entry, so older history is never spammed.
 -->
 
+## 2026-12-15
+VICTIM now goes to anyone with as many deaths as rounds played. New GIGA VICTIM tag for anyone who dies more times than there were rounds.
+
 ## 2026-12-12 b
 Admins can now use /deregister to unlink someone's accounts, or just one of their smurfs.
 
