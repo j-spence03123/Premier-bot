@@ -51,7 +51,9 @@ def _play_recap(map_name, won, our_score, their_score, tracked, all_teammates, d
                 label = "an ace" if tag == "ACE" else "a quad"
                 events.append(f"{name} landed {label} and immediately became impossible to queue with")
             elif tag == "VICTIM":
-                events.append(f"{name} died in every round, a truly committed performance")
+                events.append(f"{name} died once for every round played, a truly committed performance")
+            elif tag == "GIGA VICTIM":
+                events.append(f"{name} died more times than there were rounds, which takes real dedication")
             elif tag == "ENTRY":
                 events.append(f"{name} kicked open {item['fb']} rounds with first bloods")
             elif tag == "DINK MACHINE":
@@ -180,16 +182,6 @@ def _play_headline(all_teammates, our_score, their_score, registered_only=False,
     if acs < 100:
         return f"{name}'S CROSSHAIR TOOK THE NIGHT OFF"
     return f"{name}'S LOWEST IMPACT: {acs} ACS"
-
-
-def _deaths_by_round(detail):
-    deaths = {}
-    for event in detail.get("kills") or []:
-        victim = (event.get("victim") or {}).get("puuid")
-        if victim:
-            round_number = event.get("round", 0) or 0
-            deaths.setdefault(round_number, {})[victim] = deaths.setdefault(round_number, {}).get(victim, 0) + 1
-    return deaths
 
 
 def _clutch_wins(detail, players):

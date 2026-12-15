@@ -30,6 +30,7 @@ export const TAG_STYLES: Record<string, TagStyle> = {
   "BAITED": { fill: "#682737", ink: "#ee8ba4", solid: false },
   "LVP": { fill: "#682727", ink: "#ee8b8b", solid: false },
   "VICTIM": { fill: "#7d1024", ink: "#ffc4cc", solid: true },
+  "GIGA VICTIM": { fill: "#3c0610", ink: "#ff465a", solid: true },
   "TEAM KILLER": { fill: "#c81e1e", ink: "#ffffff", solid: true },
   "CHOKER": { fill: "#683a20", ink: "#f0aa78", solid: false },
   "TOURIST": { fill: "#584834", ink: "#e0c4a0", solid: false },

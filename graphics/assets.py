@@ -59,6 +59,7 @@ PLAY_TAG_STYLES = {
     "BAITED": ((104, 39, 55), (238, 139, 164)),         # rose
     "LVP": ((104, 39, 39), (238, 139, 139)),            # red
     "VICTIM": ((125, 16, 36), (255, 196, 204), 235),    # solid crimson
+    "GIGA VICTIM": ((60, 6, 16), (255, 70, 90), 245),   # solid near-black with blood-red text
     "TEAM KILLER": ((200, 30, 30), (255, 255, 255), 235),  # solid red
     "CHOKER": ((104, 58, 32), (240, 170, 120)),         # rust
     "TOURIST": ((88, 72, 52), (224, 196, 160)),         # sand

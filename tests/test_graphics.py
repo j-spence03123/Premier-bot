@@ -552,6 +552,19 @@ def test_tourist_counts_rounds_without_a_kill_or_assist():
     assert "TOURIST" not in _tags_for(players, enemies, kills + assists)["Red-4"]
 
 
+def test_victim_tags_compare_total_deaths_with_rounds():
+    players, enemies = _roast_lobby()
+    for player, deaths in zip(players, (20, 23, 19, 20, 14)):  # _tags_for plays 20 rounds
+        player["stats"]["deaths"] = deaths
+
+    tags = _tags_for(players, enemies)
+
+    assert "VICTIM" in tags["Red-0"] and "GIGA VICTIM" not in tags["Red-0"]
+    assert "GIGA VICTIM" in tags["Red-1"] and "VICTIM" not in tags["Red-1"]
+    assert not {"VICTIM", "GIGA VICTIM"} & set(tags["Red-2"])
+    assert "VICTIM" in tags["Red-3"]  # shared, like ACE
+
+
 def test_tourist_is_not_guessed_without_kill_events():
     players, enemies = _roast_lobby()
 

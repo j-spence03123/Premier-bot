@@ -4,7 +4,7 @@ import re
 from PIL import Image, ImageDraw
 
 from utils.formatting import parse_time, uk_time
-from utils.match_summary import _clutch_rounds, _deaths_by_round, _play_headline, _play_recap
+from utils.match_summary import _clutch_rounds, _play_headline, _play_recap
 from utils.performance_score import riot_performance
 from utils.riot_id import riot_key
 
@@ -57,7 +57,7 @@ def _report_missing_fields(detail):
 
 
 # Tags every eligible player keeps, even when a teammate earned the same one.
-SHARED_TAGS = {"ACE", "4K", "3K", "CLUTCH", "VICTIM", "KNIFE", "KNIFED", "AFK"}
+SHARED_TAGS = {"ACE", "4K", "3K", "CLUTCH", "VICTIM", "GIGA VICTIM", "KNIFE", "KNIFED", "AFK"}
 OPERATOR_MIN_KILLS = 6
 EXIT_FARMER_MIN_KILLS = 2
 EXIT_FARMER_MIN_SHARE = 0.1  # exit kills as a share of the player's total kills
@@ -282,7 +282,6 @@ def _build_tracked(detail, queued_players, all_teammates, round_count, kills_per
                    first_bloods, first_deaths, top_score, low_score):
     """Work out each queued player's stat line and the tags they earned this match."""
     _report_missing_fields(detail)
-    deaths_by_round = _deaths_by_round(detail)
     clutch_wins, clutch_losses = _clutch_rounds(detail, all_teammates)
     plants = _plants(detail)
     operator_kills, eco_kills, team_kills, knife_kills = _kill_events(detail)
@@ -367,8 +366,10 @@ def _build_tracked(detail, queued_players, all_teammates, round_count, kills_per
             tags.append("SURVIVOR")
         if clutch_wins.get(puuid, 0):
             tags.append(f"CLUTCH x{clutch_wins[puuid]}")
-        death_rounds = sum(1 for events in deaths_by_round.values() if events.get(puuid, 0) > 0)
-        if round_count > 0 and death_rounds >= round_count: tags.append("VICTIM")
+        # Total deaths against rounds played: more deaths than rounds takes a revive and dying again.
+        deaths = st.get("deaths", 0)
+        if round_count > 0 and deaths > round_count: tags.append("GIGA VICTIM")
+        elif round_count > 0 and deaths == round_count: tags.append("VICTIM")
         if low_score is not None and st.get("score", 0) == low_score: tags.append("LVP")
         if knifed.get(puuid, 0):
             tags.append("KNIFED" if knifed[puuid] == 1 else f"KNIFED x{knifed[puuid]}")
