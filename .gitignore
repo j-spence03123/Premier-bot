@@ -43,3 +43,6 @@ site_sessions.sqlite3-*
 .demo/
 web/node_modules/
 web/dist/
+
+# Local logs, e.g. from running the website demo.
+*.log

@@ -5,7 +5,7 @@ import json
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -209,6 +209,20 @@ async def test_a_viewer_without_linked_accounts_gets_no_profile_link(tmp_path, s
         assert session["signed_in"] and session["member"] is None
     finally:
         await client.close()
+
+
+def test_the_sessions_file_is_readable_by_its_owner_only(tmp_path, caplog):
+    path = tmp_path / "sessions.sqlite3"
+    SessionStore(path).create("1001", "Ash", TOKEN)
+    assert path.stat().st_mode & 0o777 == 0o600
+
+    path.chmod(0o644)  # a file from before this check is tightened on the next start
+    SessionStore(path)
+    assert path.stat().st_mode & 0o777 == 0o600
+
+    with patch("website.auth.os.chmod", side_effect=PermissionError("not yours")):
+        SessionStore(path)  # a file the site can't change still opens, with a warning
+    assert "Couldn't make" in caplog.text
 
 
 # ---------- Membership re-checks ----------

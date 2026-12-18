@@ -5,13 +5,16 @@ confirms is a member of the website's server gets a session. Membership is check
 while they use the site, so leaving the server ends their access.
 
 The browser holds only a random session cookie. The session itself, with the user's Discord ID and OAuth tokens,
-stays in ``site_sessions.sqlite3`` on the server, keyed by a hash of that cookie.
+stays in ``site_sessions.sqlite3`` on the server, keyed by a hash of that cookie. Only the site's own user can
+read that file.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
+import os
 import secrets
 import sqlite3
 import time
@@ -23,6 +26,8 @@ from typing import Any
 from urllib.parse import urlencode
 
 import aiohttp
+
+logger = logging.getLogger(__name__)
 
 DISCORD_API = "https://discord.com/api/v10"
 AUTHORIZE_URL = "https://discord.com/oauth2/authorize"
@@ -64,8 +69,20 @@ class SessionStore:
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._make_private()
         with self._db() as db:
             db.executescript(SESSION_SCHEMA)
+
+    def _make_private(self) -> None:
+        """Create the file readable by its owner only, and tighten an older one: it holds members' Discord tokens.
+
+        SQLite gives its journal files the database file's permissions, so they stay private too.
+        """
+        try:
+            os.close(os.open(self.path, os.O_CREAT | os.O_WRONLY, 0o600))
+            os.chmod(self.path, 0o600)
+        except OSError as exc:
+            logger.warning("Couldn't make %s private: %s", self.path, exc)
 
     @contextmanager
     def _db(self) -> Iterator[sqlite3.Connection]:
