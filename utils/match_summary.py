@@ -54,6 +54,8 @@ def _play_recap(map_name, won, our_score, their_score, tracked, all_teammates, d
                 events.append(f"{name} died once for every round played, a truly committed performance")
             elif tag == "GIGA VICTIM":
                 events.append(f"{name} died more times than there were rounds, which takes real dedication")
+            elif tag == "PI":
+                events.append(f"{name} went 3/14 at one point, mathematically perfect and nothing else")
             elif tag == "ENTRY":
                 events.append(f"{name} kicked open {item['fb']} rounds with first bloods")
             elif tag == "DINK MACHINE":

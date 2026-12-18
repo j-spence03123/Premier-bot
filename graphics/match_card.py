@@ -57,7 +57,8 @@ def _report_missing_fields(detail):
 
 
 # Tags every eligible player keeps, even when a teammate earned the same one.
-SHARED_TAGS = {"ACE", "4K", "3K", "CLUTCH", "VICTIM", "GIGA VICTIM", "KNIFE", "KNIFED", "AFK"}
+SHARED_TAGS = {"ACE", "4K", "3K", "CLUTCH", "VICTIM", "GIGA VICTIM", "PI", "KNIFE", "KNIFED", "AFK"}
+PI_KILLS, PI_DEATHS = 3, 14  # a running 3/14 at any point in the match
 OPERATOR_MIN_KILLS = 6
 EXIT_FARMER_MIN_KILLS = 2
 EXIT_FARMER_MIN_SHARE = 0.1  # exit kills as a share of the player's total kills
@@ -177,6 +178,37 @@ def _kill_events(detail):
     return operator, eco, team_kills, knife
 
 
+def _number(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+def _pi_players(detail):
+    """Players whose running kills and deaths stood at exactly 3 and 14 at some point in the match (3.14).
+
+    Kill events are replayed in order (round, then time in the round). Every death counts, as on the scoreboard;
+    only kills of enemies count as kills.
+    """
+    team_by_puuid = {p.get("puuid"): p.get("team_id") for p in detail.get("players") or [] if p.get("puuid")}
+    events = sorted(enumerate(event for event in detail.get("kills") or [] if isinstance(event, dict)),
+                    key=lambda pair: (_number(pair[1].get("round")), _number(pair[1].get("time_in_round_in_ms")),
+                                      pair[0]))
+    kills, deaths, found = {}, {}, set()
+    for _, event in events:
+        killer = (event.get("killer") or {}).get("puuid")
+        victim = (event.get("victim") or {}).get("puuid")
+        if victim:
+            deaths[victim] = deaths.get(victim, 0) + 1
+        if killer and victim and killer != victim:
+            killer_team = team_by_puuid.get(killer) or (event.get("killer") or {}).get("team")
+            victim_team = team_by_puuid.get(victim) or (event.get("victim") or {}).get("team")
+            if not (killer_team and killer_team == victim_team):
+                kills[killer] = kills.get(killer, 0) + 1
+        for puuid in (killer, victim):
+            if puuid and kills.get(puuid, 0) == PI_KILLS and deaths.get(puuid, 0) == PI_DEATHS:
+                found.add(puuid)
+    return found
+
+
 def _round_decided_at(round_data):
     """Time in the round the result was settled: the defuse, or the plant plus the spike timer. None otherwise."""
     result = str(round_data.get("result") or round_data.get("end_type") or "").casefold()
@@ -286,6 +318,7 @@ def _build_tracked(detail, queued_players, all_teammates, round_count, kills_per
     plants = _plants(detail)
     operator_kills, eco_kills, team_kills, knife_kills = _kill_events(detail)
     exit_kills = _exit_kills(detail)
+    pi_players = _pi_players(detail)
     teammate_ids = {p.get("puuid") for p in all_teammates}
 
     def team_max(counts):
@@ -370,6 +403,7 @@ def _build_tracked(detail, queued_players, all_teammates, round_count, kills_per
         deaths = st.get("deaths", 0)
         if round_count > 0 and deaths > round_count: tags.append("GIGA VICTIM")
         elif round_count > 0 and deaths == round_count: tags.append("VICTIM")
+        if puuid in pi_players: tags.append("PI")
         if low_score is not None and st.get("score", 0) == low_score: tags.append("LVP")
         if knifed.get(puuid, 0):
             tags.append("KNIFED" if knifed[puuid] == 1 else f"KNIFED x{knifed[puuid]}")

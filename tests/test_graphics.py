@@ -565,6 +565,31 @@ def test_victim_tags_compare_total_deaths_with_rounds():
     assert "VICTIM" in tags["Red-3"]  # shared, like ACE
 
 
+def test_pi_needs_a_running_3_and_14_at_the_same_moment():
+    players, enemies = _roast_lobby()
+    kills = []
+    # Red-0: 14 deaths, with their third kill landing between the 13th and 14th death, so 3/14 happens at once.
+    for r in range(13):
+        kills.append(_kill(r, "Blue-0", "Red-0", time=20_000))
+    kills += [_kill(r, "Red-0", "Blue-1", time=10_000) for r in range(2)]
+    kills += [_kill(13, "Red-0", "Blue-1", time=5_000), _kill(13, "Blue-0", "Red-0", time=30_000)]
+    # Red-1: 3 kills and 15 deaths, but every kill comes after the 15th death, so never 3/14 at once.
+    kills += [_kill(r, "Blue-2", "Red-1", time=20_000) for r in range(15)]
+    kills += [_kill(r, "Red-1", "Blue-3", time=30_000) for r in range(14, 17)]
+    # Red-2: 3/14 only if their team kill counted as a kill; it doesn't.
+    kills += [_kill(r, "Blue-4", "Red-2", time=20_000) for r in range(14)]
+    kills += [_kill(r, "Red-2", "Blue-4", time=10_000) for r in range(2)] + [_kill(15, "Red-2", "Red-3", time=1)]
+    # Red-4: same as Red-0, but listed out of order: events are sorted by round and time first.
+    red4 = [_kill(r, "Blue-1", "Red-4", time=20_000) for r in range(14)] + \
+        [_kill(r, "Red-4", "Blue-2", time=10_000) for r in range(3)]
+    kills += list(reversed(red4))
+
+    tags = _tags_for(players, enemies, kills)
+
+    assert "PI" in tags["Red-0"] and "PI" in tags["Red-4"]  # shared, like VICTIM
+    assert "PI" not in tags["Red-1"] and "PI" not in tags["Red-2"]
+
+
 def test_tourist_is_not_guessed_without_kill_events():
     players, enemies = _roast_lobby()
 
