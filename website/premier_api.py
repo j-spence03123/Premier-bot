@@ -261,7 +261,7 @@ def set_availability(view: PremierView, body: dict[str, Any], request: web.Reque
         raise Refused(403, "forbidden", "Only players on the Premier roster can set availability.")
     window, status = body.get("window"), body.get("status")
     known = {item["start"] for week in view.weeks() for item in week["windows"]}
-    if window not in known:
+    if not isinstance(window, str) or window not in known:
         raise Refused(400, "invalid", "That queue window isn't on the schedule.")
     if status is not None and status not in STATUSES:
         raise Refused(400, "invalid", "Choose available, maybe or unavailable.")
@@ -285,7 +285,7 @@ def save_lineup(view: PremierView, body: dict[str, Any], request: web.Request, v
     for entry in starters:
         member = entry.get("member") if isinstance(entry, dict) else None
         agent = agents.get(str((entry or {}).get("agent") or "").casefold()) if isinstance(entry, dict) else None
-        if member not in roster:
+        if not isinstance(member, str) or member not in roster:
             raise Refused(400, "invalid", "Every starter must be on the Premier roster.")
         if not agent:
             raise Refused(400, "invalid", "Pick a valid agent for every starter.")
@@ -296,7 +296,11 @@ def save_lineup(view: PremierView, body: dict[str, Any], request: web.Request, v
             raise Refused(400, "duplicate_agent", f"{agent} is picked twice.")
         picks[discord_id] = agent
         order.append(discord_id)
-    bench = [view.ids[member] for member in body.get("bench") or [] if member in roster and view.ids[member] not in picks]
+    bench_in = body.get("bench") or []
+    if not isinstance(bench_in, list):
+        raise Refused(400, "invalid", "The bench must be a list of players.")
+    bench = [view.ids[member] for member in bench_in
+             if isinstance(member, str) and member in roster and view.ids[member] not in picks]
     sync = body.get("sync_discord", True) is not False
     key = week_pick_key(week, view.guild_id)
 
@@ -434,16 +438,17 @@ def save_config(view: PremierView, body: dict[str, Any], request: web.Request, v
         state.set_config("captain", view.ids[member] if member else None, viewer["user_id"])
     if "placement" in body:
         placement = body["placement"]
-        if not isinstance(placement, dict) or placement.get("stage") not in {stage["id"] for stage in view.stages}:
+        stage_id = placement.get("stage") if isinstance(placement, dict) else None
+        if not isinstance(stage_id, str) or stage_id not in {stage["id"] for stage in view.stages}:
             raise Refused(400, "invalid", "Choose a stage.")
         finish = placement.get("finish")
         if finish is not None and finish not in FINISH_CHOICES:
             raise Refused(400, "invalid", "Choose one of the listed finishes.")
         placements = dict(view.config.get("placements") or {})
         if finish:
-            placements[placement["stage"]] = finish
+            placements[stage_id] = finish
         else:
-            placements.pop(placement["stage"], None)
+            placements.pop(stage_id, None)
         state.set_config("placements", placements, viewer["user_id"])
     return {"ok": True}
 

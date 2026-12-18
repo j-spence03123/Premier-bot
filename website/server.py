@@ -44,10 +44,15 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "same-origin",
     "X-Frame-Options": "DENY",
 }
+# Browsers that have seen the site once only reach it over HTTPS for a year. Sent only when SITE_URL is https, so a
+# localhost test over plain http never pins it.
+HSTS = "max-age=31536000"
 
 
 async def _security_headers(request: web.Request, response: web.StreamResponse) -> None:
     response.headers.update(SECURITY_HEADERS)
+    if request.app[SETTINGS].secure_cookies:
+        response.headers["Strict-Transport-Security"] = HSTS
     if request.path.startswith(("/api/", "/auth/")):
         response.headers["Cache-Control"] = "no-store"
 

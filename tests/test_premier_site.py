@@ -397,6 +397,59 @@ async def test_changes_need_the_csrf_token_and_the_sites_origin(data_dir, static
         await ash.client.close()
 
 
+ODD_VALUES = ([], {}, [[]], [{}], {"a": []}, 7, 1.5, True, None, "", "x" * 50)
+
+
+def with_odd_values(body, path=()):
+    """Copies of ``body`` with one value at a time, at any depth, replaced by a value of the wrong type."""
+    items = list(enumerate(body)) if isinstance(body, list) else list(body.items())
+    for key, value in items:
+        for odd in ODD_VALUES:
+            changed = json.loads(json.dumps(body))
+            changed[key] = odd
+            yield (*path, key), changed
+        if isinstance(value, (dict, list)) and value:
+            for where, inner in with_odd_values(value, (*path, key)):
+                changed = json.loads(json.dumps(body))
+                changed[key] = inner
+                yield where, changed
+
+
+async def test_malformed_saves_are_refused_as_invalid_not_server_errors(data_dir, static_dir):
+    ash, _ = await visitor(settings_for(data_dir, static_dir), MANAGER)
+    try:
+        window = (await ash.get("/api/premier/schedule"))["next"]["start"]
+        lineup = await ash.get("/api/premier/lineup")
+        strategy = (await ash.get("/api/premier/playbook"))["strategies"][0]
+        match_id = (await ash.get("/api/premier/dashboard"))["recent"][0]["id"]
+        stage = (await ash.get("/api/premier/history"))["stages"][-1]["stage"]["id"]
+        member = starters_of(lineup)[0]["member"]
+        draft = {"name": "Fuzz", "map": "Ascent", "side": "attack", "objective": "o", "steps": ["a"],
+                 "assignments": [{"role": "Entry", "agent": "Jett", "task": "t"}], "utility": "u",
+                 "links": ["https://example.com"], "diagram": {"markers": [{"kind": "step", "x": 0.5, "y": 0.5}]}}
+        saves = [
+            ("/api/premier/availability", {"window": window, "status": "maybe"}),
+            ("/api/premier/lineup", {"week": lineup["week"]["start"], "revision": lineup["revision"],
+                                     "starters": starters_of(lineup), "bench": [member], "sync_discord": False}),
+            ("/api/premier/favourites", {"strategy": strategy["id"], "on": True}),
+            ("/api/premier/strategies", {"draft": draft}),
+            (f"/api/premier/strategies/{strategy['id']}", {"revision": strategy["revision"], "draft": draft}),
+            ("/api/premier/scout", {"name": "Atlas", "tag": "ATL"}),
+            (f"/api/premier/matches/{match_id}/notes", {"text": "t", "vod": "https://example.com", "revision": 0}),
+            ("/api/premier/maps/ascent/notes", {"text": "t", "revision": 0}),
+            ("/api/premier/config", {"captain": member, "placement": {"stage": stage, "finish": "Final"}}),
+        ]
+        crashed = []
+        for path, valid in saves:
+            for where, body in with_odd_values(valid):
+                response = await ash.client.post(path, json=body, headers={"Origin": ORIGIN, "X-CSRF-Token": ash.csrf})
+                if response.status >= 500:
+                    crashed.append((path, where, body))
+        assert not crashed
+    finally:
+        await ash.client.close()
+
+
 async def test_members_answer_for_themselves_and_managers_run_the_team(data_dir, static_dir):
     settings = settings_for(data_dir, static_dir)
     bramble, context = await visitor(settings, PLAYER)

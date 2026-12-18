@@ -289,6 +289,16 @@ async def test_static_files_and_app_routes(tmp_path, site_db, static_dir):
         escape = await client.get("/assets/..%2F..%2Fsecret.txt")
         assert "outside" not in await escape.text()
         assert (await client.get("/api/unknown")).status == 404
+        assert "Strict-Transport-Security" not in (await client.get("/")).headers  # plain-http testing isn't pinned
+    finally:
+        await client.close()
+
+
+async def test_an_https_site_tells_browsers_to_stay_on_https(tmp_path, site_db, static_dir):
+    client = await client_for(settings_for(tmp_path, site_db, static_dir, public_url="https://squad.example.com"))
+    try:
+        for path in ("/", "/api/session", "/api/overview"):
+            assert (await client.get(path)).headers["Strict-Transport-Security"] == "max-age=31536000", path
     finally:
         await client.close()
 
