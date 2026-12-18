@@ -5,6 +5,7 @@ import { Problem } from "../components/Problem";
 import { AgentIcon, Bar, Card, Chips, Empty, KD, Loading, Pill, RankIcon, resultKind, RRChange, Segmented, Stat } from "../components/ui";
 import { average, byDay, clock, dateRange, dayKey, shortDate, largeIcon, num, plural, seasonLabel, signed, slotLabels, timeAgo } from "../format";
 import type { Act, ActPeak, HistoryMatch, PlayerForm, Profile as ProfileData, Rank, RankPoint, Tier } from "../types";
+import { VodTimeline } from "../vods/VodTimeline";
 
 type ResultFilter = "all" | "win" | "loss";
 const FORM_SAMPLE = 10;
@@ -30,7 +31,16 @@ export function Profile() {
   const act = wanted === ALL ? null : wanted ? (data.acts.find((item) => item.id === wanted) ?? null) : latest;
   const matches = act ? data.matches.filter((match) => match.act === act.id) : data.matches;
   const points = act ? data.rank_history.filter((point) => point.act === act.id) : data.rank_history;
-  const pick = (id: string) => setParams(id === latest?.id ? {} : { act: id }, { replace: true });
+  const pick = (id: string) =>
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (id === latest?.id) next.delete("act");
+        else next.set("act", id);
+        return next;
+      },
+      { replace: true },
+    );
 
   return (
     <div className={`page ${loading ? "refreshing" : ""}`}>
@@ -67,6 +77,8 @@ export function Profile() {
       {matches.length > 0 && <FormStrip form={formOf(matches.slice(0, FORM_SAMPLE))} />}
 
       <MatchHistory key={`${data.selected}-${act?.id ?? ALL}`} matches={matches} totals={data.totals} act={act} />
+
+      <VodTimeline member={data.member.slug} name={data.member.display_name} />
     </div>
   );
 }

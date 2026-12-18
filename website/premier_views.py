@@ -69,6 +69,35 @@ def lineup_revision(picks: dict[str, str], layout: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
 
+def agents_by_name(catalog: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The catalog's agents by lower-case name, each with its ID."""
+    return {str(info.get("name") or "").casefold(): {**info, "id": agent_id}
+            for agent_id, info in (catalog.get("agents") or {}).items() if info.get("name")}
+
+
+def agent_art(catalog: dict[str, Any], by_name: dict[str, dict[str, Any]], name: str | None,
+              agent_id: str | None = None) -> dict[str, Any] | None:
+    """An agent's name, icon, portrait, role and colours, by ID or name; None when neither is known."""
+    info = (catalog.get("agents") or {}).get(str(agent_id or "").lower()) or by_name.get(str(name or "").casefold())
+    if not info and not name:
+        return None
+    info = info or {}
+    known_id = agent_id or info.get("id")
+    icon = info.get("icon") or (f"https://media.valorant-api.com/agents/{known_id}/displayicon.png" if known_id else None)
+    portrait = info.get("portrait") or (f"https://media.valorant-api.com/agents/{known_id}/fullportrait.png"
+                                        if known_id else None)
+    return {"name": name or info.get("name"), "icon": icon, "portrait": portrait, "role": info.get("role"),
+            "role_icon": info.get("role_icon"), "colours": info.get("colours") or []}
+
+
+def agent_choices(catalog: dict[str, Any], by_name: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every agent to pick from, by name: the catalog's, else a built-in list."""
+    agents = [agent_art(catalog, by_name, info["name"], info["id"]) for info in by_name.values()]
+    if not agents:
+        agents = [agent_art(catalog, by_name, name) for name in FALLBACK_AGENTS]
+    return sorted((agent for agent in agents if agent), key=lambda agent: str(agent["name"]).casefold())
+
+
 class PremierView:
     """Premier page builders over one consistent read of the site store."""
 
@@ -96,8 +125,7 @@ class PremierView:
         self.puuid_member = {puuid: slug for slug, puuids in self.member_puuids.items() for puuid in puuids}
         self.maps_by_name = {str(art.get("name") or "").casefold(): art
                              for art in (self.site.catalog.get("maps") or {}).values() if art.get("name")}
-        self.agents_by_name = {str(info.get("name") or "").casefold(): {**info, "id": agent_id}
-                               for agent_id, info in (self.site.catalog.get("agents") or {}).items() if info.get("name")}
+        self.agents_by_name = agents_by_name(self.site.catalog)
         self._config: dict[str, Any] | None = None
         self._strategies: list[dict[str, Any]] = []
         self.stages = self._stages()
@@ -125,17 +153,7 @@ class PremierView:
                 "minimap": art.get("minimap"), "premier": art.get("premier")}
 
     def agent(self, name: str | None, agent_id: str | None = None) -> dict[str, Any] | None:
-        info = (self.site.catalog.get("agents") or {}).get(str(agent_id or "").lower()) or \
-            self.agents_by_name.get(str(name or "").casefold())
-        if not info and not name:
-            return None
-        info = info or {}
-        known_id = agent_id or info.get("id")
-        icon = info.get("icon") or (f"https://media.valorant-api.com/agents/{known_id}/displayicon.png" if known_id else None)
-        portrait = info.get("portrait") or (f"https://media.valorant-api.com/agents/{known_id}/fullportrait.png"
-                                            if known_id else None)
-        return {"name": name or info.get("name"), "icon": icon, "portrait": portrait, "role": info.get("role"),
-                "role_icon": info.get("role_icon"), "colours": info.get("colours") or []}
+        return agent_art(self.site.catalog, self.agents_by_name, name, agent_id)
 
     def team_badge(self, info: dict[str, Any] | None) -> dict[str, Any]:
         info = info or {}
@@ -449,10 +467,7 @@ class PremierView:
         }
 
     def agent_list(self) -> list[dict[str, Any]]:
-        agents = [self.agent(info["name"], info["id"]) for info in self.agents_by_name.values()]
-        if not agents:
-            agents = [self.agent(name) for name in FALLBACK_AGENTS]
-        return sorted((agent for agent in agents if agent), key=lambda agent: str(agent["name"]).casefold())
+        return agent_choices(self.site.catalog, self.agents_by_name)
 
     def roster(self, stage_id: str | None) -> dict[str, Any]:
         lineup = self.lineup()

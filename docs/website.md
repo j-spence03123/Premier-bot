@@ -1,8 +1,9 @@
 # Squad website
 
 A members-only website for the squad: the recent match feed, a player directory, player profiles with rank
-history and match history, full match scoreboards, and a [Premier section](#premier-section) for the team's
-schedule, lineup, maps, playbook, scouting and history. It is called **Premier** by default
+history and match history, full match scoreboards, a [Premier section](#premier-section) for the team's
+schedule, lineup, maps, playbook, scouting and history, and [VOD review](#vod-review), where members post YouTube
+VODs and the squad leaves timestamped notes on them. It is called **Premier** by default
 (set `SITE_NAME` to rename it). It uses the look of the bot's own cards: the same colours, Roboto, map art,
 W/L chips and play tags.
 
@@ -126,6 +127,34 @@ share cached HenrikDev responses, so scouting a team in one makes it cheaper in 
 Without `TEAM_ID` or `TEAM_NAME`/`TEAM_TAG` the Premier pages say so and show the schedule only. Without
 `season.json` there are no weeks to plan. Pages with nothing to show yet (no matches this stage, a map never
 played) say that rather than showing zeros.
+
+## VOD review
+
+A forum for reviewing games. Members post a YouTube VOD and everyone signed in can leave notes on it, pinned to a
+moment in the video.
+
+| Page | Address | What it shows |
+|---|---|---|
+| VODs | `/vods` | Every VOD, newest game first, with its thumbnail, player, agent, map and how many notes it has. Filter by player, agent and map. |
+| A VOD | `/vods/:id` | The video with its notes beside it. A note can be pinned to a time (type it, or press **Now** to take it from the player); clicking the time jumps the video there, and so does any time written in a note, like "dash at 2:15". Replies are one level deep. Notes can be read in the order they were posted or by video time. Below the video, the same player's other VODs on that agent, oldest to newest. |
+| Post or edit | `/vods/new`, `/vods/:id/edit` | A YouTube link (watch, `youtu.be`, Shorts or live links), a title, whose VOD it is, the agent, the map (optional), the day it was played and what to look at. |
+| Player profile | `/players/:id` | A **VOD review** timeline at the bottom: one tab per agent the player has VODs on, each a timeline from the newest game back, with the time between them, so you can see how they've come along on that agent. |
+
+Anyone signed in can post a VOD, of themselves or another member on the site, and leave notes. A VOD can be edited
+or deleted by whoever posted it, the player it's of, or a manager. A note can be edited by its author and
+deleted by its author or a manager; a deleted note with replies stays as "This note was deleted" so the
+replies still make sense. Two people editing the same VOD at once can't overwrite each other: the second save is
+refused and asked to reload.
+
+VODs and notes are saved in `DATA_DIR/vod_reviews.sqlite3`, which the website creates the first time someone
+posts. Nothing else writes it, and the bot's syncs never touch it; back it up with the rest of `DATA_DIR`.
+
+Videos play in YouTube's privacy-enhanced embed (`youtube-nocookie.com`), and thumbnails come from
+`i.ytimg.com`; the site's Content-Security-Policy allows exactly those two. YouTube only plays embeds that say
+which site they're on, so the player is sent the site's address (the origin only, never the page path). The page
+drives the player with YouTube's `postMessage` interface instead of loading YouTube's script, so the site still
+runs no third-party JavaScript. If the player can't be reached (a blocked or private video), times in the notes
+open the video on youtube.com at that moment instead.
 
 ## How it works
 

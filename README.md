@@ -16,7 +16,8 @@ A Discord bot that tracks a VALORANT squad: auto-posted match cards, rank change
 - **Update notes**: new entries in `UPDATES.md` are posted to each match feed channel the next time the bot starts.
 - **Squad website** (optional): a members-only site with Discord sign-in, showing the match feed, player directory,
   profiles with rank history and full scoreboards. The bot publishes its data, so page views never use the
-  HenrikDev API. See [docs/website.md](docs/website.md).
+  HenrikDev API. Members can also post YouTube VODs for review: the squad leaves notes pinned to moments in the
+  video, and each profile keeps a timeline of that player's VODs per agent. See [docs/website.md](docs/website.md).
 
 Run `/help` in Discord for the full command list.
 

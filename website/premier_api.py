@@ -135,27 +135,38 @@ def read(build: Callable[[PremierView, web.Request], Any]) -> Callable[[web.Requ
     return handler
 
 
+async def accept_change(request: web.Request) -> tuple[dict[str, str], dict[str, Any]]:
+    """The signed-in viewer and the JSON object they sent, once the change passes the checks every save needs:
+    a session, the site's own origin, the session's CSRF token and a small JSON object. Raises Refused otherwise."""
+    settings = _settings(request)
+    viewer = await _viewer(request)
+    if viewer is None:
+        raise Refused(401, "signed_out", "Your sign-in has ended. Sign in again to save.")
+    origin = request.headers.get("Origin")
+    if origin and origin.rstrip("/") != settings.public_url:
+        raise Refused(403, "bad_origin", "Changes can only be made from the site itself.")
+    from website.server import SESSION_COOKIE
+    expected = csrf_token(request.cookies.get(SESSION_COOKIE), settings.demo)
+    if not hmac.compare_digest(request.headers.get("X-CSRF-Token", ""), expected):
+        raise Refused(403, "bad_csrf", "This page is out of date. Reload it and try again.")
+    if request.content_length and request.content_length > MAX_BODY:
+        raise Refused(413, "too_large", "That's too much to save at once.")
+    try:
+        body = await request.json() if request.can_read_body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise Refused(400, "bad_json", "The request wasn't valid JSON.") from exc
+    if not isinstance(body, dict):
+        raise Refused(400, "bad_json", "The request must be a JSON object.")
+    return viewer, body
+
+
 def write(action: Callable[[PremierView, dict[str, Any], web.Request, dict[str, str]], Any]) -> Callable[[web.Request], Any]:
     async def handler(request: web.Request) -> web.StreamResponse:
         settings = _settings(request)
-        viewer = await _viewer(request)
-        if viewer is None:
-            return _error(401, "signed_out", "Your sign-in has ended. Sign in again to save.")
-        origin = request.headers.get("Origin")
-        if origin and origin.rstrip("/") != settings.public_url:
-            return _error(403, "bad_origin", "Changes can only be made from the site itself.")
-        from website.server import SESSION_COOKIE
-        expected = csrf_token(request.cookies.get(SESSION_COOKIE), settings.demo)
-        if not hmac.compare_digest(request.headers.get("X-CSRF-Token", ""), expected):
-            return _error(403, "bad_csrf", "This page is out of date. Reload it and try again.")
-        if request.content_length and request.content_length > MAX_BODY:
-            return _error(413, "too_large", "That's too much to save at once.")
         try:
-            body = await request.json() if request.can_read_body else {}
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return _error(400, "bad_json", "The request wasn't valid JSON.")
-        if not isinstance(body, dict):
-            return _error(400, "bad_json", "The request must be a JSON object.")
+            viewer, body = await accept_change(request)
+        except Refused as exc:
+            return _error(exc.status, exc.code, str(exc), **exc.extra)
 
         def work() -> Any:
             with open_reader(settings.site_db_file) as reader:

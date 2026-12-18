@@ -37,6 +37,7 @@ from website.demo_premier import (
 )
 from website.premier_state import STATE_DB_NAME, PremierState
 from website.store import SiteStore
+from website.vod_state import VOD_DB_NAME, VodStore
 
 SEED = 20261210
 GUILD_ID = "1"
@@ -518,10 +519,54 @@ async def publish_demo(folder: Path, *, now: datetime | None = None, failed_sync
     if not await demo_sync(world, store, premier=premier, premier_state=state).run(now):
         raise RuntimeError("The demo sync failed; see the log above")
     seed_state(state, premier, GUILD_ID)
+    seed_vods(VodStore(folder / VOD_DB_NAME), now)
     if failed_sync:
         store.record_failure((now + timedelta(minutes=5)).isoformat().replace("+00:00", "Z"),
                              "Demo: a later sync failed")
     return store.path
+
+
+# (video ID, title, agent, map, player, days ago, poster, notes). The video IDs are made up: the demo's embeds and
+# thumbnails show YouTube's "unavailable" state, which the pages handle.
+DEMO_VODS: list[tuple[str, str, str, str | None, str, int, str, str]] = [
+    ("demoAshJet1", "Jett on Ascent: entry timing", "Jett", "Ascent", "1001", 41, "1001",
+     "First ranked VOD on Jett this act. Focus: when to dash in versus waiting for the flash."),
+    ("demoAshJet2", "Jett Bind: dying first too often", "Jett", "Bind", "1001", 27, "1001",
+     "Feels like I'm taking the first duel without util. Tell me where."),
+    ("demoAshJet3", "Jett Lotus win, but sloppy mid-rounds", "Jett", "Lotus", "1001", 12, "1002", ""),
+    ("demoAshJet4", "Jett Haven: new op angles", "Jett", "Haven", "1001", 3, "1001",
+     "Trying the off-angle on C long from the review two weeks ago."),
+    ("demoAshRaz1", "Raze satchel entries on Split", "Raze", "Split", "1001", 19, "1001", ""),
+    ("demoBraSov1", "Sova recon lineups, Ascent defence", "Sova", "Ascent", "1002", 16, "1002",
+     "Checking whether the dart lineups are actually getting info."),
+    ("demoBraSov2", "Sova Sunset: post-plant shock darts", "Sova", "Sunset", "1002", 5, "1002", ""),
+]
+DEMO_COMMENTS: list[tuple[int, str, str, int | None, int | None]] = [
+    # (VOD index, author, body, seconds into the video, reply to comment number in this list, or None)
+    (0, "1002", "Dash came before the flash popped. Wait for the sound cue.", 94, None),
+    (0, "1001", "Yeah, I was early every round on A main. Fixing it.", None, 0),
+    (0, "1003", "Good trade setup here, Omen smoke covered you perfectly.", 212, None),
+    (1, "1002", "First death: no util, wide swing into two. Jiggle peek for info first.", 48, None),
+    (1, "1006", "Round 7 at 6:40 is the same thing again.", 400, None),
+    (1, "1001", "Ouch, okay. Will drill jiggle peeks.", None, 3),
+    (3, "1002", "The C long off-angle works great at 2:05, nobody checked it.", 125, None),
+    (5, "1001", "This dart hits nothing. Try the one off the pillar instead.", 77, None),
+]
+
+
+def seed_vods(store: VodStore, now: datetime) -> None:
+    """A few VODs with review notes, as the squad would have posted them."""
+    ids = []
+    names = {member["id"]: member["name"] for member in MEMBERS}
+    for video, title, agent, map_name, player, days, poster, notes in DEMO_VODS:
+        ids.append(store.create_vod({"video_id": video, "title": title, "description": notes, "agent": agent,
+                                     "map": map_name, "player_id": player,
+                                     "played_on": (now - timedelta(days=days)).date().isoformat()},
+                                    poster, names[poster]))
+    comments: list[int] = []
+    for vod, author, body, seconds, reply_to in DEMO_COMMENTS:
+        comments.append(store.add_comment(ids[vod], author, names[author], body, seconds,
+                                          comments[reply_to] if reply_to is not None else None))
 
 
 def build_demo(folder: Path, *, failed_sync: bool = False) -> Path:

@@ -11,6 +11,9 @@ import { SignIn } from "./pages/SignIn";
 import { PremierHome, premierRoutes } from "./premier/routes";
 import { PremierLayout } from "./premier/Layout";
 import type { SessionInfo, SyncStatus } from "./types";
+import { EditVod, NewVod } from "./vods/VodForm";
+import { VodList } from "./vods/VodList";
+import { VodPage } from "./vods/VodPage";
 
 const STATUS_REFRESH_MS = 120_000;
 const STALE_AFTER_MS = 30 * 60_000;
@@ -50,6 +53,7 @@ export function App() {
             <NavLink to="/" end>Overview</NavLink>
             <NavLink to="/players">Players</NavLink>
             <NavLink to="/premier">Premier</NavLink>
+            <NavLink to="/vods">VODs</NavLink>
           </nav>
           <SyncBadge />
           <div className="viewer">
@@ -70,6 +74,10 @@ export function App() {
           <Route path="/players/:member" element={<Profile />} />
           <Route path="/players/:member/:account" element={<Profile />} />
           <Route path="/matches/:matchId" element={<Match />} />
+          <Route path="/vods" element={<VodList />} />
+          <Route path="/vods/new" element={<NewVod />} />
+          <Route path="/vods/:vodId" element={<VodPage />} />
+          <Route path="/vods/:vodId/edit" element={<EditVod />} />
           <Route path="/premier" element={<PremierLayout />}>
             <Route index element={<PremierHome />} />
             {premierRoutes}

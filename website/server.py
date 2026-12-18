@@ -17,7 +17,7 @@ from typing import Any
 import aiohttp
 from aiohttp import web
 
-from website import premier_api
+from website import premier_api, vod_api
 from website.auth import DiscordOAuth, DiscordUnavailable, SessionStore, confirm_membership, member_display_name
 from website.config import SiteSettings
 from website.store import StoreUnavailable, open_reader
@@ -37,7 +37,8 @@ HTTP: web.AppKey[aiohttp.ClientSession] = web.AppKey("http", aiohttp.ClientSessi
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: https://media.valorant-api.com https://cdn.henrikdev.xyz; connect-src 'self'; font-src 'self'; "
+        "img-src 'self' data: https://media.valorant-api.com https://cdn.henrikdev.xyz https://i.ytimg.com; "
+        "connect-src 'self'; font-src 'self'; frame-src https://www.youtube-nocookie.com; "
         "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     ),
     "X-Content-Type-Options": "nosniff",
@@ -255,6 +256,7 @@ def create_app(settings: SiteSettings, *, oauth: DiscordOAuth | None = None,
     for path, build in ROUTES.items():
         app.router.add_get(path, _page(build))
     premier_api.add_routes(app)
+    vod_api.add_routes(app)
     app.router.add_get("/auth/login", login)
     app.router.add_get("/auth/callback", callback)
     app.router.add_post("/auth/logout", logout)
