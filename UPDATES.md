@@ -9,6 +9,9 @@ The bot posts new entries here to every match feed channel the next time it star
 - On its very first run the bot posts only the newest entry, so older history is never spammed.
 -->
 
+## 2026-12-21 b
+New on the site: The Casino. Bet credits on people's next games or play blackjack. Everyone starts with 100 credits and gets 10 per win. Bets show up in the match feed.
+
 ## 2026-12-21
 Player page: K/D, ACS, ADR and HS now show your stats for the selected act instead of your last 10 games. The last 10 results are still shown.
 
