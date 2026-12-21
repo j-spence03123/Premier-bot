@@ -74,7 +74,7 @@ export function Profile() {
         <RecordCard totals={data.totals} matches={matches} act={act} peak={act ? (data.act_peaks.find((item) => item.id === act.id) ?? null) : null} />
       </div>
 
-      {matches.length > 0 && <FormStrip form={formOf(matches.slice(0, FORM_SAMPLE))} />}
+      {matches.length > 0 && <FormStrip form={formOf(matches.slice(0, FORM_SAMPLE))} stats={formOf(matches)} scope={act ? "Act" : "All-time"} />}
 
       <MatchHistory key={`${data.selected}-${act?.id ?? ALL}`} matches={matches} totals={data.totals} act={act} />
 
@@ -247,7 +247,8 @@ function RecordCard({ totals, matches, act, peak }: { totals: ProfileData["total
   );
 }
 
-function FormStrip({ form }: { form: PlayerForm }) {
+/** The last few results on the left; K/D, ACS, ADR and HS over every game in the picked act (or all of them). */
+function FormStrip({ form, stats, scope }: { form: PlayerForm; stats: PlayerForm; scope: string }) {
   const chips = [...form.results].reverse();
   return (
     <Card>
@@ -270,10 +271,10 @@ function FormStrip({ form }: { form: PlayerForm }) {
             </b>
           </div>
         </div>
-        <Stat label="K/D">{form.kd ?? "–"}</Stat>
-        <Stat label="Avg ACS">{num(form.acs)}</Stat>
-        <Stat label="Avg ADR">{num(form.adr)}</Stat>
-        <Stat label="Avg HS">{num(form.hs, "%")}</Stat>
+        <Stat label={`${scope} K/D`}>{stats.kd ?? "–"}</Stat>
+        <Stat label={`${scope} ACS`}>{num(stats.acs)}</Stat>
+        <Stat label={`${scope} ADR`}>{num(stats.adr)}</Stat>
+        <Stat label={`${scope} HS`}>{num(stats.hs, "%")}</Stat>
       </div>
     </Card>
   );
