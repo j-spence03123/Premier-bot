@@ -156,9 +156,9 @@ drives the player with YouTube's `postMessage` interface instead of loading YouT
 runs no third-party JavaScript. If the player can't be reached (a blocked or private video), times in the notes
 open the video on youtube.com at that moment instead.
 
-## Gambling
+## The Casino
 
-`/gambling` is play money: credits can't be bought or cashed out. Everyone starts with 100 and earns 10 for every
+`/casino` is play money: credits can't be bought or cashed out. Everyone starts with 100 and earns 10 for every
 competitive game they win on a linked account.
 
 - **Bets** are on a player's next game: the first competitive game they start after the bet is placed, on any linked

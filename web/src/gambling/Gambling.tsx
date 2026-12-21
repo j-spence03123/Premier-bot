@@ -17,7 +17,7 @@ const TABS: { value: Tab; label: string }[] = [
   { value: "leaderboard", label: "Leaderboard" },
 ];
 
-/** /gambling: bets on players' next games, blackjack and who has the most credits. All play money. */
+/** /casino: bets on players' next games, blackjack and who has the most credits. All play money. */
 export function Gambling() {
   const { data, error, reload } = useApi<GamblingData>("/api/gambling");
   const [params, setParams] = useSearchParams();
@@ -27,7 +27,7 @@ export function Gambling() {
   useEffect(() => setCredits(null), [data]);
 
   if (error && !data) return <Problem error={error} reload={reload} />;
-  if (!data) return <Loading label="Loading the gambling page" />;
+  if (!data) return <Loading label="Loading the casino" />;
   const balance = credits ?? data.me.credits;
 
   return (
@@ -35,7 +35,7 @@ export function Gambling() {
       <div className="page-title">
         <div>
           <div className="label">Play money only</div>
-          <h1>Gambling</h1>
+          <h1>The Casino</h1>
         </div>
         <div className="balance" role="status">
           <span className="label">Your credits</span>
@@ -46,7 +46,7 @@ export function Gambling() {
         Everyone starts with {data.rules.starting_credits} credits and earns {data.rules.win_reward} for each competitive game they win.
       </p>
       <Segmented
-        label="Gambling sections"
+        label="Casino sections"
         value={tab}
         onChange={(value) => setParams(value === "bets" ? {} : { tab: value }, { replace: true })}
         options={TABS}

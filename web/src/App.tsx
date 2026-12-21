@@ -55,7 +55,7 @@ export function App() {
             <NavLink to="/players">Players</NavLink>
             <NavLink to="/premier">Premier</NavLink>
             <NavLink to="/vods">VODs</NavLink>
-            <NavLink to="/gambling">Gambling</NavLink>
+            <NavLink to="/casino">Casino</NavLink>
           </nav>
           <SyncBadge />
           <div className="viewer">
@@ -80,7 +80,7 @@ export function App() {
           <Route path="/vods/new" element={<NewVod />} />
           <Route path="/vods/:vodId" element={<VodPage />} />
           <Route path="/vods/:vodId/edit" element={<EditVod />} />
-          <Route path="/gambling" element={<Gambling />} />
+          <Route path="/casino" element={<Gambling />} />
           <Route path="/premier" element={<PremierLayout />}>
             <Route index element={<PremierHome />} />
             {premierRoutes}
