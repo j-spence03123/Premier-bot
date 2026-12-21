@@ -3,6 +3,7 @@ import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { getJson, useApi } from "./api";
 import { Empty, Loading } from "./components/ui";
 import { dateTime, timeAgo } from "./format";
+import { Gambling } from "./gambling/Gambling";
 import { Match } from "./pages/Match";
 import { Overview } from "./pages/Overview";
 import { Players } from "./pages/Players";
@@ -54,6 +55,7 @@ export function App() {
             <NavLink to="/players">Players</NavLink>
             <NavLink to="/premier">Premier</NavLink>
             <NavLink to="/vods">VODs</NavLink>
+            <NavLink to="/gambling">Gambling</NavLink>
           </nav>
           <SyncBadge />
           <div className="viewer">
@@ -78,6 +80,7 @@ export function App() {
           <Route path="/vods/new" element={<NewVod />} />
           <Route path="/vods/:vodId" element={<VodPage />} />
           <Route path="/vods/:vodId/edit" element={<EditVod />} />
+          <Route path="/gambling" element={<Gambling />} />
           <Route path="/premier" element={<PremierLayout />}>
             <Route index element={<PremierHome />} />
             {premierRoutes}

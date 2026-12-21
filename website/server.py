@@ -17,7 +17,7 @@ from typing import Any
 import aiohttp
 from aiohttp import web
 
-from website import premier_api, vod_api
+from website import gambling_api, premier_api, vod_api
 from website.auth import DiscordOAuth, DiscordUnavailable, SessionStore, confirm_membership, member_display_name
 from website.config import SiteSettings
 from website.store import StoreUnavailable, open_reader
@@ -257,6 +257,7 @@ def create_app(settings: SiteSettings, *, oauth: DiscordOAuth | None = None,
         app.router.add_get(path, _page(build))
     premier_api.add_routes(app)
     vod_api.add_routes(app)
+    gambling_api.add_routes(app)
     app.router.add_get("/auth/login", login)
     app.router.add_get("/auth/callback", callback)
     app.router.add_post("/auth/logout", logout)

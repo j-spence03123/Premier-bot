@@ -40,6 +40,8 @@ site.sqlite3
 site.sqlite3-*
 site_sessions.sqlite3
 site_sessions.sqlite3-*
+gambling.sqlite3
+gambling.sqlite3-*
 .demo/
 web/node_modules/
 web/dist/

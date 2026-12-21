@@ -1867,8 +1867,14 @@ a.mention:hover {
     padding: 0 3px;
     border-top: 1px solid var(--edge);
   }
+  .nav {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
   .nav a {
-    padding: 0 9px;
+    padding: 0 7px;
+    font-size: 12px;
+    letter-spacing: 0.03em;
   }
   .sync {
     font-size: 12px;

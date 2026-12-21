@@ -35,6 +35,7 @@ from website.demo_premier import (
     seed_state,
     write_files,
 )
+from website.gambling_state import GAMBLING_DB_NAME, GamblingStore
 from website.premier_state import STATE_DB_NAME, PremierState
 from website.store import SiteStore
 from website.vod_state import VOD_DB_NAME, VodStore
@@ -520,6 +521,7 @@ async def publish_demo(folder: Path, *, now: datetime | None = None, failed_sync
         raise RuntimeError("The demo sync failed; see the log above")
     seed_state(state, premier, GUILD_ID)
     seed_vods(VodStore(folder / VOD_DB_NAME), now)
+    seed_gambling(GamblingStore(folder / GAMBLING_DB_NAME), world)
     if failed_sync:
         store.record_failure((now + timedelta(minutes=5)).isoformat().replace("+00:00", "Z"),
                              "Demo: a later sync failed")
@@ -567,6 +569,30 @@ def seed_vods(store: VodStore, now: datetime) -> None:
     for vod, author, body, seconds, reply_to in DEMO_COMMENTS:
         comments.append(store.add_comment(ids[vod], author, names[author], body, seconds,
                                           comments[reply_to] if reply_to is not None else None))
+
+
+# (who bet, on whom, market, kills line, odds, stake, days ago). The demo's own matches settle them on the first visit.
+DEMO_BETS: list[tuple[str, str, str, float | None, int, int, float]] = [
+    ("1001", "1002", "win", None, 185, 20, 6), ("1001", "1003", "mvp", None, 420, 10, 5),
+    ("1001", "1006", "kills_over", 15.5, 190, 15, 4), ("1002", "1001", "win", None, 170, 40, 6),
+    ("1002", "1001", "ace", None, 1400, 5, 5), ("1003", "1001", "mvp", None, 260, 30, 5),
+    ("1003", "1004", "lvp", None, 310, 25, 4), ("1006", "1002", "loss", None, 205, 50, 6),
+    ("1006", "1005", "clutch", None, 330, 20, 3), ("1005", "1003", "positive", None, 200, 35, 3),
+    ("1001", "1005", "win", None, 188, 10, 0),
+]
+
+
+def seed_gambling(store: GamblingStore, world: DemoWorld) -> None:
+    """Some bets on the demo's matches, and a week of wins to be rewarded for."""
+    names = {member["id"]: member["name"] for member in MEMBERS}
+
+    def ago(days: float) -> str:
+        return (world.now - timedelta(days=days)).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+    store.add_reward_accounts([account["puuid"] for account in world.accounts.values()], ago(7))
+    for user, player, market, line, odds, stake, days in DEMO_BETS:
+        store.place_bet(user, names[user], {"player_id": player, "player_name": names[player], "market": market,
+                                            "line": line, "odds": odds}, stake, ago(days))
 
 
 def build_demo(folder: Path, *, failed_sync: bool = False) -> Path:

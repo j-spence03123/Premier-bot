@@ -7,6 +7,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from website.gambling_state import GAMBLING_DB_NAME
 from website.premier_state import STATE_DB_NAME
 from website.store import SITE_DB_NAME
 
@@ -56,6 +57,7 @@ class Settings:
     site_sync_seconds: int = 300
     site_request_budget: int = 12      # HenrikDev requests one website sync may make for data the bot lacks
     premier_state_file: Path = Path(STATE_DB_NAME)  # availability, lineups and notes entered on the website
+    gambling_file: Path = Path(GAMBLING_DB_NAME)  # the website's credits and bets, which the match feed settles and shows
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -146,4 +148,5 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         site_sync_seconds=numbers["SITE_SYNC_SECONDS"],
         site_request_budget=numbers["SITE_REQUEST_BUDGET"],
         premier_state_file=data_dir / STATE_DB_NAME,
+        gambling_file=data_dir / GAMBLING_DB_NAME,
     )

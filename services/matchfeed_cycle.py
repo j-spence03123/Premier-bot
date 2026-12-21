@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -15,6 +16,7 @@ import discord
 from services.account_registry import iter_linked_accounts
 from services.discord_helpers import get_or_fetch_channel
 from services.errors import is_unexpected
+from services.feed_bets import settle_match_bets
 from services.match_history import cached_match_detail, match_detail_key
 from services.matchfeed import format_match_notification, group_registered_players, next_matchfeed_counts
 from services.matchfeed_context import matchfeed_recap_context
@@ -344,6 +346,9 @@ class MatchFeedCycle:
                                        getattr(card, "recap", None))
                 image, callback_used, recap = cards[card_key]
                 content = format_match_notification(post.mentions, post.result_word, post.score, map_name)
+                bets = await self.match_bets(post.guild_key, match_id, started, detail)
+                if bets:
+                    content += f"\n{bets}"
                 message = await post.channel.send(
                     content=content,
                     file=discord.File(io.BytesIO(image), filename="match.png"),
@@ -368,6 +373,29 @@ class MatchFeedCycle:
                 except Exception as exc:  # the post went out; the website just goes without this recap
                     logger.warning("Could not save the recap of match %s for the website: %s", match_id, exc,
                                    exc_info=is_unexpected(exc))
+
+    async def match_bets(self, guild_key: str, match_id: str, started: datetime, detail: dict[str, Any]) -> str | None:
+        """The website's bets on this match, settled, for the feed of the website's own server; None when there are
+        none. Settling is safe to repeat, so a post that has to be retried still lists them."""
+        settings = self.app.settings
+        path = getattr(settings, "gambling_file", None)
+        if path is None or str(getattr(settings, "site_guild_id", None) or "") != str(guild_key):
+            return None
+        owners = {str(player["puuid"]).lower(): self.linked[riot_key(player)]["user_ids"]
+                  for player in detail.get("players") or [] if player.get("puuid") and riot_key(player) in self.linked}
+
+        def played_between(user_id: str, after: datetime) -> bool:
+            moments = (parse_time((item.get("meta") or {}).get("started_at"))
+                       for key, entry in self.linked.items() if user_id in entry["user_ids"]
+                       for item in self.histories.get(key, []))
+            return any(moment and after < moment < started for moment in moments)
+
+        try:
+            return await asyncio.get_running_loop().run_in_executor(
+                None, settle_match_bets, path, str(match_id), started, detail, owners, played_between)
+        except Exception as exc:  # the card matters more than the bets, which the website settles anyway
+            logger.warning("Could not settle the bets on match %s: %s", match_id, exc, exc_info=is_unexpected(exc))
+            return None
 
     # ---------- Rank changes ----------
     async def check_ranks(self) -> tuple[list[RankChange], dict[str, dict[str, Any]]]:

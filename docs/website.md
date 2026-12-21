@@ -156,6 +156,29 @@ drives the player with YouTube's `postMessage` interface instead of loading YouT
 runs no third-party JavaScript. If the player can't be reached (a blocked or private video), times in the notes
 open the video on youtube.com at that moment instead.
 
+## Gambling
+
+`/gambling` is play money: credits can't be bought or cashed out. Everyone starts with 100 and earns 10 for every
+competitive game they win on a linked account.
+
+- **Bets** are on a player's next game: the first competitive game they start after the bet is placed, on any linked
+  account. You can bet on a win or loss, team MVP or LVP, an ace, a 4K, a clutch, VICTIM, a positive K/D, and over or
+  under a kill line. Nobody can bet against themselves. Bets are final; the stake is returned after a draw, if the
+  scoreboard a bet needs hasn't arrived in 3 days, or if the player doesn't play within 14 days.
+- **Odds** come from the player's last 20 stored games over all their accounts. Recent games count for more, a short
+  record is blended with a typical rate, and 5% is kept by the house. Odds run from 1.05 to 20.00, are fixed when the
+  bet is placed, and need at least 5 stored games (with scoreboards, for bets on tags).
+- **Blackjack** uses six decks shuffled for every hand. The dealer stands on 17 and a blackjack pays 3 to 2. There's
+  no splitting or insurance. The cards are dealt on the server, and a hand in play survives a reload.
+- **Leaderboard**: everyone by credits in hand, with credits in play, bets placed, and win/loss records for bets and
+  blackjack. Refunded bets and pushes count as neither.
+- **Match feed**: a match's card in the `SITE_GUILD_ID` server lists the bets it settled, with who won what.
+
+Bets are settled by the bot when it posts the match, or by the website from the next sync, whichever comes first.
+Game wins are paid the first time someone opens the page after a sync. They count from the first time the page saw the
+account, so older games don't pay. None of this makes extra HenrikDev requests. It's all kept in
+`DATA_DIR/gambling.sqlite3`, which both services write; back it up with the rest of `DATA_DIR`.
+
 ## How it works
 
 ```
