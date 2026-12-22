@@ -483,6 +483,10 @@
   margin-top: 16px;
 }
 
+.hand-error {
+  margin-top: 12px;
+}
+
 /* Leaderboard */
 .board-scroll {
   overflow-x: auto;

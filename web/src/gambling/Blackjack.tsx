@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError } from "../api";
+import { getJson } from "../api";
 import { Card } from "../components/ui";
 import { postJson } from "../premier/state";
 import { calmMotion, Confetti, playSound, readySound, useSound } from "./effects";
 import { StakeInput, validStake } from "./StakeInput";
-import type { Hand } from "./types";
+import type { GamblingData, Hand } from "./types";
 
 const SUITS: Record<string, { mark: string; name: string }> = {
   S: { mark: "♠", name: "spades" },
@@ -141,6 +141,8 @@ export function Blackjack({ table, onTable, csrf, balance, onCredits, reload }: 
     readySound();
     setBusy(true);
     setError(null);
+    // A new deal clears the last result straight away, so it can't be mistaken for this hand's.
+    if (from === EMPTY) onTable({ hand: null, streak });
     try {
       const reply = await postJson<Reply>(path, body, csrf);
       played.current = true;
@@ -156,10 +158,28 @@ export function Blackjack({ table, onTable, csrf, balance, onCredits, reload }: 
       setFrame(from);
       setQueue(steps(from, reply.hand));
     } catch (failure) {
-      setError(failure instanceof ApiError && failure.status === 409 ? `${failure.message} Reload the page to carry on.` : failure instanceof Error ? failure.message : "Something went wrong.");
+      const reason = failure instanceof Error ? failure.message : "Something went wrong.";
+      setError((await catchUp(from === EMPTY)) ?? reason);
     } finally {
       setBusy(false);
     }
+  };
+  /** After a failed request the server may still have dealt or played the hand, so show how things really stand.
+   *  Returns what to tell the viewer, or null when nothing had changed. */
+  const catchUp = async (dealing: boolean): Promise<string | null> => {
+    let now: GamblingData;
+    try {
+      now = await getJson<GamblingData>("/api/gambling");
+    } catch {
+      return "Couldn't reach the casino. Try again in a moment.";
+    }
+    played.current = true;
+    onCredits(now.me.credits);
+    onTable({ hand: now.hand, streak });
+    setCelebrate(false);
+    setFrame(now.hand ? finalFrame(now.hand) : EMPTY);
+    if (now.hand) return dealing ? "This hand is still in play, so finish it first." : "The connection dropped, so check your cards and try again.";
+    return dealing ? null : "The connection dropped, but that hand is finished and your credits are up to date.";
   };
   const act = (action: "hit" | "stand" | "double") => {
     if (hand) void send(`/api/gambling/blackjack/${hand.id}`, { action, cards: hand.player.length }, frame, action === "double" ? hand.stake : 0);
@@ -204,7 +224,7 @@ export function Blackjack({ table, onTable, csrf, balance, onCredits, reload }: 
           <button type="submit" className="btn btn-gold" disabled={waiting || amount === null}>{over ? "Deal again" : "Deal"}</button>
         </form>
       )}
-      {error && <p className="red small" role="alert">{error}</p>}
+      {error && <p className="red small hand-error" role="alert">{error}</p>}
       <p className="dim small bet-rules">Six decks, shuffled every hand. The dealer stands on 17 and blackjack pays 3 to 2, rounded down. No splitting or insurance.</p>
     </Card>
   );
