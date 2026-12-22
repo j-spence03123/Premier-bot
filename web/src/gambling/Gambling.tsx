@@ -5,7 +5,8 @@ import { Problem } from "../components/Problem";
 import { AgentIcon, Card, Chips, Empty, Loading, Segmented } from "../components/ui";
 import { plural, timeAgo } from "../format";
 import { postJson } from "../premier/state";
-import { Blackjack } from "./Blackjack";
+import { Blackjack, type Table } from "./Blackjack";
+import { RollingNumber } from "./effects";
 import "./gambling.css";
 import { StakeInput, validStake } from "./StakeInput";
 import type { Bet, BetPlayer, GamblingData, Market, Standing } from "./types";
@@ -25,6 +26,7 @@ export function Gambling() {
   // The balance after the last bet or hand, until the page's own data catches up.
   const [credits, setCredits] = useState<number | null>(null);
   useEffect(() => setCredits(null), [data]);
+  const [table, setTable] = useState<Table | null>(null);
 
   if (error && !data) return <Problem error={error} reload={reload} />;
   if (!data) return <Loading label="Loading the casino" />;
@@ -39,7 +41,7 @@ export function Gambling() {
         </div>
         <div className="balance" role="status">
           <span className="label">Your credits</span>
-          <b className="num">{balance.toLocaleString()}</b>
+          <RollingNumber value={balance} />
         </div>
       </div>
       <p className="muted small">
@@ -52,7 +54,7 @@ export function Gambling() {
         options={TABS}
       />
       {tab === "bets" && <Bets data={data} balance={balance} reload={reload} />}
-      {tab === "blackjack" && <Blackjack saved={data.hand} csrf={data.csrf} balance={balance} onCredits={setCredits} reload={reload} />}
+      {tab === "blackjack" && <Blackjack table={table ?? { hand: data.hand, streak: 0 }} onTable={setTable} csrf={data.csrf} balance={balance} onCredits={setCredits} reload={reload} />}
       {tab === "leaderboard" && <Leaderboard rows={data.leaderboard} />}
     </div>
   );

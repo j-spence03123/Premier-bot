@@ -202,16 +202,31 @@
 }
 
 /* Blackjack */
+.balance .rising {
+  text-shadow: 0 0 18px var(--gold);
+}
 .felt {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 14px;
   margin-top: 8px;
-  padding: 24px 16px;
+  padding: 40px 16px 24px;
   border: 1px solid #245040;
   border-radius: 10px;
-  background: #15352a;
+  background: radial-gradient(circle at 50% 40%, #1f4d3c, #12291f);
+}
+.felt.won,
+.felt.jackpot {
+  animation: felt-glow 1.6s ease-out;
+}
+.felt.jackpot {
+  animation-iteration-count: 2;
+}
+.felt.lost {
+  animation: felt-shake 0.35s ease-out;
 }
 .felt .label,
 .felt .muted {
@@ -222,8 +237,91 @@
   font-size: 15px;
 }
 .felt-middle {
-  font-size: 18px;
-  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-height: 64px;
+}
+.sound,
+.streak {
+  position: absolute;
+  top: 10px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.sound {
+  right: 10px;
+  border: 1px solid #3d7360;
+  background: none;
+  color: #b5cfc4;
+  cursor: pointer;
+}
+.streak {
+  left: 10px;
+  background: var(--gold);
+  color: #281a00;
+  animation: pop 0.45s ease-out;
+}
+.bet-chip {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border: 5px dashed #fff3cf;
+  border-radius: 50%;
+  background: #b3262f;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 3px 8px rgb(0 0 0 / 45%);
+  animation: chip-in 0.35s ease-out;
+  transition: transform 0.5s ease-in, opacity 0.5s ease-in;
+}
+.bet-chip.won,
+.bet-chip.jackpot {
+  background: #a87309;
+  animation: chip-win 0.7s ease-out;
+}
+.bet-chip.lost {
+  opacity: 0;
+  transform: translateY(-90px) scale(0.6);
+}
+.verdict {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.2;
+  animation: pop 0.45s ease-out;
+}
+.verdict b {
+  font-size: 24px;
+}
+.verdict span {
+  font-size: 16px;
+  font-weight: 700;
+  color: #b5cfc4;
+}
+.verdict.won b,
+.verdict.won span {
+  color: #7ef0ae;
+}
+.verdict.jackpot b,
+.verdict.jackpot span {
+  color: var(--gold);
+}
+.verdict.won span,
+.verdict.jackpot span {
+  font-size: 26px;
+}
+.verdict.jackpot b {
+  font-size: 34px;
+}
+.verdict.lost b {
+  color: #ff9aa2;
 }
 .card-row {
   display: flex;
@@ -237,9 +335,35 @@
   justify-content: center;
   gap: 8px;
 }
-.playing-card {
+.playing-card,
+.card-slot {
   width: 62px;
   height: 88px;
+  border-radius: 7px;
+}
+.card-slot {
+  border: 1px dashed #3d7360;
+}
+/* Slides in from the shoe, then turns over. */
+.playing-card {
+  perspective: 600px;
+  animation: card-deal 0.35s ease-out backwards;
+}
+.card-turn {
+  position: relative;
+  display: block;
+  height: 100%;
+  transform: rotateY(180deg);
+  transform-style: preserve-3d;
+}
+.face-up .card-turn {
+  transform: none;
+  animation: card-flip 0.45s ease-in-out;
+}
+.card-front,
+.card-back {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -249,17 +373,108 @@
   color: #16151a;
   font-size: 24px;
   line-height: 1.15;
+  box-shadow: 0 3px 8px rgb(0 0 0 / 35%);
+  backface-visibility: hidden;
 }
-.playing-card.is-red {
+.card-front.is-red {
   color: #c4232d;
 }
-.playing-card.back {
-  background: #39406b;
+.card-back {
   border: 5px solid #f7f6f8;
+  background: repeating-linear-gradient(45deg, #39406b 0 5px, #4d5690 5px 10px);
+  transform: rotateY(180deg);
 }
-.playing-card.slot {
-  background: none;
-  border: 1px dashed #3d7360;
+.winner .playing-card {
+  animation: card-hop 0.5s ease-out;
+}
+.winner .playing-card:nth-child(2) {
+  animation-delay: 0.08s;
+}
+.winner .playing-card:nth-child(n + 3) {
+  animation-delay: 0.16s;
+}
+.winner .card-front {
+  box-shadow: 0 0 0 2px var(--gold), 0 0 16px rgb(255 207 92 / 55%);
+}
+.confetti {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.confetti i {
+  position: absolute;
+  top: -14px;
+  width: 8px;
+  height: 13px;
+  border-radius: 2px;
+  opacity: 0;
+  animation: confetti-fall 2s ease-in;
+}
+@keyframes card-deal {
+  from {
+    opacity: 0;
+    transform: translate(220px, -140px) rotate(35deg);
+  }
+}
+@keyframes card-flip {
+  from {
+    transform: rotateY(180deg);
+  }
+}
+@keyframes card-hop {
+  40% {
+    transform: translateY(-14px);
+  }
+}
+@keyframes chip-in {
+  from {
+    opacity: 0;
+    transform: translateY(80px);
+  }
+}
+@keyframes chip-win {
+  40% {
+    transform: scale(1.35) rotate(180deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  60% {
+    transform: scale(1.15);
+  }
+}
+@keyframes felt-glow {
+  20% {
+    border-color: var(--gold);
+    box-shadow: 0 0 36px rgb(255 207 92 / 50%);
+  }
+}
+@keyframes felt-shake {
+  25% {
+    transform: translateX(-5px);
+  }
+  75% {
+    transform: translateX(5px);
+  }
+}
+@keyframes confetti-fall {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  80% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--drift), 460px) rotate(var(--spin));
+  }
 }
 .hand-actions {
   display: flex;
