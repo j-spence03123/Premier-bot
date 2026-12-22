@@ -2,7 +2,7 @@
 cashed out.
 
 They live in their own SQLite file, ``DATA_DIR/gambling.sqlite3``, apart from the site store the bot replaces on every
-sync. The website writes it, and so does the bot's match feed when it settles the bets on a match it posts. Every
+sync. The website writes it, and so does the bot when it settles the bets on a match it posts or announces new ones. Every
 change to someone's credits happens in the same transaction as the bet, hand or reward behind it, so credits can't be
 spent twice or paid out twice. People are stored by Discord ID, which is never sent to a browser.
 """
@@ -49,9 +49,15 @@ MIGRATIONS = (
     CREATE INDEX IF NOT EXISTS rewards_user ON rewards (discord_id);
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     """,
+    # announced: the player has been told about the bet. forfeit: credits a lost bet paid to the player it was on.
+    """
+    ALTER TABLE bets ADD COLUMN announced INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE bets ADD COLUMN forfeit INTEGER NOT NULL DEFAULT 0;
+    UPDATE bets SET announced = 1;
+    """,
 )
 _BET_COLUMNS = ("id", "discord_id", "player_id", "player_name", "market", "line", "odds", "stake", "placed_at",
-                "status", "payout", "match_id", "settled_at")
+                "status", "payout", "match_id", "settled_at", "forfeit")
 _HAND_COLUMNS = ("id", "discord_id", "stake", "doubled", "player", "dealer", "result", "payout")
 
 
@@ -182,17 +188,35 @@ class GamblingStore:
         return self._bets(f"match_id = ? OR (status = 'open' AND player_id IN ({','.join('?' * len(ids))})) ORDER BY id",
                           (match_id, *ids))
 
+    def unannounced_bets(self, since: str, limit: int) -> list[dict[str, Any]]:
+        """Open bets on someone else, placed after ``since``, that the player hasn't been told about, oldest first.
+        ``bettor`` is the name of whoever placed it."""
+        bets = self._bets("announced = 0 AND status = 'open' AND discord_id != player_id AND placed_at > ? "
+                          "ORDER BY id LIMIT ?", (since, limit))
+        names = {user: person["name"] for user, person in self.standings().items()} if bets else {}
+        return [{**bet, "bettor": names.get(bet["discord_id"], "Someone")} for bet in bets]
+
+    def mark_announced(self, bet_ids: Iterable[int]) -> None:
+        with self._db() as db:
+            db.executemany("UPDATE bets SET announced = 1 WHERE id = ?", [(bet_id,) for bet_id in bet_ids])
+
     def _settle(self, db: sqlite3.Connection, results: Iterable[tuple[int, str, str | None]]) -> None:
         for bet_id, status, match_id in results:
-            row = db.execute("SELECT discord_id, stake, odds FROM bets WHERE id = ? AND status = 'open'",
-                             (bet_id,)).fetchone()
+            row = db.execute("SELECT discord_id, player_id, player_name, stake, odds FROM bets "
+                             "WHERE id = ? AND status = 'open'", (bet_id,)).fetchone()
             if row is None:
                 continue  # the bot or another request got there first
-            user, stake, odds = row
+            user, player, player_name, stake, odds = row
             payout = stake * odds // 100 if status == "won" else stake if status == "void" else 0
-            db.execute("UPDATE bets SET status = ?, payout = ?, match_id = ?, settled_at = ? WHERE id = ?",
-                       (status, payout, match_id, now_iso(), bet_id))
+            # A lost stake goes to the player it was on, but not back to someone who bet on themselves.
+            forfeit = stake if status == "lost" and player != user else 0
+            db.execute("UPDATE bets SET status = ?, payout = ?, forfeit = ?, match_id = ?, settled_at = ? WHERE id = ?",
+                       (status, payout, forfeit, match_id, now_iso(), bet_id))
             self._give(db, user, payout)
+            if forfeit:
+                db.execute("INSERT OR IGNORE INTO wallets (discord_id, name, credits, created_at) VALUES (?, ?, ?, ?)",
+                           (player, player_name, STARTING_CREDITS, now_iso()))
+                self._give(db, player, forfeit)
 
     def settle(self, results: Iterable[tuple[int, str, str | None]]) -> None:
         """Finish bets: (bet ID, "won", "lost" or "void", match ID). A bet already finished is left as it was."""

@@ -111,7 +111,7 @@ function Bets({ data, balance, reload }: { data: GamblingData; balance: number; 
           )}
           <Slip key={`${player.member}-${key}`} player={player} market={market} balance={balance} csrf={data.csrf} reload={reload} />
           <p className="dim small bet-rules">
-            A bet is on the first competitive game they start after you place it, on any linked account. MVP and LVP are for their own team. Odds come from their last {data.rules.sample_games} games. Bets are final, and refunded after a draw, if there's no scoreboard to settle them, or if they don't play for {data.rules.refund_days} days.
+            A bet is on the first competitive game they start after you place it, on any linked account. MVP and LVP are for their own team. Odds come from their last {data.rules.sample_games} games. If you lose, your stake goes to the player you bet on, unless that's you. The bot tells them in Discord when you bet. Bets are final, and refunded after a draw, if there's no scoreboard to settle them, or if they don't play for {data.rules.refund_days} days.
           </p>
         </Card>
       </div>

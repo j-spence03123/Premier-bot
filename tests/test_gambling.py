@@ -6,17 +6,20 @@ import shutil
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
+import discord
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from test_matchfeed_cycle import make_cycle
 from test_premier_site import MANAGER, ORIGIN, OUTSIDER, PLAYER, settings_for, visitor, with_odd_values
 
+from services.bet_pings import MAX_BETS, ping_new_bets
 from services.feed_bets import settle_match_bets
 from website import blackjack
 from website import gambling_odds as odds
 from website.demo import DemoWorld, publish_demo
-from website.gambling_state import GAMBLING_DB_NAME, MAX_OPEN_BETS, GamblingStore, NotEnoughCredits
+from website.gambling_state import GAMBLING_DB_NAME, MAX_OPEN_BETS, MIGRATIONS, GamblingStore, NotEnoughCredits
 from website.gambling_views import GamblingView
 from website.premier_state import Conflict
 from website.server import create_app
@@ -362,7 +365,7 @@ def test_the_feed_settles_and_lists_a_matchs_bets(world, store):
     late = store.place_bet("1003", "Cinder", a_bet(), 10, placed_at=after)
     assert lines(earlier=True) is None  # they played another game first, which these bets are about
     text = lines()
-    assert "bet 20 on **Bramble**" in text and "won **40**" in text and "at 2.00: lost" in text
+    assert "lost, so **Bramble** gets 10" in text and "bet 20 on **Bramble**" in text and "won **40**" in text
     assert "<@12345678901234567>" not in text and "\\*Ash\\*" in text
     assert text == lines() and credits(store) == 120  # a retried post lists them again without paying twice
     assert [bet["id"] for bet in store.open_bets()] == [late]
@@ -404,3 +407,79 @@ async def test_an_earlier_unposted_game_keeps_a_bet_open_in_the_feed(world, stor
     cycle.histories = {next(iter(cycle.linked)): [{"meta": {"id": "x", "started_at": iso(started - timedelta(hours=1))}}]}
     assert await cycle.match_bets("1", detail["metadata"]["match_id"], started, detail) is None
     assert store.open_bets()
+
+
+# ---------- Lost stakes and pings ----------
+def test_a_lost_stake_goes_to_the_player_once_but_never_back_to_yourself(store):
+    lost, won, void = (store.place_bet("1001", "Ash", a_bet(), 10) for _ in range(3))
+    for _ in range(2):
+        store.settle([(lost, "lost", "m1"), (won, "won", "m1"), (void, "void", None)])
+    assert credits(store, "1002") == 110 and credits(store) == 100  # -10, +10, refunded
+    own = store.place_bet("1001", "Ash", a_bet(player="1001"), 40)
+    store.settle([(own, "lost", "m2")])
+    assert credits(store) == 60
+
+
+def test_a_lost_stake_keeps_an_existing_wallets_name_and_credits(store):
+    store.settle([(store.place_bet("1002", "New name", a_bet(player="1003"), 30), "lost", "m")])
+    store.settle([(store.place_bet("1001", "Ash", a_bet(), 10), "lost", "m")])
+    assert store.standings()["1002"]["name"] == "New name" and credits(store, "1002") == 80
+
+
+def test_an_existing_file_is_upgraded_without_pinging_about_old_bets(store):
+    with sqlite3.connect(store.path) as db:
+        db.executescript(MIGRATIONS[0] + "PRAGMA user_version = 1;")
+        db.execute("INSERT INTO wallets VALUES ('1001', 'Ash', 90, ?)", (iso(NOW),))
+        db.execute("INSERT INTO bets (discord_id, player_id, player_name, market, odds, stake, placed_at) "
+                   "VALUES ('1001', '1002', 'Bramble', 'win', 200, 10, ?)", (iso(NOW),))
+    assert store.unannounced_bets("2000", 10) == [] and len(store.open_bets()) == 1
+    store.place_bet("1001", "Ash", a_bet(), 10)
+    assert len(store.unannounced_bets("2000", 10)) == 1
+
+
+def pinger(store, *, feeds=None, site_guild="1", error=None):
+    channel = SimpleNamespace(send=AsyncMock(side_effect=error))
+    app = SimpleNamespace(settings=SimpleNamespace(gambling_file=store.path, site_guild_id=site_guild),
+                          state=SimpleNamespace(load_matchfeeds=lambda: {"1": {"channel_id": 2}} if feeds is None else feeds))
+    return Mock(get_channel=Mock(return_value=channel)), app, channel.send
+
+
+async def test_the_player_is_pinged_once_and_nobody_else_is(store):
+    client, app, send = pinger(store)
+    await ping_new_bets(client, app)
+    assert not store.path.exists()
+    store.place_bet("1001", "*Ash* <@12345678901234567>", a_bet(odds=185), 20)
+    store.place_bet("1001", "*Ash* <@12345678901234567>", a_bet("mvp"), 5)
+    store.place_bet("1002", "Bramble", a_bet(), 5)  # on themselves
+    store.place_bet("1003", "Cinder", a_bet(player="1001"), 5, placed_at=iso(NOW - timedelta(hours=2)))  # old news
+    await ping_new_bets(client, app)
+    await ping_new_bets(client, app)
+    send.assert_awaited_once()
+    text, allowed = send.await_args.args[0], send.await_args.kwargs["allowed_mentions"]
+    assert "bet 20 on <@1002> to win at 1.85" in text and text.count("<@1002>") == 2
+    assert "<@12345678901234567>" not in text and "Cinder" not in text
+    assert [user.id for user in allowed.users] == [1002] and allowed.everyone is False and allowed.roles is False
+
+
+async def test_a_ping_is_retried_after_an_outage_but_not_when_the_channel_is_gone(store):
+    store.place_bet("1001", "Ash", a_bet(), 20)
+    response = SimpleNamespace(status=500, reason="down")
+    client, app, _ = pinger(store, error=discord.HTTPException(response, "down"))
+    await ping_new_bets(client, app)
+    assert store.unannounced_bets("2000", 10)
+    client, app, _ = pinger(store, error=discord.Forbidden(SimpleNamespace(status=403, reason="no"), "no"))
+    await ping_new_bets(client, app)
+    assert not store.unannounced_bets("2000", 10)
+
+
+async def test_pings_need_the_websites_server_to_have_a_feed_and_come_in_batches(store):
+    for _ in range(MAX_BETS + 2):
+        store.place_bet("1001", "Ash", a_bet(), 1)
+    for options in ({"feeds": {}}, {"feeds": {"9": {"channel_id": 2}}}, {"site_guild": None}):
+        client, app, send = pinger(store, **options)
+        await ping_new_bets(client, app)
+        send.assert_not_awaited()
+    client, app, send = pinger(store)
+    for _ in range(3):
+        await ping_new_bets(client, app)
+    assert [call.args[0].count("<@1002>") for call in send.await_args_list] == [MAX_BETS, 2]

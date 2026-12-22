@@ -1,4 +1,4 @@
-"""Background workers: queue reminders, the match feed and the weekly recap."""
+"""Background workers: queue reminders, the match feed, bet pings, the weekly recap and the website sync."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfoNotFoundError
 
 import discord
 
+from services.bet_pings import ping_new_bets
 from services.discord_helpers import get_or_fetch_channel
 from services.json_store import JsonStoreError
 from services.matchfeed_cycle import MatchFeedCycle
@@ -158,6 +159,18 @@ class MatchFeedWorker(Worker):
             await MatchFeedCycle(self.client, self.app, feeds, accounts, rank_states).run()
 
 
+class BetPingWorker(Worker):
+    """Tells players in the match feed channel when someone bets on them on the website."""
+    name = "bet-pings"
+    interval = 15
+
+    async def run_once(self) -> None:
+        try:
+            await ping_new_bets(self.client, self.app)
+        except JsonStoreError as exc:
+            logger.warning("Match feed state is unavailable for bet pings: %s", exc)
+
+
 class WeeklyRecapWorker(Worker):
     """Posts last week's recap on Sunday evening, warming the API cache shortly before the week closes."""
     name = "weekly-recap"
@@ -194,4 +207,4 @@ class SiteSyncWorker(Worker):
                        budget=RequestBudget(settings.site_request_budget), premier_state=self.premier_state).run()
 
 
-WORKERS = (QueueReminderWorker, MatchFeedWorker, WeeklyRecapWorker, SiteSyncWorker)
+WORKERS = (QueueReminderWorker, MatchFeedWorker, BetPingWorker, WeeklyRecapWorker, SiteSyncWorker)

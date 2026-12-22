@@ -18,13 +18,14 @@ MAX_LINES = 10
 MAX_CHARS = 1200  # leaves room for the post's own text in Discord's 2000
 
 
-def _name(name: Any) -> str:
+def safe_name(name: Any) -> str:
     return discord.utils.escape_mentions(discord.utils.escape_markdown(str(name)))
 
 
 def bet_line(bet: dict[str, Any]) -> str:
-    outcome = {"won": f"won **{bet['payout']}**", "lost": "lost"}.get(bet["status"], "refunded")
-    return (f"**{_name(bet['bettor'])}** bet {bet['stake']} on **{_name(bet['player_name'])}** "
+    lost = f"lost, so **{safe_name(bet['player_name'])}** gets {bet['forfeit']}" if bet["forfeit"] else "lost"
+    outcome = {"won": f"won **{bet['payout']}**", "lost": lost}.get(bet["status"], "refunded")
+    return (f"**{safe_name(bet['bettor'])}** bet {bet['stake']} on **{safe_name(bet['player_name'])}** "
             f"{phrase(bet['market'], bet['line'])} at {bet['odds'] / 100:.2f}: {outcome}")
 
 
