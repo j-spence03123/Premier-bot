@@ -9,6 +9,9 @@ The bot posts new entries here to every match feed channel the next time it star
 - On its very first run the bot posts only the newest entry, so older history is never spammed.
 -->
 
+## 2026-12-28
+Bet results in the match feed are now grouped, so they're shorter and easier to read.
+
 ## 2026-12-22
 The Casino: you now get pinged when someone bets on you, and if their bet loses, you get their credits.
 
