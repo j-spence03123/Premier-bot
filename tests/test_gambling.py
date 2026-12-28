@@ -15,7 +15,7 @@ from test_matchfeed_cycle import make_cycle
 from test_premier_site import MANAGER, ORIGIN, OUTSIDER, PLAYER, settings_for, visitor, with_odd_values
 
 from services.bet_pings import MAX_BETS, ping_new_bets
-from services.feed_bets import settle_match_bets
+from services.feed_bets import MAX_BETTORS, bets_text, settle_match_bets
 from website import blackjack
 from website import gambling_odds as odds
 from website.demo import DemoWorld, publish_demo
@@ -365,19 +365,51 @@ def test_the_feed_settles_and_lists_a_matchs_bets(world, store):
     late = store.place_bet("1003", "Cinder", a_bet(), 10, placed_at=after)
     assert lines(earlier=True) is None  # they played another game first, which these bets are about
     text = lines()
-    assert "lost, so **Bramble** gets 10" in text and "bet 20 on **Bramble**" in text and "won **40**" in text
+    header, win, loss, collected = text.split("\n")
+    assert header == "🎲 **Bets**" and win.startswith("✅ **Bramble** to ") and win.endswith("won **40** (20 at 2.00)")
+    assert loss.startswith("❌ **Bramble** to ") and loss.endswith(": Cinder −10") and collected == "💰 **Bramble** gets **10**"
     assert "<@12345678901234567>" not in text and "\\*Ash\\*" in text
     assert text == lines() and credits(store) == 120  # a retried post lists them again without paying twice
     assert [bet["id"] for bet in store.open_bets()] == [late]
 
 
-def test_a_long_list_of_bets_is_cut_short(world, store):
-    detail, started, account, _ = posted_match(world)
-    for _ in range(14):
-        store.place_bet("1001", "Ash", a_bet(), 1, placed_at=iso(started - timedelta(hours=1)))
-    text = settle_match_bets(store.path, detail["metadata"]["match_id"], started, detail, {account["puuid"]: {"1002"}},
-                             lambda user, moment: False)
-    assert text.endswith("…and 4 more") and len(text) < 1500
+def settled_bet(bettor, status, stake, market="lvp", *, odds=249, player="Bramble", line=None):
+    return {"discord_id": bettor, "bettor": bettor, "player_id": player, "player_name": player, "market": market,
+            "line": line, "odds": odds, "stake": stake, "status": status,
+            "payout": {"won": stake * odds // 100, "void": stake}.get(status, 0),
+            "forfeit": stake if status == "lost" and bettor != player else 0}
+
+
+def test_the_same_bet_from_several_people_shares_a_line():
+    text = bets_text([
+        settled_bet("Ash", "won", 10, "clutch", odds=649), settled_bet("Cinder", "lost", 50),
+        settled_bet("Drift", "lost", 120, odds=230), settled_bet("Ash", "lost", 5), settled_bet("Ash", "lost", 5, odds=260),
+        settled_bet("Bramble", "lost", 30, "win"), settled_bet("Cinder", "lost", 15, "kills_over", player="Ash", line=14.5),
+    ])
+    assert text.split("\n") == [
+        "🎲 **Bets**",
+        "✅ **Bramble** to win a clutch: Ash won **64** (10 at 6.49)",
+        "❌ **Bramble** to get LVP: Drift −120, Cinder −50, Ash −10",
+        "❌ **Bramble** to win: Bramble −30",  # their own stake, which they don't get back
+        "❌ **Ash** to get over 14.5 kills: Cinder −15",
+        "💰 **Bramble** gets **180**, **Ash** gets **15**",
+    ]
+
+
+def test_wins_at_different_odds_stay_apart_and_refunds_collect_nothing():
+    text = bets_text([settled_bet("Ash", "void", 10, "win"), settled_bet("Ash", "won", 10, odds=200),
+                      settled_bet("Ash", "won", 10, odds=300), settled_bet("Ash", "won", 10, odds=300)])
+    assert text.split("\n")[1:] == ["✅ **Bramble** to get LVP: Ash won **60** (20 at 3.00), Ash won **20** (10 at 2.00)",
+                                    "↩️ **Bramble** to win: Ash refunded 10"]
+
+
+def test_a_long_list_of_bets_is_cut_short_but_still_says_who_collects():
+    crowd = [settled_bet(f"{'x' * 28}{index}", "lost", 1) for index in range(MAX_BETTORS + 4)]
+    assert ", 4 more\n💰 **Bramble** gets **12**" in bets_text(crowd)
+    text = bets_text([{**bet, "market": "kills_over", "line": line + 0.5} for line in range(12) for bet in crowd])
+    assert "more\n💰 **Bramble** gets **144**" in text and "\n…and " in text and len(text) < 1300
+    few = bets_text([settled_bet("Ash", "won", 1, "kills_over", line=line + 0.5) for line in range(14)])
+    assert few.endswith("\n…and 4 more")
 
 
 async def test_the_feed_post_carries_the_bets_only_in_the_websites_server(world, store):
@@ -395,7 +427,7 @@ async def test_the_feed_post_carries_the_bets_only_in_the_websites_server(world,
 
     assert "Bets" not in await post("99") and store.open_bets()
     content = await post("1")
-    assert content.startswith("<@1002>") and "🎲 **Bets**\n**Ash** bet 20 on **Bramble** to win" in content
+    assert content.startswith("<@1002>") and "🎲 **Bets**\n" in content and " **Bramble** to win: Ash " in content
     assert not store.open_bets()
 
 
