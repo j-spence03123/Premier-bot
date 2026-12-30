@@ -9,6 +9,9 @@ The bot posts new entries here to every match feed channel the next time it star
 - On its very first run the bot posts only the newest entry, so older history is never spammed.
 -->
 
+## 2026-12-30
+The Casino has accas: combine up to 8 picks into one bet at bigger odds, and cash out early once one has landed. You can also set your own line on kills over/unders.
+
 ## 2026-12-28
 Bet results in the match feed are now grouped, so they're shorter and easier to read.
 
