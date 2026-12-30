@@ -90,6 +90,23 @@ def test_short_records_get_no_odds_and_missing_scoreboards_only_drop_tag_bets():
     assert keys == {"win", "loss", "positive", "kills_over", "kills_under"}
 
 
+def test_kills_can_be_bet_on_at_any_line_with_sensible_odds():
+    games = [game(kills=kills) for kills in (18, 22, 9, 15, 17, 25, 12, 16, 20, 14, 19, 11, 23, 15, 17, 13, 21, 16, 18, 10)]
+    markets = {offer["key"]: offer for offer in odds.offers(games)}
+    over, under = ({item["line"]: item["odds"] for item in markets[key]["lines"]} for key in odds.LINE_MARKETS)
+    assert markets["kills_over"]["line"] == 16.5 and over[16.5] == markets["kills_over"]["odds"]
+    # Harder lines always pay more, within the usual limits, and backing both sides of one loses a little.
+    assert list(over.values()) == sorted(over.values()) and list(under.values()) == sorted(under.values(), reverse=True)
+    assert all(odds.MIN_ODDS <= each <= odds.MAX_ODDS for each in [*over.values(), *under.values()])
+    assert all(100 / over[line] + 100 / under[line] > 1 for line in over.keys() & under.keys())
+    # Near certainties aren't on offer, and a line they haven't reached lately isn't priced as if they never could.
+    assert min(over) > 5 and max(under) < 30
+    steady = next(offer for offer in odds.offers([game(kills=16)] * 20) if offer["key"] == "kills_over")
+    assert next(item for item in steady["lines"] if item["line"] == 18.5)["hits"] == 0
+    assert next(item["odds"] for item in steady["lines"] if item["line"] == 18.5) < 500
+    assert odds.together_odds(games, [("kills_over", 60.5)]) == odds.MAX_ODDS
+
+
 @pytest.mark.parametrize("market, line, facts, result", [
     ("win", None, game(True), "won"), ("win", None, game(False), "lost"), ("win", None, game(None), "void"),
     ("loss", None, game(False), "won"), ("loss", None, game(None), "void"),
@@ -308,6 +325,37 @@ async def test_placing_a_bet(data_dir, static_dir):
         for _, odd in with_odd_values(body):
             response = await ash.client.post("/api/gambling/bets", json=odd, headers={"Origin": ORIGIN, "X-CSRF-Token": ash.csrf})
             assert response.status < 500, odd
+    finally:
+        await ash.client.close()
+
+
+async def test_a_kills_bet_is_placed_at_the_line_asked_for(data_dir, static_dir):
+    ash, _ = await visitor(settings_for(data_dir, static_dir), MANAGER)
+    try:
+        page = await ash.get("/api/gambling")
+        players = {player["display_name"]: player for player in page["players"]}
+
+        def body(name, key, index):
+            line = next(item for item in players[name]["markets"] if item["key"] == key)["lines"][index]
+            return {"player": players[name]["member"], "market": key, "line": line["line"], "odds": line["odds"]}
+
+        easy, hard = body("Bramble", "kills_over", 0), body("Bramble", "kills_over", -1)
+        assert easy["odds"] < 150 < 1000 < hard["odds"]
+        await ash.post("/api/gambling/bets", {**hard, "stake": 5})
+        # An easy line's odds don't buy a hard one, nor the other way round.
+        assert (await ash.post("/api/gambling/bets", {**easy, "odds": hard["odds"], "stake": 5}, 409))["error"] == "odds_changed"
+        for line in (hard["line"] + 30, 15, -0.5, "15.5", None, True, [15.5]):
+            assert (await ash.post("/api/gambling/bets", {**hard, "line": line, "stake": 5}, 400))["error"] == "invalid", line
+        own = {**body("Ash", "kills_under", 3), "stake": 5}
+        assert (await ash.post("/api/gambling/bets", own, 403))["error"] == "forbidden"
+        picks = [easy, body("Cinder", "kills_under", 2)]
+        quote = await ash.post("/api/gambling/accas/quote", {"picks": picks})
+        await ash.post("/api/gambling/accas", {"picks": picks, "odds": quote["odds"], "stake": 5})
+        both = {"picks": [easy, body("Bramble", "kills_under", -1)]}  # one kills bet per player
+        assert (await ash.post("/api/gambling/accas/quote", both, 400))["error"] == "invalid"
+        page = await ash.get("/api/gambling")
+        assert page["bets"][0]["label"] == f"Over {hard['line']} kills"
+        assert page["accas"][0]["picks"][0]["label"] == f"Over {easy['line']} kills"
     finally:
         await ash.client.close()
 

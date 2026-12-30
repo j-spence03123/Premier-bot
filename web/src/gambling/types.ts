@@ -1,10 +1,18 @@
 import type { Agent, Result } from "../types";
 
+export interface Line {
+  line: number;
+  odds: number;
+  hits: number;
+}
+
 export interface Market {
   key: string;
   label: string;
   /** The half-kill line of a kills bet. */
   line: number | null;
+  /** Every line a kills bet can be placed at, lowest first. */
+  lines?: Line[];
   /** Decimal odds in hundredths: 185 pays 1.85 times the stake, the stake included. */
   odds: number;
   hits: number;

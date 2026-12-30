@@ -184,6 +184,10 @@ competitive game they win on a linked account.
 - **Odds** come from the player's last 20 stored games over all their accounts. Recent games count for more, a short
   record is blended with a typical rate, and 5% is kept by the house. Odds run from 1.05 to 20.00, are fixed when the
   bet is placed, and need at least 5 stored games (with scoreboards, for bets on tags).
+- **Kill lines**: over and under bets can be placed at any half-kill line whose odds fall between 1.05 and 20.00. A line is
+  priced on the likelier of how often the player has landed it lately and what the average and spread of their kills
+  suggest, so a line can't be picked just because it's priced too long. That costs a bit more than the usual 5%, about
+  10% in simulations.
 - **Blackjack** uses six decks shuffled for every hand. The dealer stands on 17 and a blackjack pays 3 to 2. There's
   no splitting or insurance. The cards are dealt on the server, and a hand in play survives a reload.
 - **Leaderboard**: everyone by credits in hand, with credits in play, bets placed, and win/loss records for bets and

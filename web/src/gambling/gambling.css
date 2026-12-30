@@ -89,6 +89,45 @@
   gap: 8px;
   margin-top: 8px;
 }
+.kills-bets {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--edge);
+}
+.kills-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.kills-line > span {
+  flex: 1;
+}
+.kills-line input {
+  flex-basis: 100%;
+  height: 28px;
+  margin: 0;
+  accent-color: var(--gold);
+}
+.line-step {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--row);
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.line-step:hover:not(:disabled) {
+  border-color: var(--edge-hover);
+}
+.line-value {
+  min-width: 48px;
+  text-align: center;
+  font-size: 20px;
+}
 .market {
   display: flex;
   align-items: center;

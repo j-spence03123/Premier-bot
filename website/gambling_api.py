@@ -95,7 +95,12 @@ def _pick(view: GamblingView, body: dict[str, Any]) -> dict[str, Any]:
         raise Refused(400, "invalid", "That bet isn't on offer.")
     if market["against"] and member == view.viewer_member:
         raise Refused(403, "forbidden", "You can't bet against yourself.")
-    if body.get("odds") != market["odds"] or body.get("line") != market["line"]:
+    line = body.get("line")
+    if "lines" in market:  # a kills bet can be at any line it has odds for
+        market = next((item for item in market["lines"] if item["line"] == line), None)
+        if market is None:
+            raise Refused(400, "invalid", "There are no odds for that many kills.")
+    if body.get("odds") != market["odds"] or line != market["line"]:
         raise Refused(409, "odds_changed", ODDS_CHANGED)
     player_id = view.ids[member]
     return {"player_id": player_id, "player_name": view.name(player_id, "Member"), "market": key, "line": market["line"],

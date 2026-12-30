@@ -34,7 +34,7 @@ export function BetSlip({ picks, notice, busy, setBusy, onRemove, onClear, balan
   const single = picks.length === 1 ? picks[0] : null;
   const odds = single ? single.market.odds : quote?.odds ?? null;
   const name = single ? "single" : quote?.name ?? "acca";
-  const keys = picks.map((pick) => `${pick.player.member} ${pick.market.key}`).join();
+  const keys = picks.map((pick) => `${pick.player.member} ${pick.market.key} ${pick.market.line}`).join();
 
   // A message is about the picks it was shown for. "Bet placed" stays until the next pick.
   useEffect(() => setMessage((last) => (last && !last.bad && !keys ? last : null)), [keys]);
@@ -143,15 +143,21 @@ function useQuote(picks: Pick[], csrf: string, reload: () => void): { quote: Acc
   useEffect(() => {
     if (!wanted) return;
     let stale = false;
-    postJson<AccaQuote>("/api/gambling/accas/quote", { picks: JSON.parse(wanted) }, csrf).then(
-      (quote) => { if (!stale) setFound({ asked, quote, error: null }); },
-      (failure: unknown) => {
-        if (stale) return;
-        setFound({ asked, quote: null, error: failure instanceof Error ? failure.message : "Couldn't work out the odds." });
-        reload();
-      },
-    );
-    return () => { stale = true; };
+    // A moment's wait, so sliding a kill line along doesn't ask about every one it passes.
+    const timer = setTimeout(() => {
+      postJson<AccaQuote>("/api/gambling/accas/quote", { picks: JSON.parse(wanted) }, csrf).then(
+        (quote) => { if (!stale) setFound({ asked, quote, error: null }); },
+        (failure: unknown) => {
+          if (stale) return;
+          setFound({ asked, quote: null, error: failure instanceof Error ? failure.message : "Couldn't work out the odds." });
+          reload();
+        },
+      );
+    }, 150);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
   }, [asked, wanted, csrf, reload]);
   return wanted && found.asked === asked ? { ...found, retry } : { quote: null, error: null, retry };
 }

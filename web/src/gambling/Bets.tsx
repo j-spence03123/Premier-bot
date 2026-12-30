@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AgentIcon, Card, Chips, Empty } from "../components/ui";
 import { plural, timeAgo } from "../format";
@@ -16,7 +16,16 @@ function rivals(first: string, second: string): boolean {
 export interface Chosen {
   member: string;
   key: string;
+  /** For a kills bet, the line it's at. */
+  line: number | null;
   name: string;
+}
+
+/** A kills bet at another of its lines, or null when there are no odds for it there. */
+function atLine(market: Market, line: number | null): Market | null {
+  if (!market.lines || line === null || line === market.line) return market;
+  const found = market.lines.find((item) => item.line === line);
+  return found ? { ...market, ...found, label: market.label.replace(String(market.line), String(line)) } : null;
 }
 
 export function Bets({ data, chosen, onChosen, balance, reload }: { data: GamblingData; chosen: Chosen[]; onChosen: (chosen: Chosen[]) => void; balance: number; reload: () => void }) {
@@ -26,7 +35,8 @@ export function Bets({ data, chosen, onChosen, balance, reload }: { data: Gambli
   // Looked up on every load, so the slip always has the latest odds.
   const find = (item: Chosen): Pick[] => {
     const who = data.players.find((other) => other.member === item.member);
-    const market = who?.markets.find((other) => other.key === item.key);
+    const offer = who?.markets.find((other) => other.key === item.key);
+    const market = offer && atLine(offer, item.line);
     return who && market ? [{ player: who, market }] : [];
   };
   const picks = chosen.flatMap(find);
@@ -46,11 +56,31 @@ export function Bets({ data, chosen, onChosen, balance, reload }: { data: Gambli
     onChosen(next);
   };
   const remove = (pick: Pick) => choose(chosen.filter((item) => item.member !== pick.player.member || item.key !== pick.market.key));
+  const pickOf = (market: Market): Chosen => ({ member: player.member, key: market.key, line: market.line, name: `${player.display_name}, ${market.label}` });
   const toggle = (market: Market) => {
     const same = chosen.some((item) => item.member === player.member && item.key === market.key);
     if (same) return remove({ player, market });
-    choose([...chosen.filter((item) => item.member !== player.member || !rivals(item.key, market.key)), { member: player.member, key: market.key, name: `${player.display_name}, ${market.label}` }]);
+    choose([...chosen.filter((item) => item.member !== player.member || !rivals(item.key, market.key)), pickOf(market)]);
   };
+  // A kills bet that's already picked moves along with its line.
+  const move = (market: Market) => choose(chosen.map((item) => (item.member === player.member && item.key === market.key ? pickOf(market) : item)));
+
+  const tile = (item: Market) => {
+    const on = chosen.some((pick) => pick.member === player.member && pick.key === item.key);
+    const against = item.against && player.member === data.me.member;
+    const swaps = chosen.some((pick) => pick.member === player.member && rivals(pick.key, item.key));
+    const noRoom = full && !on && !swaps;
+    return (
+      <button key={item.key} type="button" className={`market ${on ? "on" : ""}`} aria-pressed={on} disabled={against || noRoom || placing} title={against ? "You can't bet against yourself" : noRoom ? `A bet can have up to ${data.rules.max_picks} picks` : undefined} onClick={() => toggle(item)}>
+        <span>
+          <b>{item.label}</b>
+          <span className="dim small">{item.hits} of last {item.sample}</span>
+        </span>
+        <span className="odds num">{price(item.odds)}</span>
+      </button>
+    );
+  };
+  const kills = player.markets.filter((item) => item.lines);
 
   return (
     <>
@@ -64,23 +94,10 @@ export function Bets({ data, chosen, onChosen, balance, reload }: { data: Gambli
         </Card>
         <Card label={`${player.display_name}'s next competitive game`}>
           {player.markets.length ? (
-            <div className="markets">
-              {player.markets.map((item) => {
-                const on = chosen.some((pick) => pick.member === player.member && pick.key === item.key);
-                const against = item.against && player.member === data.me.member;
-                const swaps = chosen.some((pick) => pick.member === player.member && rivals(pick.key, item.key));
-                const noRoom = full && !on && !swaps;
-                return (
-                  <button key={item.key} type="button" className={`market ${on ? "on" : ""}`} aria-pressed={on} disabled={against || noRoom || placing} title={against ? "You can't bet against yourself" : noRoom ? `A bet can have up to ${data.rules.max_picks} picks` : undefined} onClick={() => toggle(item)}>
-                    <span>
-                      <b>{item.label}</b>
-                      <span className="dim small">{item.hits} of last {item.sample}</span>
-                    </span>
-                    <span className="odds num">{price(item.odds)}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <>
+              <div className="markets">{player.markets.filter((item) => !item.lines).map(tile)}</div>
+              {kills.length > 0 && <KillsBets key={player.member} markets={kills} picked={chosen.find((item) => item.member === player.member && kills.some((market) => market.key === item.key))} busy={placing} onMove={move} tile={tile} />}
+            </>
           ) : (
             <p className="muted small">No odds yet: {player.display_name} needs at least {data.rules.min_games} stored games.</p>
           )}
@@ -90,6 +107,46 @@ export function Bets({ data, chosen, onChosen, balance, reload }: { data: Gambli
       <YourBets data={data} reload={reload} />
       <Rules rules={data.rules} />
     </>
+  );
+}
+
+/** Over and under bets on kills, at whichever line the bettor sets. */
+function KillsBets({ markets, picked, busy, onMove, tile }: { markets: Market[]; picked: Chosen | undefined; busy: boolean; onMove: (market: Market) => void; tile: (market: Market) => ReactNode }) {
+  const [set, setSet] = useState<number | null>(null);
+  // A picked bet stays within the lines it has odds for.
+  const lines = markets.filter((item) => !picked || item.key === picked.key).flatMap((item) => item.lines ?? []).map((item) => item.line);
+  const low = Math.min(...lines);
+  const high = Math.max(...lines);
+  const line = Math.min(high, Math.max(low, picked?.line ?? set ?? markets[0]?.line ?? low));
+  const change = (next: number) => {
+    setSet(next);
+    const market = markets.find((item) => item.key === picked?.key);
+    const moved = market && atLine(market, next);
+    if (moved) onMove(moved);
+  };
+  return (
+    <div className="kills-bets">
+      <div className="kills-line">
+        <span><b>Kills</b> <span className="dim small">Set your own line</span></span>
+        <button type="button" className="line-step" aria-label="One kill fewer" disabled={busy || line <= low} onClick={() => change(line - 1)}>−</button>
+        <b className="line-value num" aria-live="polite">{line}</b>
+        <button type="button" className="line-step" aria-label="One kill more" disabled={busy || line >= high} onClick={() => change(line + 1)}>+</button>
+        <input type="range" aria-label="Kills line" min={low} max={high} step={1} value={line} disabled={busy} onChange={(event) => change(Number(event.target.value))} />
+      </div>
+      <div className="markets">
+        {markets.map((market) => {
+          const moved = atLine(market, line);
+          return moved ? tile(moved) : (
+            <button key={market.key} type="button" className="market" disabled>
+              <span>
+                <b>{market.label.replace(String(market.line), String(line))}</b>
+                <span className="dim small">No odds at this line</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -153,6 +210,7 @@ function Rules({ rules }: { rules: GamblingData["rules"] }) {
     <Card label="How bets work">
       <ul className="rules-list muted small">
         <li><b>The game:</b> a bet is on the first competitive game a player starts after you place it, on any linked account. MVP and LVP are for their own team.</li>
+        <li><b>Kills:</b> set your own line for over or under, and the odds change with it. They come from how many kills the player usually gets.</li>
         <li><b>Accas:</b> pick up to {rules.max_picks} bets and the odds multiply, up to {price(rules.max_acca_odds)}. Every pick has to land. Picks on the same player pay less than multiplied, as one often brings the other.</li>
         <li><b>Same game:</b> players in one game tend to do well or badly together, so an acca pays 30% less for each extra player who shares one. A win or loss they share counts once, at the longest of their odds. It never pays less than the longest of them alone, and the slip shows what it pays if they all share a game.</li>
         <li><b>Refunds:</b> a bet is refunded after a draw, if there's no scoreboard to settle it, or if they don't play for {rules.refund_days} days. In an acca, that pick is taken out and the rest stand.</li>

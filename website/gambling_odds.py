@@ -14,8 +14,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from math import prod
-from statistics import median
+from math import prod, sqrt
+from statistics import NormalDist, median
 from typing import Any
 
 SAMPLE_GAMES = 20       # recent games the odds are worked out from
@@ -26,6 +26,7 @@ RETURN_RATE = 0.95      # the house keeps 5% on average
 MIN_ODDS, MAX_ODDS = 105, 2000
 MIN_PICKS, MAX_PICKS = 2, 8   # in an acca
 MAX_ACCA_ODDS = 50000
+USUAL_KILLS, USUAL_SPREAD = 15.0, 0.38  # a typical game, and how far kills stray from a player's average, as a share of it
 SAME_GAME_RATE = Fraction(7, 10)  # what's left of the odds for each further player in one game, as they go together
 CASH_OUT_RATE = Fraction(9, 10)  # a cash out pays this much of what the acca is worth at the moment
 
@@ -69,6 +70,7 @@ MARKETS: dict[str, Market] = {
                           against=True),
 }
 LINE_MARKETS = ("kills_over", "kills_under")
+MAX_KILLS_LINE = 60
 RESULT_MARKETS = ("win", "loss")
 # Only one of each can land in the same game, so they can't be in the same acca.
 RIVALS = (frozenset(RESULT_MARKETS), frozenset(LINE_MARKETS), frozenset(("mvp", "lvp")))
@@ -121,19 +123,59 @@ def kills_line(games: Sequence[Facts]) -> float:
     return int(median(game.kills for game in games)) + 0.5
 
 
+def under_chance(games: Sequence[Facts], line: float) -> float:
+    """How likely fewer kills than ``line`` are, going by the average and spread of their recent games' kills."""
+    weights = [DECAY ** index for index in range(len(games))]
+    average = (sum(weight * game.kills for weight, game in zip(weights, games)) + 2 * USUAL_KILLS) / (sum(weights) + 2)
+    spread = (sum(weight * (game.kills - average) ** 2 for weight, game in zip(weights, games))
+              + PRIOR_WEIGHT * (USUAL_SPREAD * average) ** 2) / (sum(weights) + PRIOR_WEIGHT)
+    return NormalDist(average, sqrt(spread)).cdf(line)
+
+
+def market_chance(games: Sequence[Facts], key: str, line: float | None) -> float:
+    """How likely a bet is to land in their next game.
+
+    A bettor picks their own kill line, so one that's priced too long would be found. It takes the likelier of how often
+    they've landed it and what their usual spread of kills says: a few games without 25 kills don't make 25 unheard of.
+    """
+    hits = [hit for hit in (MARKETS[key].hit(game, line or 0) for game in games) if hit is not None]
+    if key not in LINE_MARKETS:
+        return chance(hits, MARKETS[key].prior)
+    under = under_chance(games, line or 0)
+    usual = under if key == "kills_under" else 1 - under
+    return max(usual, chance(hits, usual), 0.0001)  # never nothing: it's divided by
+
+
+def kills_lines(games: Sequence[Facts], key: str) -> list[dict[str, Any]]:
+    """Every line a kills bet can be placed at, lowest first: the ones whose odds are within the limits by themselves."""
+    found = []
+    for kills in range(MAX_KILLS_LINE + 1):
+        line = kills + 0.5
+        likely = market_chance(games, key, line)
+        if MIN_ODDS <= 100 * RETURN_RATE / likely <= MAX_ODDS:
+            found.append({"line": line, "odds": price(likely), "hits": sum(bool(MARKETS[key].hit(game, line)) for game in games)})
+    return found
+
+
 def offers(games: Sequence[Facts]) -> list[dict[str, Any]]:
-    """Every market with odds for a player's next game, from their recent games (newest first)."""
+    """Every market with odds for a player's next game, from their recent games (newest first). A kills bet has all its
+    ``lines``, and is shown at the one nearest their usual."""
     games = games[:SAMPLE_GAMES]
     if len(games) < MIN_GAMES:
         return []
     middle = kills_line(games)
     found = []
     for key, market in MARKETS.items():
-        line = middle if key in LINE_MARKETS else None
-        hits = [hit for hit in (market.hit(game, line or 0) for game in games) if hit is not None]
+        if key in LINE_MARKETS:
+            if lines := kills_lines(games, key):
+                usual = min(lines, key=lambda item: abs(item["line"] - middle))
+                found.append({"key": key, "label": label(key, usual["line"]), **usual, "sample": len(games),
+                              "against": market.against, "lines": lines})
+            continue
+        hits = [hit for hit in (market.hit(game, 0) for game in games) if hit is not None]
         if len(hits) < MIN_GAMES:
             continue
-        found.append({"key": key, "label": label(key, line), "line": line, "odds": price(chance(hits, market.prior)),
+        found.append({"key": key, "label": label(key, None), "line": None, "odds": price(chance(hits, market.prior)),
                       "hits": sum(hits), "sample": len(hits), "against": market.against})
     return found
 
@@ -155,7 +197,7 @@ def together_odds(games: Sequence[Facts], picks: Sequence[tuple[str, float | Non
     """
     games = games[:SAMPLE_GAMES]
     hits = [[MARKETS[key].hit(game, line or 0) for game in games] for key, line in picks]
-    chances = [chance([hit for hit in row if hit is not None], MARKETS[key].prior) for (key, _), row in zip(picks, hits)]
+    chances = [market_chance(games, key, line) for key, line in picks]
     singles = [price(each) for each in chances]
     if len(picks) == 1:
         return singles[0]
