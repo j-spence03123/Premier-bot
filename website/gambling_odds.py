@@ -3,12 +3,18 @@
 The website and the bot's match feed both settle bets with :func:`grade`, so they always agree on a result.
 
 Odds are decimal and kept as whole hundredths (185 pays 1.85 times the stake, the stake included).
+
+An acca is one bet on several picks, which all have to land. Picks on different players multiply, as in any acca. Picks on
+the same player's game are tied together (someone who goes positive usually gets kills), so they're priced on how often
+they've landed together. :func:`acca_odds` then works out what an acca pays from how its picks turned out.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
+from math import prod
 from statistics import median
 from typing import Any
 
@@ -18,6 +24,10 @@ DECAY = 0.95            # each game back counts this much less than the one afte
 PRIOR_WEIGHT = 6.0      # how many games' worth of the usual rate a short record is blended with
 RETURN_RATE = 0.95      # the house keeps 5% on average
 MIN_ODDS, MAX_ODDS = 105, 2000
+MIN_PICKS, MAX_PICKS = 2, 8   # in an acca
+MAX_ACCA_ODDS = 50000
+SAME_GAME_RATE = Fraction(7, 10)  # what's left of the odds for each further player in one game, as they go together
+CASH_OUT_RATE = Fraction(9, 10)  # a cash out pays this much of what the acca is worth at the moment
 
 
 @dataclass(frozen=True)
@@ -59,6 +69,9 @@ MARKETS: dict[str, Market] = {
                           against=True),
 }
 LINE_MARKETS = ("kills_over", "kills_under")
+RESULT_MARKETS = ("win", "loss")
+# Only one of each can land in the same game, so they can't be in the same acca.
+RIVALS = (frozenset(RESULT_MARKETS), frozenset(LINE_MARKETS), frozenset(("mvp", "lvp")))
 
 
 def label(market: str, line: float | None) -> str:
@@ -123,3 +136,83 @@ def offers(games: Sequence[Facts]) -> list[dict[str, Any]]:
         found.append({"key": key, "label": label(key, line), "line": line, "odds": price(chance(hits, market.prior)),
                       "hits": sum(hits), "sample": len(hits), "against": market.against})
     return found
+
+
+# ---------- Accas ----------
+def rivals(first: str, second: str) -> bool:
+    """Whether two bets on the same player can't both land."""
+    return first == second or frozenset((first, second)) in RIVALS
+
+
+def multiplied(odds: Iterable[int]) -> int:
+    return int(100 * prod(Fraction(each, 100) for each in odds))
+
+
+def together_odds(games: Sequence[Facts], picks: Sequence[tuple[str, float | None]]) -> int:
+    """The odds of all these picks (market, line) landing in one player's next game, from their recent games.
+
+    Never longer than multiplying the picks' own odds, and never shorter than the longest of them.
+    """
+    games = games[:SAMPLE_GAMES]
+    hits = [[MARKETS[key].hit(game, line or 0) for game in games] for key, line in picks]
+    chances = [chance([hit for hit in row if hit is not None], MARKETS[key].prior) for (key, _), row in zip(picks, hits)]
+    singles = [price(each) for each in chances]
+    if len(picks) == 1:
+        return singles[0]
+    # Somewhere between having nothing to do with each other and one always bringing the rest. At least halfway, as a few
+    # games without them landing together says little about how often they will.
+    apart, closest = prod(chances), min(chances)
+    middle = (apart + closest) / 2
+    both = max(middle, chance([all(row) for row in zip(*hits) if None not in row], middle))
+    tied = apart / min(closest, both)
+    return max(*singles, int(multiplied(singles) * Fraction(tied)))
+
+
+def shared_odds(players: Sequence[tuple[Fraction, Fraction]]) -> Fraction:
+    """The odds of several players' picks landing in one game, from each one's (odds, the part of them that's for the
+    game's result).
+
+    The result is the same for all of them, so it counts once, at the longest of their odds. How they play goes with it
+    too, so it pays less for each player after the first who adds anything, but never less than the longest of them alone.
+    """
+    besides = [odds / result for odds, result in players]
+    longest = max(zip((result for _, result in players), besides))
+    adding = 1 + sum(each > 1 for each in besides) - (longest[1] > 1)
+    return max(max(odds for odds, _ in players), longest[0] * prod(besides) * SAME_GAME_RATE ** (adding - 1))
+
+
+def acca_odds(picks: Sequence[dict[str, Any]]) -> int:
+    """What an acca pays with its picks as they stand; the ones still open count as landing, in games of their own.
+
+    Each pick has its own ``odds`` and ``group_odds``, the odds of everything picked on the same player. A void pick
+    is taken out and the rest stand. Players who turn out to be in the same game are priced by ``shared_odds``.
+    """
+    players: dict[str, list[dict[str, Any]]] = {}
+    for pick in picks:
+        players.setdefault(pick["player_id"], []).append(pick)
+    games: dict[tuple[str, str], list[tuple[Fraction, Fraction]]] = {}
+    for player, group in players.items():
+        standing = [pick for pick in group if pick["status"] != "void"]
+        if not standing:
+            continue
+        void = prod(Fraction(pick["odds"], 100) for pick in group if pick["status"] == "void")
+        odds = max(Fraction(max(pick["odds"] for pick in standing), 100), Fraction(group[0]["group_odds"], 100) / void)
+        result = prod(Fraction(pick["odds"], 100) for pick in standing if pick["market"] in RESULT_MARKETS)
+        match_id = next((pick["match_id"] for pick in standing if pick["status"] == "won" and pick["match_id"]), None)
+        games.setdefault(("match", match_id) if match_id else ("player", player), []).append((odds, Fraction(result)))
+    return min(MAX_ACCA_ODDS, int(100 * prod(shared_odds(game) for game in games.values())))
+
+
+def same_game_odds(picks: Sequence[dict[str, Any]]) -> int:
+    """What the acca pays if everyone in it turns out to be in the same game."""
+    return acca_odds([{**pick, "status": "won", "match_id": "shared"} for pick in picks])
+
+
+def cash_out_value(stake: int, picks: Sequence[dict[str, Any]], open_odds: Sequence[int]) -> int:
+    """What an acca is worth now: its full return, shortened by today's odds of the picks still to come."""
+    left = prod(Fraction(odds, 100) for odds in open_odds)
+    return int(Fraction(stake * acca_odds(picks), 100) / left * CASH_OUT_RATE)
+
+
+def acca_name(picks: int) -> str:
+    return {1: "single", 2: "double", 3: "treble"}.get(picks, f"{picks}-fold")

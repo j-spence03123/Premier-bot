@@ -1,4 +1,4 @@
-"""The gambling page's API: the page itself, placing a bet and playing blackjack.
+"""The gambling page's API: the page itself, placing bets and accas, cashing out and playing blackjack.
 
 Every route needs a signed-in server member, and changes pass the same checks as the Premier section's (the site's
 origin, the session's CSRF token, a small JSON object): see website/premier_api.py. Odds, cards and credits are all
@@ -14,6 +14,7 @@ from typing import Any
 
 from aiohttp import web
 
+from website import gambling_odds
 from website.gambling_state import GAMBLING_DB_NAME, GamblingStore, NotEnoughCredits
 from website.gambling_views import GamblingView
 from website.premier_api import Refused, _error, _json, _settings, _viewer, accept_change
@@ -24,6 +25,7 @@ from website.vod_api import _csrf
 logger = logging.getLogger(__name__)
 
 ACTIONS = ("hit", "stand", "double")
+ODDS_CHANGED = "The odds have just changed. Check the new ones and bet again."
 
 
 async def _respond(request: web.Request, viewer: dict[str, str], build: Callable[[GamblingView], Any]) -> web.Response:
@@ -77,8 +79,14 @@ def _stake(body: dict[str, Any]) -> int:
     return stake
 
 
-def place_bet(view: GamblingView, body: dict[str, Any], request: web.Request) -> Any:
-    stake = _stake(body)
+def _number(text: str, missing: str) -> int:
+    if not text.isascii() or not text.isdigit() or len(text) > 12:
+        raise LookupError(missing)
+    return int(text)
+
+
+def _pick(view: GamblingView, body: dict[str, Any]) -> dict[str, Any]:
+    """The bet the browser asked for, at the odds it showed, as the store takes it."""
     member, key = body.get("player"), body.get("market")
     if not isinstance(member, str) or member not in view.ids:
         raise Refused(400, "invalid", "Choose a squad member to bet on.")
@@ -88,12 +96,69 @@ def place_bet(view: GamblingView, body: dict[str, Any], request: web.Request) ->
     if market["against"] and member == view.viewer_member:
         raise Refused(403, "forbidden", "You can't bet against yourself.")
     if body.get("odds") != market["odds"] or body.get("line") != market["line"]:
-        raise Refused(409, "odds_changed", "The odds have just changed. Check the new ones and bet again.")
+        raise Refused(409, "odds_changed", ODDS_CHANGED)
     player_id = view.ids[member]
-    bet_id = view.store.place_bet(view.viewer_id, view.name(view.viewer_id, view.viewer_name), {
-        "player_id": player_id, "player_name": view.name(player_id, "Member"), "market": key, "line": market["line"],
-        "odds": market["odds"]}, stake)
+    return {"player_id": player_id, "player_name": view.name(player_id, "Member"), "market": key, "line": market["line"],
+            "odds": market["odds"]}
+
+
+def place_bet(view: GamblingView, body: dict[str, Any], request: web.Request) -> Any:
+    stake = _stake(body)
+    bet_id = view.store.place_bet(view.viewer_id, view.name(view.viewer_id, view.viewer_name), _pick(view, body), stake)
     return {"ok": True, "id": bet_id, "credits": view.credits()}
+
+
+def _picks(view: GamblingView, body: dict[str, Any]) -> list[dict[str, Any]]:
+    """The picks of an acca, each with its status as if just placed and the odds of everything on the same player."""
+    asked = body.get("picks")
+    if not isinstance(asked, list) or not gambling_odds.MIN_PICKS <= len(asked) <= gambling_odds.MAX_PICKS \
+            or not all(isinstance(item, dict) for item in asked):
+        raise Refused(400, "invalid", f"Pick {gambling_odds.MIN_PICKS} to {gambling_odds.MAX_PICKS} bets.")
+    players: dict[str, list[dict[str, Any]]] = {}
+    picks = [_pick(view, item) for item in asked]
+    for pick in picks:
+        same = players.setdefault(pick["player_id"], [])
+        if any(gambling_odds.rivals(pick["market"], other["market"]) for other in same):
+            raise Refused(400, "invalid", "Two of those picks can't both land in the same game.")
+        same.append(pick)
+    for player_id, same in players.items():
+        odds = gambling_odds.together_odds(view.recent(player_id)[0], [(pick["market"], pick["line"]) for pick in same])
+        for pick in same:
+            pick.update(group_odds=odds, status="open", match_id=None, accounts=view.puuids[player_id])
+    return picks
+
+
+def quote(view: GamblingView, body: dict[str, Any], request: web.Request) -> Any:
+    """What some picks pay as an acca. Changes nothing."""
+    picks = _picks(view, body)
+    odds, shared = gambling_odds.acca_odds(picks), gambling_odds.same_game_odds(picks)
+    tied = {pick["player_name"]: None for pick in picks if pick["group_odds"] < gambling_odds.multiplied(
+        other["odds"] for other in picks if other["player_id"] == pick["player_id"])}
+    return {"name": gambling_odds.acca_name(len(picks)), "odds": odds, "tied": list(tied),
+            "same_game_odds": shared if shared < odds else None}
+
+
+def place_acca(view: GamblingView, body: dict[str, Any], request: web.Request) -> Any:
+    stake, picks = _stake(body), _picks(view, body)
+    odds = gambling_odds.acca_odds(picks)
+    if body.get("odds") != odds:
+        raise Refused(409, "odds_changed", ODDS_CHANGED)
+    acca_id = view.store.place_acca(view.viewer_id, view.name(view.viewer_id, view.viewer_name), picks, odds, stake)
+    return {"ok": True, "id": acca_id, "credits": view.credits()}
+
+
+def cash_out(view: GamblingView, body: dict[str, Any], request: web.Request) -> Any:
+    acca_id = _number(request.match_info["acca_id"], "That bet doesn't exist.")
+    acca = next((acca for acca in view.store.user_accas(view.viewer_id, 0) if acca["id"] == acca_id), None)
+    if acca is None:
+        raise LookupError("That bet doesn't exist, or it's already finished.")
+    value, reason = view.cash_out(acca)
+    if value is None:
+        raise Conflict(str(reason))
+    if body.get("value") != value:
+        raise Refused(409, "value_changed", "The cash out has just changed. Check the new one and try again.")
+    view.store.cash_out(view.viewer_id, acca_id, value, sum(pick["status"] != "open" for pick in acca["picks"]))
+    return {"ok": True, "value": value}
 
 
 def deal(view: GamblingView, body: dict[str, Any], request: web.Request) -> Any:
@@ -102,17 +167,19 @@ def deal(view: GamblingView, body: dict[str, Any], request: web.Request) -> Any:
 
 
 def play(view: GamblingView, body: dict[str, Any], request: web.Request) -> Any:
-    hand_id, action, cards = request.match_info["hand_id"], body.get("action"), body.get("cards")
-    if not hand_id.isascii() or not hand_id.isdigit() or len(hand_id) > 12:
-        raise LookupError("That hand doesn't exist.")
+    hand_id = _number(request.match_info["hand_id"], "That hand doesn't exist.")
+    action, cards = body.get("action"), body.get("cards")
     if action not in ACTIONS or type(cards) is not int:
         raise Refused(400, "invalid", "Hit, stand or double.")
-    hand = view.store.play(view.viewer_id, int(hand_id), action, cards)
+    hand = view.store.play(view.viewer_id, hand_id, action, cards)
     return {"hand": view.hand(hand), "credits": view.credits()}
 
 
 def add_routes(app: web.Application) -> None:
     app.router.add_get("/api/gambling", page)
     app.router.add_post("/api/gambling/bets", write(place_bet))
+    app.router.add_post("/api/gambling/accas", write(place_acca))
+    app.router.add_post("/api/gambling/accas/quote", write(quote))
+    app.router.add_post("/api/gambling/accas/{acca_id}/cashout", write(cash_out))
     app.router.add_post("/api/gambling/blackjack", write(deal))
     app.router.add_post("/api/gambling/blackjack/{hand_id}", write(play))

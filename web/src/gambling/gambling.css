@@ -30,7 +30,7 @@
 /* Choosing a player and a bet */
 .bet-layout {
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
+  grid-template-columns: 324px minmax(0, 1fr) 300px;
   gap: 16px;
   align-items: start;
 }
@@ -85,7 +85,7 @@
 }
 .markets {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 8px;
   margin-top: 8px;
 }
@@ -100,7 +100,7 @@
   text-align: left;
   cursor: pointer;
 }
-.market:hover:not(:disabled) {
+.market:hover:not(:disabled, .on) {
   border-color: var(--edge-hover);
 }
 .market.on {
@@ -113,6 +113,137 @@
   color: var(--gold);
 }
 
+.bet-who span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bet-players .chips {
+  gap: 3px;
+}
+.bet-players .chip-wl {
+  width: 18px;
+  height: 20px;
+  font-size: 10px;
+}
+.bet-face {
+  position: relative;
+  flex-shrink: 0;
+  line-height: 0;
+}
+.pick-count {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 20px;
+  padding: 1px 6px;
+  line-height: 18px;
+  border-radius: 999px;
+  background: var(--gold);
+  color: #281a00;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* The slip */
+.slip-column {
+  position: sticky;
+  top: 16px;
+  scroll-margin-top: 16px;
+}
+.bet-slip {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 4px;
+}
+.bet-slip p,
+.slip-empty {
+  margin: 0;
+}
+.slip-empty {
+  margin-top: 8px;
+}
+.slip-live p,
+.slip-retry {
+  margin: 10px 0 0;
+}
+.slip-column:focus:not(:focus-visible),
+.acca:focus:not(:focus-visible),
+.cash-out span:focus:not(:focus-visible) {
+  outline: none;
+}
+.slip-picks {
+  max-height: 356px;
+  overflow-y: auto;
+}
+.bet-slip .stake label {
+  flex-basis: 100%;
+}
+.bet-slip .stake input {
+  width: 100%;
+}
+.bet-slip .chip-stake {
+  flex: 1;
+  padding: 0 8px;
+}
+.slip-picks,
+.acca-picks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.slip-picks li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.slip-remove {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.slip-remove:hover:not(:disabled) {
+  background: var(--tile);
+  color: var(--text);
+}
+.slip-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.slip-name::first-letter {
+  text-transform: uppercase;
+}
+.slip-name {
+  display: block;
+}
+.slip-total .odds,
+.slip-returns {
+  font-size: 22px;
+}
+.slip-actions {
+  display: flex;
+  gap: 8px;
+}
+.slip-actions .btn-gold {
+  flex: 1;
+}
+/* On a narrow screen the slip is below the bets, so this keeps it in reach. */
+.slip-bar {
+  display: none;
+}
+
 /* The stake */
 .slip {
   display: flex;
@@ -122,11 +253,6 @@
   margin-top: 16px;
   padding-top: 16px;
   border-top: 1px solid var(--edge);
-}
-.slip-return b {
-  display: block;
-  font-size: 20px;
-  line-height: 38px;
 }
 .slip-message {
   flex-basis: 100%;
@@ -173,9 +299,17 @@
   margin-top: 14px;
   max-width: 75ch;
 }
+.rules-list {
+  max-width: 90ch;
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.rules-list li + li {
+  margin-top: 6px;
+}
 
 /* Your bets */
-.bet-list li {
+.bet-list > li {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -183,7 +317,7 @@
   padding: 10px 0;
   border-bottom: 1px solid var(--edge);
 }
-.bet-list li:last-child {
+.bet-list > li:last-child {
   border-bottom: 0;
 }
 .bet-status {
@@ -191,14 +325,73 @@
   font-weight: 700;
   color: var(--muted);
 }
-.bet-status.is-open {
+.bet-status.is-open,
+.bet-status.is-cashing {
   color: var(--blue);
 }
-.bet-status.is-won {
+.bet-status.is-won,
+.bet-status.is-cashed {
   color: var(--green);
 }
 .bet-status.is-lost {
   color: var(--red);
+}
+
+.bet-list > .acca {
+  display: block;
+}
+.acca-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.acca-picks {
+  margin: 8px 0 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--edge-hover);
+}
+.acca-picks li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+}
+.pick-mark {
+  width: 14px;
+  flex-shrink: 0;
+  font-weight: 700;
+  text-align: center;
+  color: var(--muted);
+}
+.is-won .pick-mark {
+  color: var(--green);
+}
+.is-lost .pick-mark {
+  color: var(--red);
+}
+.acca-picks .is-void,
+.acca-picks .is-off {
+  color: var(--muted);
+}
+.pick-status {
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.acca > p,
+.acca-error {
+  margin: 8px 0 0;
+}
+.cash-out {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.cash-out span {
+  flex-basis: 100%;
 }
 
 /* Blackjack */
@@ -506,9 +699,46 @@
   background: var(--tile);
 }
 
+@media (max-width: 1100px) {
+  .bet-layout {
+    grid-template-columns: 324px minmax(0, 1fr);
+  }
+  .slip-column {
+    position: static;
+    grid-column: 2;
+  }
+  .slip-picks {
+    max-height: none;
+  }
+  .gambling:has(.slip-bar) {
+    padding-bottom: 84px;
+  }
+  .slip-bar {
+    position: fixed;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    left: 12px;
+    z-index: 20;
+    display: flex;
+    justify-content: space-between;
+    padding: 13px 16px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--gold);
+    color: #281a00;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 50%);
+  }
+}
 @media (max-width: 860px) {
   .bet-layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .slip-column {
+    grid-column: auto;
+  }
+  .slip-remove {
+    width: 40px;
+    height: 40px;
   }
   .bet-players {
     max-height: 260px;

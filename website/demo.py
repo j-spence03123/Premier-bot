@@ -35,6 +35,7 @@ from website.demo_premier import (
     seed_state,
     write_files,
 )
+from website.gambling_odds import acca_odds
 from website.gambling_state import GAMBLING_DB_NAME, GamblingStore
 from website.premier_state import STATE_DB_NAME, PremierState
 from website.store import SiteStore
@@ -375,6 +376,7 @@ class _DemoApi:
     def __init__(self, world: DemoWorld, premier: PremierWorld | None = None):
         self.world = world
         self.premier = premier
+        self.answered: set[str] = set()  # what recent() has saved, as the bot's cache would
 
     def response(self, path: str, params: dict[str, Any]) -> Any:
         if "/premier/" in path:
@@ -387,13 +389,15 @@ class _DemoApi:
         return self.response(path, params)
 
     def recent(self, path: str, max_age: float, **params: Any) -> tuple[bool, Any]:
-        return False, None
+        return (True, self.response(path, params)) if f"{path} {params}" in self.answered else (False, None)
 
     def is_cached(self, path: str, **params: Any) -> bool:
         return False
 
     async def cached(self, path: str, ttl: Any, **params: Any) -> Any:
-        return self.response(path, params)
+        data = self.response(path, params)
+        self.answered.add(f"{path} {params}")
+        return data
 
 
 class _DemoCache:
@@ -582,6 +586,13 @@ DEMO_BETS: list[tuple[str, str, str, float | None, int, int, float]] = [
 ]
 
 
+# (who, stake, days ago, picks: player, market, line, odds)
+DEMO_ACCAS: list[tuple[str, int, float, list[tuple[str, str, float | None, int]]]] = [
+    ("1001", 10, 5, [("1002", "win", None, 185), ("1003", "positive", None, 210), ("1006", "kills_over", 12.5, 170)]),
+    ("1003", 15, 4, [("1001", "win", None, 175), ("1004", "loss", None, 190)]),
+]
+
+
 def seed_gambling(store: GamblingStore, world: DemoWorld) -> None:
     """Some bets on the demo's matches, and a week of wins to be rewarded for."""
     names = {member["id"]: member["name"] for member in MEMBERS}
@@ -589,10 +600,18 @@ def seed_gambling(store: GamblingStore, world: DemoWorld) -> None:
     def ago(days: float) -> str:
         return (world.now - timedelta(days=days)).isoformat(timespec="seconds").replace("+00:00", "Z")
 
+    puuids: dict[str, list[str]] = {}
+    for account in world.accounts.values():
+        puuids.setdefault(account["member"]["id"], []).append(account["puuid"])
     store.add_reward_accounts([account["puuid"] for account in world.accounts.values()], ago(7))
     for user, player, market, line, odds, stake, days in DEMO_BETS:
         store.place_bet(user, names[user], {"player_id": player, "player_name": names[player], "market": market,
                                             "line": line, "odds": odds}, stake, ago(days))
+    for user, stake, days, wanted in DEMO_ACCAS:
+        picks = [{"player_id": player, "player_name": names[player], "accounts": puuids[player], "market": market,
+                  "line": line, "odds": odds, "group_odds": odds, "status": "open", "match_id": None}
+                 for player, market, line, odds in wanted]
+        store.place_acca(user, names[user], picks, acca_odds(picks), stake, ago(days))
 
 
 def build_demo(folder: Path, *, failed_sync: bool = False) -> Path:

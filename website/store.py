@@ -307,6 +307,10 @@ class SiteStore:
         if snapshot.get("catalog"):
             meta["catalog"] = _dumps(snapshot["catalog"])
         self._set_meta(db, meta)
+        old = db.execute("SELECT value FROM meta WHERE key = 'history_checked'").fetchone()
+        checked = {**(_loads(old[0]) if old else {}), **{account["puuid"]: account["history_checked"]
+                                                         for account in snapshot["accounts"] if account.get("history_checked")}}
+        self._set_meta(db, {"history_checked": _dumps({puuid: checked[puuid] for puuid in current_puuids & checked.keys()})})
 
     def _publish_premier(self, db: sqlite3.Connection, premier: dict[str, Any], synced_at: str) -> None:
         """Merge the Premier part of a sync. Documents and stages are kept for good; the team, seasons and match
@@ -516,6 +520,10 @@ class SiteReader:
             return _loads(row[0]) if row else None
         except ValueError:
             return None
+
+    def history_checked(self) -> dict[str, str]:
+        """Each squad PUUID's match history is known to be complete up to this time."""
+        return self.meta_json("history_checked") or {}
 
     def premier_docs(self) -> list[dict[str, Any]]:
         """Every stored Premier match document, newest first, with the points from the latest match list."""

@@ -35,6 +35,44 @@ export interface Bet {
   match_id: string | null;
 }
 
+export interface AccaPick {
+  id: number;
+  player: { member: string | null; display_name: string };
+  label: string;
+  odds: number;
+  /** "off": still to come when the acca was lost or cashed out, so nothing rides on it. */
+  status: "open" | "won" | "lost" | "void" | "off";
+  match_id: string | null;
+}
+
+/** One bet on several picks, which all have to land. */
+export interface Acca {
+  id: number;
+  /** "treble", "4-fold" */
+  name: string;
+  stake: number;
+  /** As things stand: refunded picks are taken out. */
+  odds: number;
+  returns: number;
+  placed_at: string;
+  status: "open" | "cashing" | "won" | "lost" | "void" | "cashed";
+  payout: number;
+  /** What it can be cashed out for now, or null when it can't be. */
+  cash_out: number | null;
+  /** A cash out waiting to be paid. */
+  cashing: { value: number; pays_at: string } | null;
+  picks: AccaPick[];
+}
+
+export interface AccaQuote {
+  name: string;
+  odds: number;
+  /** The odds if everyone backed to win (or lose) ends up in the same game, when that's shorter. */
+  same_game_odds: number | null;
+  /** Players with picks that tend to land together, so they pay less than multiplied. */
+  tied: string[];
+}
+
 export interface Hand {
   id: number;
   stake: number;
@@ -67,9 +105,11 @@ export interface Standing {
 export interface GamblingData {
   csrf: string;
   me: Standing;
-  rules: { starting_credits: number; win_reward: number; refund_days: number; max_open_bets: number; min_games: number; sample_games: number };
+  rules: { starting_credits: number; win_reward: number; refund_days: number; max_open_bets: number; min_games: number; sample_games: number; max_picks: number; max_acca_odds: number };
   players: BetPlayer[];
   bets: Bet[];
+  /** Missing for a moment during a deploy, when the new page is up before the new server. */
+  accas?: Acca[];
   hand: Hand | null;
   leaderboard: Standing[];
 }

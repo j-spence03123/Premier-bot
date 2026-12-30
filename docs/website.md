@@ -166,16 +166,33 @@ competitive game they win on a linked account.
   under a kill line. Nobody can bet against themselves. A lost stake goes to
   the player the bet was on, unless they placed it themselves. Bets are final; the stake is returned after a draw, if the
   scoreboard a bet needs hasn't arrived in 3 days, or if the player doesn't play within 14 days.
+- **Accas** are one bet on 2 to 8 picks, on any mix of players, and every pick has to land. Each pick is on that player's
+  next game, as for a single bet. Picks on different players multiply, up to 500.00. Picks on the same player pay less
+  than multiplied, by how often they've landed together in their last 20 games, but never less than the longest of them.
+  Picks that can't both land (win and lose, over and under, MVP and LVP) can't be combined. A pick that would be refunded
+  as a single bet is taken out and the rest stand. A lost acca's stake goes to the player whose pick lost it first.
+- **Players in the same game** tend to do well or badly together, so multiplying their odds would give credits away. An
+  acca pays 30% less for each extra player who turns out to share a game, a win or loss they share counts once, at the
+  longest of their odds, and it never pays less than the longest of them alone. The slip shows what it pays if they all
+  share a game before the bet is placed.
+- **Cashing out** an acca is possible once a pick has landed. It pays 90% of what the landed picks have made, or less if
+  the rest look less likely than when the bet was placed. The amount is fixed on the click. It's paid once the bot has
+  checked the match history of everyone still to play, at least an hour later. The site only hears about a game once it's
+  over, so without the wait anyone could cash out after seeing a pick lose. If a pick's game had already started at the
+  click, that game counts and the cash out is called off. There's no cash out while a player still to come has unlinked an
+  account they had when the bet was placed; if they unlink it after the click, it's paid 14 days later.
 - **Odds** come from the player's last 20 stored games over all their accounts. Recent games count for more, a short
   record is blended with a typical rate, and 5% is kept by the house. Odds run from 1.05 to 20.00, are fixed when the
   bet is placed, and need at least 5 stored games (with scoreboards, for bets on tags).
 - **Blackjack** uses six decks shuffled for every hand. The dealer stands on 17 and a blackjack pays 3 to 2. There's
   no splitting or insurance. The cards are dealt on the server, and a hand in play survives a reload.
 - **Leaderboard**: everyone by credits in hand, with credits in play, bets placed, and win/loss records for bets and
-  blackjack. Refunded bets and pushes count as neither.
+  blackjack. Refunded bets, cash outs and pushes count as neither. An acca counts as one bet.
 - **Pings**: within about 15 seconds of a bet, the bot pings the player it's on in the `SITE_GUILD_ID` server's match
-  feed channel, saying who bet what. Bets on yourself aren't posted, and neither are ones over an hour old.
-- **Match feed**: a match's card in the `SITE_GUILD_ID` server lists the bets it settled, with who won what.
+  feed channel, saying who bet what. An acca pings everyone picked in it. Bets on yourself aren't posted, and neither
+  are ones over an hour old.
+- **Match feed**: a match's card in the `SITE_GUILD_ID` server lists the bets it settled, with who won what, and how
+  any accas it had a say in are doing.
 
 Bets are settled by the bot when it posts the match, or by the website from the next sync, whichever comes first.
 Game wins are paid the first time someone opens the page after a sync. They count from the first time the page saw the

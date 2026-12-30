@@ -18,7 +18,9 @@ from website.views import SiteView, _result, _when
 
 BET_WINDOW = timedelta(days=14)        # a bet on someone who doesn't play for this long is refunded
 SCOREBOARD_WAIT = timedelta(days=3)    # so is one that needs a scoreboard the bot couldn't get in this long
+CASH_OUT_HOLD = timedelta(hours=1)     # how long a game already under way at a cash out has to finish and count
 REWARD_LOOKBACK = timedelta(days=30)   # how far back each settling looks for wins that arrived late
+NEVER = datetime.min.replace(tzinfo=timezone.utc)
 SETTLED_BETS = 15
 RECENT_RESULTS = 5
 
@@ -41,7 +43,9 @@ class GamblingView:
         for account in self.site.accounts:
             if account["puuid"] and account["member_slug"] in self.ids:
                 self.puuids.setdefault(self.ids[account["member_slug"]], []).append(account["puuid"])
+        self.checked = reader.history_checked()  # account -> when its match history was last fetched
         self._documents: dict[str, dict[str, Any] | None] = {}
+        self._recent: dict[str, tuple[list[gambling_odds.Facts], list[dict[str, Any]]]] = {}
 
     @property
     def viewer_member(self) -> str | None:
@@ -67,19 +71,51 @@ class GamblingView:
         if not synced_at or synced is None or self.store.settled_sync() == synced_at:
             return
         results = [outcome for bet in self.store.open_bets() if (outcome := self.outcome(bet, synced))]
-        self.store.settle_sync(synced_at, results, self.new_wins(synced))
+        picks, cash_outs = self.acca_outcomes(synced)
+        self.store.settle_sync(synced_at, results, self.new_wins(synced), picks, cash_outs)
+
+    def first_game(self, player_id: str, placed: datetime) -> tuple[datetime, dict[str, Any]] | None:
+        """The game a bet placed then is about, once it has been played and stored."""
+        games = [(started, item) for item in self.reader.player_rows(self.puuids.get(player_id, []), since=_stamp(placed))
+                 if (started := _when(item["started_at"])) and placed < started <= placed + BET_WINDOW]
+        return min(games, key=lambda game: game[0]) if games else None
+
+    def acca_outcomes(self, synced: datetime) -> tuple[list[tuple[int, str, str | None]], list[tuple[int, str]]]:
+        """(results for the picks of live accas, earliest game first, the cash outs to pay and when each was asked for).
+
+        A cash out doesn't stop a game that was already under way when it was asked for, which the site only hears about
+        once it's over. So it's paid when the match histories of everyone still to play, fetched an hour later, have no
+        such game; until then, any result from one counts as usual and calls the cash out off. A sync alone isn't enough:
+        it can go through without a history it couldn't get. An account that can't be checked at all, such as one unlinked
+        to hide a game, holds the cash out up for as long as an open bet would wait.
+        """
+        found, cash_outs = [], []
+        for acca in self.store.live_accas():
+            placed, asked = _when(acca["placed_at"]), _when(acca["cash_at"])
+            under_way, seen = False, synced
+            for pick in acca["picks"]:
+                if pick["status"] != "open":
+                    continue
+                seen = min([seen, *(_when(self.checked.get(puuid)) or NEVER for puuid in pick["accounts"])])
+                game = self.first_game(pick["player_id"], placed) if placed else None
+                if asked and (game is None or game[0] > asked):
+                    continue
+                under_way = True
+                if outcome := self.outcome({**pick, "placed_at": acca["placed_at"]}, synced):
+                    found.append((game[0] if game else synced, outcome))
+            if asked and not under_way and (seen >= asked + CASH_OUT_HOLD or synced >= asked + BET_WINDOW):
+                cash_outs.append((acca["id"], acca["cash_at"]))
+        return [outcome for _, outcome in sorted(found, key=lambda item: item[0])], cash_outs
 
     def outcome(self, bet: dict[str, Any], synced: datetime) -> tuple[int, str, str | None] | None:
         """How the player's first game after the bet settles it, or None while there's nothing to go on yet."""
         placed = _when(bet["placed_at"])
         if placed is None:
             return bet["id"], "void", None
-        games = [(started, item) for item in self.reader.player_rows(self.puuids.get(bet["player_id"], []),
-                                                                     since=_stamp(placed))
-                 if (started := _when(item["started_at"])) and placed < started <= placed + BET_WINDOW]
-        if not games:
+        game = self.first_game(bet["player_id"], placed)
+        if game is None:
             return (bet["id"], "void", None) if synced > placed + BET_WINDOW else None
-        started, item = min(games, key=lambda game: game[0])
+        started, item = game
         if gambling_odds.MARKETS[bet["market"]].needs_tags and not item["has_detail"] \
                 and synced <= started + SCOREBOARD_WAIT:
             return None
@@ -101,10 +137,17 @@ class GamblingView:
                 and started > counting[item["puuid"]]]
 
     # ---------- Pieces of the page ----------
+    def recent(self, discord_id: str) -> tuple[list[gambling_odds.Facts], list[dict[str, Any]]]:
+        """(what a member's recent matches say for bets, the matches), newest first, over all their linked accounts."""
+        if discord_id not in self._recent:
+            rows = self.reader.player_rows(self.puuids.get(discord_id, []), limit=gambling_odds.SAMPLE_GAMES)
+            self._recent[discord_id] = [self.facts(item) for item in rows], rows
+        return self._recent[discord_id]
+
     def offers(self, member: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """(the markets on a member's next game, their recent matches), over all their linked accounts."""
-        rows = self.reader.player_rows(self.puuids.get(self.ids.get(member, ""), []), limit=gambling_odds.SAMPLE_GAMES)
-        return gambling_odds.offers([self.facts(item) for item in rows]), rows
+        """(the markets on a member's next game, their recent matches)."""
+        games, rows = self.recent(self.ids.get(member, ""))
+        return gambling_odds.offers(games), rows
 
     def players(self) -> list[dict[str, Any]]:
         """Everyone who can be bet on, whoever played last first."""
@@ -132,6 +175,49 @@ class GamblingView:
             "label": gambling_odds.label(bet["market"], bet["line"]), "odds": bet["odds"], "stake": bet["stake"],
             "placed_at": bet["placed_at"], "status": bet["status"], "payout": bet["payout"],
             "match_id": match_id if match_id and self.reader.match(match_id) else None,
+        }
+
+    def cash_out(self, acca: dict[str, Any]) -> tuple[int | None, str | None]:
+        """(what a live acca could be cashed out for now, why it can't be).
+
+        The picks still to come are priced at today's odds, or their old ones if those were longer. So it can be worth
+        less than what has landed, if they now look less likely, but never more: a player's own odds can be moved, by
+        unlinking an account or by a game the site has yet to see.
+        """
+        statuses = [pick["status"] for pick in acca["picks"]]
+        if acca["status"] != "open" or "won" not in statuses:
+            return None, "You can cash out once one of your picks has landed."
+        placed = _when(acca["placed_at"])
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for pick in acca["picks"]:
+            if pick["status"] == "open":
+                groups.setdefault(pick["player_id"], []).append(pick)
+        if placed is None or any(self.first_game(player, placed) for player in groups):
+            return None, "No cash out right now: a pick's game has been played and is waiting for its scoreboard."
+        for player, picks in groups.items():
+            linked, used = set(self.puuids.get(player, [])), set(picks[0]["accounts"])
+            if not used or not used <= linked:
+                name = self.name(player, picks[0]["player_name"])
+                return None, f"No cash out: {name} has unlinked an account since you placed this."
+        now = [max(picks[0]["group_odds"], gambling_odds.together_odds(
+            self.recent(player)[0], [(pick["market"], pick["line"]) for pick in picks])) for player, picks in groups.items()]
+        value = gambling_odds.cash_out_value(acca["stake"], acca["picks"], now)
+        return (value, None) if value else (None, "It isn't worth a whole credit to cash out right now.")
+
+    def acca(self, acca: dict[str, Any]) -> dict[str, Any]:
+        live = acca["status"] in ("open", "cashing")
+        odds = gambling_odds.acca_odds(acca["picks"]) if live or acca["status"] == "won" else acca["odds"]
+        asked = _when(acca["cash_at"])
+        return {
+            "id": acca["id"], "name": gambling_odds.acca_name(len(acca["picks"])), "stake": acca["stake"], "odds": odds,
+            "returns": acca["stake"] * odds // 100, "placed_at": acca["placed_at"], "status": acca["status"],
+            "payout": acca["payout"], "cash_out": self.cash_out(acca)[0] if live else None,
+            "cashing": {"value": acca["cash_value"], "pays_at": _stamp(asked + CASH_OUT_HOLD) + "Z"}
+            if acca["status"] == "cashing" and asked else None,
+            "picks": [{**self.bet({**pick, "stake": acca["stake"], "placed_at": acca["placed_at"], "payout": 0}),
+                       # Nothing rides on a pick that was still to come when the acca was lost or cashed out.
+                       "status": pick["status"] if live or pick["status"] != "open" else "off"}
+                      for pick in acca["picks"]],
         }
 
     def leaderboard(self, standings: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
@@ -169,7 +255,9 @@ class GamblingView:
             "csrf": csrf, "me": next(row for row in board if row["you"]),
             "rules": {"starting_credits": STARTING_CREDITS, "win_reward": WIN_REWARD, "refund_days": BET_WINDOW.days,
                       "max_open_bets": MAX_OPEN_BETS, "min_games": gambling_odds.MIN_GAMES,
-                      "sample_games": gambling_odds.SAMPLE_GAMES},
+                      "sample_games": gambling_odds.SAMPLE_GAMES, "max_picks": gambling_odds.MAX_PICKS,
+                      "max_acca_odds": gambling_odds.MAX_ACCA_ODDS},
             "players": self.players(), "bets": [self.bet(bet) for bet in self.store.user_bets(self.viewer_id, SETTLED_BETS)],
+            "accas": [self.acca(acca) for acca in self.store.user_accas(self.viewer_id, SETTLED_BETS)],
             "hand": self.hand(self.store.active_hand(self.viewer_id)), "leaderboard": board,
         }

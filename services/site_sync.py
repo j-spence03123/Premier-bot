@@ -287,6 +287,7 @@ class SiteSync:
                 "discord_id": str(uid), "slot": "smurf" if smurf else "main", "position": position,
                 "puuid": data["puuid"], "riot_key": riot_key(account), "name": data["name"], "tag": data["tag"],
                 "region": region, "rank": data["rank"], "pages": pages.get(data["puuid"] or ""),
+                "history_checked": data["history_checked"],
             })
         snapshot["matches"] = list(matches.values())
         snapshot["recaps"] = self.recaps()
@@ -323,9 +324,13 @@ class SiteSync:
                 entries.append((match, row))
                 puuids.append(puuid)
         puuid = account_puuid(account) or str(resolved.get("puuid") or "").lower() or next(filter(None, puuids), None)
+        # get() falls back on an older response, or nothing, so ask whether this one is as recent as it should be.
+        checked = isinstance(history, list) and self.app.api.recent(
+            stored_matches_path(region, name, tag), REUSE_SECONDS, **HISTORY_PARAMS)[0]
         # Rows from a history are that player's own, so they're only kept once the account's PUUID is known.
         data = {"puuid": puuid, "name": resolved.get("name") or name, "tag": resolved.get("tag") or tag,
-                "rank": rank, "entries": entries if puuid else [], "points": []}
+                "rank": rank, "entries": entries if puuid else [], "points": [],
+                "history_checked": _iso(now - timedelta(seconds=REUSE_SECONDS)) if checked else None}
         if not puuid:
             return data
         ranked = state["ranked"].get(puuid)

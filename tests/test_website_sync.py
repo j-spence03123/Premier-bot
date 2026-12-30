@@ -10,7 +10,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -133,6 +133,34 @@ async def test_unlinking_removes_the_account_from_the_site_after_the_next_sync(w
         puuids |= {row[0] for row in db.execute("SELECT DISTINCT puuid FROM rank_history")}
     assert world.accounts["cinderthirddemo"]["puuid"] not in puuids
     assert world.accounts["brambledemo"]["puuid"] not in puuids
+
+
+async def test_a_sync_says_whose_match_history_it_really_checked(world, store, monkeypatch):
+    """Cash outs wait on this: a sync publishes even without the histories it couldn't get."""
+    def checked():
+        with open_reader(store.path) as reader:
+            return reader.history_checked()
+
+    ash, bramble = (world.accounts[name]["puuid"] for name in ("ashdemo", "brambledemo"))
+    assert await sync(world, store)
+    first = checked()
+    assert first[ash] == first[bramble] == "2026-12-10T11:45:00Z"  # a saved response may be up to 15 minutes old
+
+    respond = DemoWorld.response
+
+    def down_for_bramble(self, path, params):
+        if "stored-matches" in path and "brambledemo" in path.casefold():
+            raise ValorantAPIError(503, "down")
+        return respond(self, path, params)
+
+    monkeypatch.setattr(DemoWorld, "response", down_for_bramble)
+    assert await sync(world, store, now=NOW + timedelta(hours=2))
+    assert checked()[ash] == "2026-12-10T13:45:00Z" and checked()[bramble] == first[bramble]
+
+    registry = world.registry()
+    del registry["1002"]
+    assert await sync(world, store, registry, now=NOW + timedelta(hours=3))
+    assert bramble not in checked()
 
 
 async def test_a_failed_sync_keeps_the_previous_dashboard(world, store):
