@@ -5,9 +5,7 @@ keeps both teams' players (with PUUIDs: the site store is server-side, and the w
 profile slugs) and every round with the side the squad played, so the website can split anything by attack and
 defence without the raw detail.
 
-Sides: in VALORANT the team that plants the spike is attacking. The first half's attackers are read from the
-round's plants; with no plant in the first half the API's convention applies (Red attacks first). Sides swap
-after round 12, and every round in overtime.
+Sides are worked out by utils.rounds, the same way as for /recent.
 """
 
 from __future__ import annotations
@@ -17,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from utils.formatting import parse_time
-from utils.rounds import round_ends
+from utils.rounds import attacking_team, find_first_attackers, round_ends
 
 PREMIER_DOC_VERSION = 1
 DIVISION_GROUPS = ("Open", "Intermediate", "Advanced", "Elite")
@@ -193,28 +191,6 @@ def _ordered_rounds(detail: dict[str, Any]) -> list[dict[str, Any]]:
                                      if isinstance(item[1].get("id"), int) else item[0])]
 
 
-def _first_attackers(rounds: list[dict[str, Any]]) -> str:
-    """The team that attacked in the first half: whoever planted in rounds 1-12 (or, flipped, 13-24), else Red."""
-    votes = {"Red": 0, "Blue": 0}
-    for index, row in enumerate(rounds[:24]):
-        plant = _dict(row.get("plant"))
-        planter = _team_id(((plant.get("player") or {}) if isinstance(plant.get("player"), dict) else {}).get("team"))
-        if planter:
-            first = planter if index < 12 else ("Blue" if planter == "Red" else "Red")
-            votes[first] += 1
-    return "Blue" if votes["Blue"] > votes["Red"] else "Red"
-
-
-def attacking_team(index: int, first_attackers: str) -> str:
-    """The attacking team in round ``index`` (0-based): swapped after 12 rounds, and every overtime round."""
-    other = "Blue" if first_attackers == "Red" else "Red"
-    if index < 12:
-        return first_attackers
-    if index < 24:
-        return other
-    return first_attackers if (index - 24) % 2 == 0 else other
-
-
 def _buy(loadout: int | None) -> str | None:
     """The team's buy from its total loadout value, in the bands trackers use."""
     if loadout is None:
@@ -249,7 +225,7 @@ def parse_premier_detail(detail: Any, *, team: dict[str, Any] | None = None, squ
     theirs = "Blue" if ours == "Red" else "Red"
     teams = {_team_id(entry.get("team_id")): entry for entry in detail.get("teams") or [] if isinstance(entry, dict)}
     rounds_raw = _ordered_rounds(detail)
-    first_attackers = _first_attackers(rounds_raw)
+    first_attackers = find_first_attackers(rounds_raw)
     ends = round_ends(detail) or []
 
     players: dict[str, dict[str, Any]] = {}

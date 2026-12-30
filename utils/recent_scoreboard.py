@@ -1,5 +1,7 @@
 """Build full-match and per-half scoreboards from HenrikDev match details."""
 
+from utils.rounds import attacking_team, find_first_attackers
+
 
 def _id(value):
     return (value or {}).get("puuid") if isinstance(value, dict) else None
@@ -19,6 +21,19 @@ def _period_of(number):
 
 def has_overtime(detail):
     return any(_round_number(r, i) >= 24 for i, r in enumerate(detail.get("rounds") or []))
+
+
+def period_sides(detail, period):
+    """Whether each team attacked or defended in this part of the match: {"Red": "attack", "Blue": "defence"}.
+
+    Empty when both teams played both sides in it, as in a full match or overtime.
+    """
+    rounds = sorted(((_round_number(r, i), r) for i, r in enumerate(detail.get("rounds") or [])), key=lambda item: item[0])
+    first = find_first_attackers([r for _, r in rounds])
+    attackers = {attacking_team(number, first) for number, _ in rounds if period in ("full", _period_of(number))}
+    if len(attackers) != 1:
+        return {}
+    return {team: "attack" if team in attackers else "defence" for team in ("Red", "Blue")}
 
 
 def has_half_data(detail):

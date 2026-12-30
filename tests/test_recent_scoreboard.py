@@ -1,7 +1,8 @@
 from PIL import Image
 
+from graphics import recent_scoreboard
 from graphics.recent_scoreboard import render_recent_scoreboard
-from utils.recent_scoreboard import build_scoreboard, has_half_data, has_overtime
+from utils.recent_scoreboard import build_scoreboard, has_half_data, has_overtime, period_sides
 
 
 def match():
@@ -49,6 +50,42 @@ def test_overtime_scoreboard_renders():
     buffer = render_recent_scoreboard(detail, detail["players"][0], "overtime", None, {}, {})
     with Image.open(buffer) as image:
         assert image.width == 1400
+
+
+def test_sides_swap_between_the_halves():
+    detail = match()
+    red_first, blue_first = {"Red": "attack", "Blue": "defence"}, {"Red": "defence", "Blue": "attack"}
+    assert period_sides(detail, "first") == red_first and period_sides(detail, "second") == blue_first  # no plants
+    detail["rounds"][3]["plant"] = {"player": {"team": "Blue"}}
+    detail["rounds"][15]["plant"] = {"player": {"team": "Red"}}
+    detail["rounds"].reverse()  # the round numbers count, not the order they come in
+    assert period_sides(detail, "first") == blue_first and period_sides(detail, "second") == red_first
+
+
+def test_there_is_no_single_side_for_a_full_match_overtime_or_an_unplayed_half():
+    detail = match()
+    detail["rounds"].append({**detail["rounds"][0], "id": 25})
+    assert period_sides(detail, "full") == period_sides(detail, "overtime") == {}
+    detail["rounds"] = detail["rounds"][:10]
+    assert period_sides(detail, "second") == {} and period_sides({}, "full") == {}
+
+
+def test_the_scoreboard_tags_each_teams_side_for_the_chosen_half(monkeypatch):
+    detail, drawn = match(), []
+    detail["rounds"].append({**detail["rounds"][0], "id": 25})
+    draw_pill = recent_scoreboard.draw_pill
+    monkeypatch.setattr(recent_scoreboard, "draw_pill",
+                        lambda image, x, y, text, *args, **kwargs: (drawn.append(text), draw_pill(image, x, y, text, *args, **kwargs)))
+
+    def tags(player, period):
+        drawn.clear()
+        render_recent_scoreboard(detail, detail["players"][player], period, None, {}, {})
+        return list(drawn)
+
+    # The target's team comes first.
+    assert tags(0, "first") == ["ATTACK", "DEFENCE"] and tags(0, "second") == ["DEFENCE", "ATTACK"]
+    assert tags(1, "first") == ["DEFENCE", "ATTACK"]
+    assert tags(0, "full") == tags(0, "overtime") == []
 
 
 def test_half_availability_and_scoreboard_render():

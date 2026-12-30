@@ -162,7 +162,7 @@ def test_scoreboard_shows_riot_performance_for_the_full_match_only(monkeypatch):
         player["performance"] = {"score": 100 + 40 * index, "ratings": {"grade": "pass"}}
     seen = {}
 
-    def capture(image, y, teams):
+    def capture(image, y, teams, sides):
         seen["ps"] = [row.get("ps") for *_, rows in teams for row in rows]
         return y
 

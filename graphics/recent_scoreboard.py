@@ -1,12 +1,13 @@
 """Render the /recent match scoreboard, and the team tables shared with the Premier results card."""
 
 import math
+from itertools import zip_longest
 
 from PIL import Image, ImageDraw
 
 from utils.formatting import parse_time, uk_time
 from utils.performance_score import performance_scores, riot_performance, score_tier
-from utils.recent_scoreboard import build_scoreboard
+from utils.recent_scoreboard import build_scoreboard, period_sides
 
 from .assets import (
     BACKGROUND,
@@ -20,6 +21,7 @@ from .assets import (
     RED,
     TEXT,
     draw_map_hero,
+    draw_pill,
     encode_png,
     fit_text,
     match_font,
@@ -31,6 +33,7 @@ from .round_strip import LABELLED_STRIP_HEIGHT, draw_end_legend, draw_round_stri
 # Header band colours for each side: (fill, text).
 YOUR_TEAM = ((33, 72, 59), (153, 224, 185))
 OPPONENTS = ((75, 38, 46), (244, 151, 158))
+SIDE_TAGS = {"attack": ("ATTACK", GOLD), "defence": ("DEFENCE", BLUE)}  # the website's colours for each side
 WIDTH, PAD = 1400, 32
 COLUMNS = ("ACS", "K", "D", "A", "+/−", "K/D", "ADR", "HS%", "FB", "FD")
 # Lower is better for these, so they never get the lobby-best highlight.
@@ -110,10 +113,11 @@ def draw_score_emblem(image, centre, size, tier):
     image.paste(emblem, (round(centre[0] - size / 2), round(centre[1] - size / 2)), emblem)
 
 
-def draw_team_tables(image, y, teams):
+def draw_team_tables(image, y, teams, sides=()):
     """``teams`` is a list of (title, rounds won, ours, rows); each row is normalized and may set ``me``.
 
     Rows carry name, tag, agent_icon, rank_icon and the stat values. Lobby-best values are drawn in gold.
+    ``sides`` tags each team's header, in the same order: "attack", "defence" or None.
     """
     best = lobby_best([row for *_, rows in teams for row in rows])
     # Rows that carry a "rating" add the performance score column, headed PRS, just before the stats.
@@ -125,7 +129,7 @@ def draw_team_tables(image, y, teams):
     first_centre = stats_left + cell // 2
     score_left = stats_left - SCORE_WIDTH + 8
     draw = ImageDraw.Draw(image)
-    for title, score, ours, rows in teams:
+    for (title, score, ours, rows), side in zip_longest(teams, sides):
         fill, text = YOUR_TEAM if ours else OPPONENTS
         draw.rounded_rectangle((PAD, y, WIDTH - PAD, y + TEAM_HEADER), radius=8, fill=fill)
         draw.rectangle((PAD, y + TEAM_HEADER - 8, WIDTH - PAD, y + TEAM_HEADER), fill=fill)
@@ -135,6 +139,9 @@ def draw_team_tables(image, y, teams):
         if score is not None:
             draw.text((PAD + 108 + draw.textlength(title, font=title_font) + 14, y + TEAM_HEADER / 2 + 1), str(score),
                       font=match_font(22, True), fill=text, anchor="lm")
+        if side:
+            draw_pill(image, PAD + 14, y + 11, *SIDE_TAGS[side], match_font(12, True), height=24, padding=9)
+            draw = ImageDraw.Draw(image)
         for index, column in enumerate(columns):
             draw.text((first_centre + index * cell, y + TEAM_HEADER / 2), column, font=match_font(13, True),
                       fill=(196, 193, 202), anchor="mm")
@@ -222,7 +229,8 @@ def render_recent_scoreboard(detail, target, period, map_path, agent_icons, rank
     ordered = list(dict.fromkeys(ordered))
     score = team.get("rounds") or {}
     rounds_by_team = {t.get("team_id"): (t.get("rounds") or {}).get("won") for t in teams}
-    groups = []
+    played = period_sides(detail, period)
+    groups, sides = [], []
     for team_id in ordered:
         group = sorted((r for r in rows if r["player"].get("team_id") == team_id), key=lambda r: r["score"], reverse=True)
         if not group:
@@ -239,6 +247,7 @@ def render_recent_scoreboard(detail, target, period, map_path, agent_icons, rank
                                "ps": riot_performance(player) if period == "full" else None})
         ours = team_id == side
         groups.append(("Your team" if ours else "Opponents", rounds_by_team.get(team_id), ours, normalized))
+        sides.append(played.get(str(team_id).capitalize()))
     results = (round_results(detail, side, score["won"], score["lost"])
                if type(score.get("won")) is int and type(score.get("lost")) is int else None)
     ends = round_ends(detail) if results else None
@@ -285,5 +294,5 @@ def render_recent_scoreboard(detail, target, period, map_path, agent_icons, rank
     rule_left = PAD + draw.textlength(title, font=title_font) + 16
     rule_right = WIDTH - PAD - legend_width - 16
     draw.line((rule_left, y + 35, rule_right, y + 35), fill=(64, 61, 70))
-    draw_team_tables(image, y + 66, groups)
+    draw_team_tables(image, y + 66, groups, sides)
     return encode_png(image)
