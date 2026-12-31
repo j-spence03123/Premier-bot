@@ -6,6 +6,8 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+# Only needed for a private repository: PREMIER_GITHUB_TOKEN, a token that can read this repository's Actions.
+EnvironmentFile=-/etc/premier-bot-deploy.env
 ExecStart=/usr/local/sbin/premier-bot-deploy
 # Installing the website's build tools after a change to them can take a few minutes on a small instance.
 TimeoutStartSec=600

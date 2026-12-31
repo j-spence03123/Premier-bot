@@ -1,6 +1,8 @@
 
 const MESSAGES: Record<string, string> = {
   "not-member": "That Discord account isn't a member of the squad's server, so it can't see the site.",
+  pending: "You've joined the squad's server but haven't accepted its rules yet. Do that in Discord, then try again.",
+  busy: "Too many sign-ins just now. Try again in a minute.",
   cancelled: "Sign-in was cancelled or expired. Try again.",
   failed: "Discord didn't accept that sign-in. Try again.",
   unavailable: "Discord couldn't be reached. Try again in a minute.",

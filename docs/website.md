@@ -142,7 +142,7 @@ moment in the video.
 
 Anyone signed in can post a VOD, of themselves or another member on the site, and leave notes. A VOD can be edited
 or deleted by whoever posted it, the player it's of, or a manager. A note can be edited by its author and
-deleted by its author or a manager; a deleted note with replies stays as "This note was deleted" so the
+deleted by its author or a manager; a member can post 20 VODs a day and 60 notes an hour. A deleted note with replies stays as "This note was deleted" so the
 replies still make sense. Two people editing the same VOD at once can't overwrite each other: the second save is
 refused and asked to reload.
 
@@ -256,7 +256,9 @@ in that server.
 
 ## 2. Settings
 
-Add these to the bot's `.env` (both services run from the same folder and read the same file).
+Add these to the bot's `.env`. Both services run from the same folder and can read the same file. Once the server is
+[locked down](#locking-the-server-down), the site reads its own `.env.site` instead, and can't open `.env`: change a
+setting marked "site" there, and one marked "bot, site" in both.
 
 | Variable | Used by | Default | Purpose |
 |---|---|---|---|
@@ -291,8 +293,8 @@ machine and copy `web/dist` to the server.
 ## 4. Run it on the EC2 host
 
 The bot already runs there as the `premier-bot` systemd service from `~/dc/Premier-bot`. The site runs as a
-second service from the same folder, with the same virtualenv and **the same user**. It needs the website
-data's folder to be writable for SQLite's shared-memory file, even though it only reads the data.
+second service from the same folder, with the same virtualenv and **the same user**, because they share files only
+their owner can read. Its service file boxes it in instead: see [Locking the server down](#locking-the-server-down).
 
 1. Add the settings above to `~/dc/Premier-bot/.env` and restart the bot so it starts syncing:
 
@@ -306,14 +308,14 @@ data's folder to be writable for SQLite's shared-memory file, even though it onl
    journalctl -u premier-bot -n 50 | grep -i website
    ```
 
-2. Install the site's service from `deploy/` (it runs as `ubuntu` from `/home/ubuntu/dc/Premier-bot`; edit the
-   copy in `/etc/systemd/system` if yours differs):
+2. Install the site's service, which also moves the data folder out of the checkout:
 
    ```bash
-   sudo cp deploy/premier-site.service /etc/systemd/system/
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now premier-site
+   sudo deploy/harden-server
    ```
+
+   It expects the checkout in `/home/ubuntu/dc/Premier-bot`, run by `ubuntu`. If yours differs, put it on the command
+   line: `sudo PREMIER_REPO=/srv/bot PREMIER_USER=bot deploy/harden-server`.
 
    The site needs no extra Python packages: it uses `aiohttp`, which the bot already installs.
 
@@ -345,13 +347,35 @@ data's folder to be writable for SQLite's shared-memory file, even though it onl
    sudo certbot --nginx -d squad.example.com
    ```
 
-   Point the domain's DNS at the instance and open ports 80 and 443 in its security group. Keep port 8090
-   closed: only the proxy should reach it.
+   Point the domain's DNS at the instance and open ports 80 and 443 in its security group. Behind Cloudflare, open
+   them only to [Cloudflare's addresses](https://www.cloudflare.com/ips/), or anyone who finds the server's address can
+   go round it. Keep port 8090 closed: only the proxy should reach it.
+
+### Locking the server down
+
+The site is the only part strangers can reach, so its service is boxed in. If it were ever broken into, it could change
+the squad's data, but not change the bot's code, read the bot's token or API keys, use `sudo`, see the rest of the home
+folder or ask EC2 for the instance's credentials. For that, the data has to be outside the checkout and the site needs
+its own settings file. `sudo deploy/harden-server` sets it all up on an existing server:
+
+- copies the data to `~/dc/premier-data` and points `DATA_DIR` there (skipped if it's already outside the checkout);
+- writes `.env.site` with just the site's settings, and makes both files readable by their owner only;
+- installs `deploy/premier-site.service`, and the current deployer where automatic updates are on;
+- restarts both services and checks them, and puts everything back if either doesn't come up.
+
+The bot and site are down for a few seconds while it runs. `systemd-analyze security premier-site` shows the result.
+Back up `~/dc/premier-data` from then on.
+
+Finishing a sign-in makes the site ask Discord about a code anyone can make up, and Discord blocks an address that asks
+too much, which is the bot's address too. So the site allows 5 a minute per visitor and 40 in all, and stops asking when
+Discord says to wait. People already signed in aren't affected.
 
 ### Automatic updates
 
 `deploy/premier-bot-deploy`, run every 30 seconds by `premier-bot-deploy.timer`, keeps the server on the latest
-`main`. It only ever fast-forwards a clean checkout of `main`, and then, for whatever changed since the last
+`main`. It waits until the "Python checks" workflow has passed for a commit on GitHub, and leaves the live version alone
+if it fails, so an update goes live a few minutes after a push. It only ever fast-forwards a clean checkout of `main`,
+and then, for whatever changed since the last
 deploy that worked:
 
 - `requirements.txt`: reinstalls the Python packages into `.venv`;
@@ -363,6 +387,10 @@ deploy that worked:
 Nothing restarts until every step has worked. A run that fails (a build error, say) isn't recorded, so the
 live bot and site stay as they were and the next run tries again; `journalctl -u premier-bot-deploy` shows why.
 Building on the server needs Node.js (`sudo apt install -y nodejs npm`; see section 3 for the versions).
+
+A private repository needs a token that can read its Actions, as `PREMIER_GITHUB_TOKEN=…` in
+`/etc/premier-bot-deploy.env` (owned by root, mode 600), and a deploy key for `git fetch`. To deploy without the checks,
+say when GitHub Actions is down, run `sudo PREMIER_SKIP_CHECKS=1 premier-bot-deploy`.
 
 To install or update the deployer itself (it isn't updated automatically, since it's what does the updating):
 
@@ -431,6 +459,9 @@ cd web && npm run dev    # http://localhost:5173, proxies /api and /auth to port
   finished its first sync, or the two services use different `DATA_DIR`s.
 - **Sign-in says you're not in the server**: the Discord account you signed in with isn't a member of
   `SITE_GUILD_ID`.
+- **Sign-in says you haven't accepted the server's rules**: the server has membership screening on. Accept the rules in
+  Discord, or have an admin give the account a role.
+- **An update isn't going live**: `journalctl -u premier-bot-deploy` says whether it's waiting for the checks or they failed.
 - **Discord says "Invalid OAuth2 redirect_uri"**: the redirect in the Developer Portal must be exactly
   `SITE_URL` + `/auth/callback`.
 - **"Last sync failed"**: check `journalctl -u premier-bot`. The site keeps showing the last good data

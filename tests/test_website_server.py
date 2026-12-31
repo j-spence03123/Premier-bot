@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,9 +19,10 @@ from website.auth import (
     confirm_membership,
     member_display_name,
 )
-from website.config import SiteSettings, demo_settings, load_site_settings
+from website.config import SETTING_NAMES, SiteSettings, _environment, demo_settings, load_site_settings
 from website.demo import publish_demo
-from website.server import SESSION_COOKIE, STATE_COOKIE, create_app
+from website.limits import RateLimit, visitor_address
+from website.server import SESSION_COOKIE, SIGN_INS_OVERALL, SIGN_INS_PER_VISITOR, STATE_COOKIE, create_app
 
 MEMBER = {"user": {"id": "1001", "username": "ash", "global_name": "Ash G"}, "nick": "Ash"}
 TOKEN = {"access_token": "access", "refresh_token": "refresh", "expires_in": 604800}
@@ -169,6 +171,48 @@ async def test_sign_in_reports_a_discord_outage(tmp_path, site_db, static_dir):
         await client.close()
 
 
+@pytest.mark.parametrize(("roles", "outcome"), [([], "/?signin=pending"), (["5"], "/")])
+async def test_joining_the_server_is_not_enough_before_its_screening(tmp_path, site_db, static_dir, roles, outcome):
+    member = {**MEMBER, "pending": True, "roles": roles}  # a role lets someone in without the screening
+    client = await client_for(settings_for(tmp_path, site_db, static_dir), fake_oauth(member=member))
+    try:
+        assert (await sign_in(client)).headers["Location"] == outcome
+        assert (await client.get("/api/players")).status == (200 if roles else 401)
+    finally:
+        await client.close()
+
+
+async def test_made_up_sign_ins_soon_stop_reaching_discord(tmp_path, site_db, static_dir):
+    oauth = fake_oauth(token=None)
+    client = await client_for(settings_for(tmp_path, site_db, static_dir), oauth)
+
+    async def attempt(address):
+        response = await client.get("/auth/callback?code=x&state=a", allow_redirects=False,
+                                    headers={"Cookie": f"{STATE_COOKIE}=a", "CF-Connecting-IP": address})
+        return response.headers["Location"].partition("=")[2]
+
+    try:
+        assert [await attempt("203.0.113.9") for _ in range(8)] == ["failed"] * SIGN_INS_PER_VISITOR + ["busy"] * 3
+        assert await attempt("203.0.113.10") == "failed"  # someone else isn't locked out
+        for number in range(100):
+            await attempt(f"198.51.100.{number}")
+        assert oauth.exchange.await_count == SIGN_INS_OVERALL
+    finally:
+        await client.close()
+
+
+async def test_odd_requests_are_refused_not_server_errors(tmp_path, site_db, static_dir):
+    client = await client_for(settings_for(tmp_path, site_db, static_dir))
+    try:
+        response = await client.get("/auth/callback?code=x&state=%C3%A9", allow_redirects=False,
+                                    headers={"Cookie": f"{STATE_COOKIE}=a"})
+        assert response.headers["Location"] == "/?signin=cancelled"
+        for path in ("/favicon.svg%00", "/" + "a" * 3000):
+            assert (await client.get(path)).status == 200, path[:20]  # the app shell, as for any unknown page
+    finally:
+        await client.close()
+
+
 async def test_api_reports_when_the_bot_has_not_published(tmp_path, static_dir):
     client = await client_for(settings_for(tmp_path, tmp_path / "missing.sqlite3", static_dir))
     try:
@@ -245,6 +289,13 @@ async def test_membership_is_rechecked_and_leaving_the_server_ends_the_session(t
     session = sessions.get(cookie, now=now)
     assert not await confirm_membership(oauth, sessions, session, now=now + 2 * RECHECK_SECONDS + 2)
     assert sessions.get(cookie, now=now) is None
+
+
+async def test_a_member_put_back_into_screening_loses_their_session(tmp_path):
+    sessions = SessionStore(tmp_path / "sessions.sqlite3")
+    session = sessions.get(sessions.create("1001", "Ash", TOKEN, now=0), now=0)
+    oauth = fake_oauth(member={**MEMBER, "pending": True})
+    assert not await confirm_membership(oauth, sessions, session, now=RECHECK_SECONDS + 1)
 
 
 async def test_a_discord_outage_keeps_recent_sessions_for_a_while(tmp_path):
@@ -326,7 +377,47 @@ async def test_unbuilt_frontend_says_how_to_build_it(tmp_path, site_db):
         await client.close()
 
 
+# ---------- Limits ----------
+def test_rate_limits_count_each_key_and_let_go_after_the_window(monkeypatch):
+    limit = RateLimit(2, 60)
+    assert [limit.allow("a", now=0), limit.allow("a", now=1), limit.allow("a", now=2)] == [True, True, False]
+    assert limit.allow("b", now=2) and limit.allow("a", now=60)
+    monkeypatch.setattr("website.limits.MAX_KEYS", 2)
+    limit.allow("c", now=61)
+    assert list(limit._uses) == ["a", "c"]
+
+
+@pytest.mark.parametrize(("remote", "headers", "address"), [
+    ("127.0.0.1", {"CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "1.1.1.1"}, "203.0.113.9"),
+    ("127.0.0.1", {"X-Forwarded-For": "6.6.6.6, 203.0.113.9"}, "203.0.113.9"),  # the first part is the visitor's word
+    ("127.0.0.1", {"CF-Connecting-IP": "nonsense"}, "127.0.0.1"),
+    ("127.0.0.1", {}, "127.0.0.1"),
+    ("203.0.113.9", {"CF-Connecting-IP": "6.6.6.6"}, "203.0.113.9"),  # not from a proxy on this machine
+    ("::1", {"CF-Connecting-IP": "2001:db8:1:2:3::4"}, "2001:db8:1:2::/64"),
+    (None, {}, ""),
+])
+def test_visitor_addresses_come_from_the_local_proxy_only(remote, headers, address):
+    assert visitor_address(Mock(remote=remote, headers=headers)) == address
+
+
 # ---------- Settings ----------
+def test_the_site_takes_only_its_own_settings_from_the_file(tmp_path, monkeypatch):
+    bot, site = tmp_path / ".env", tmp_path / ".env.site"
+    shared = "SITE_GUILD_ID=1\nDISCORD_CLIENT_ID=i\nDISCORD_CLIENT_SECRET=s\nSITE_URL=https://squad.example\n"
+    bot.write_text(shared + "DISCORD_TOKEN=bot-secret\nSITE_PORT=8101\n")
+    monkeypatch.setattr("website.config.find_dotenv", lambda: str(bot))
+    monkeypatch.setattr("website.config.SITE_ENV_FILE", site)
+    for name in (*SETTING_NAMES, "DISCORD_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    assert load_site_settings().port == 8101
+    assert "DISCORD_TOKEN" not in _environment() and "DISCORD_TOKEN" not in os.environ
+
+    site.write_text(shared + "SITE_PORT=8102\n")  # its own file is used instead of the bot's
+    assert load_site_settings().port == 8102
+    monkeypatch.setenv("SITE_PORT", "8103")
+    assert load_site_settings().port == 8103
+
+
 def test_site_settings_need_the_discord_app_and_an_https_url(tmp_path):
     with pytest.raises(RuntimeError) as error:
         load_site_settings({"SITE_GUILD_ID": "abc", "SITE_URL": "http://squad.example", "SITE_PORT": "99999"})

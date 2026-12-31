@@ -119,6 +119,26 @@ def test_a_vod_holds_a_bounded_number_of_comments(tmp_path, monkeypatch):
         store.add_comment(vod, "1002", "Bramble", "Three", None)
 
 
+def test_one_member_can_only_post_so_much_at_once(tmp_path, monkeypatch):
+    monkeypatch.setattr("website.vod_state.MAX_VODS_PER_DAY", 2)
+    monkeypatch.setattr("website.vod_state.MAX_COMMENTS_PER_HOUR", 2)
+    store = VodStore(tmp_path / VOD_DB_NAME)
+    first, second = store.create_vod(fields(), "1", "Ash"), store.create_vod(fields(), "1", "Ash")
+    with pytest.raises(Conflict, match="VODs in the last day"):
+        store.create_vod(fields(), "1", "Ash")
+    store.create_vod(fields(), "2", "Kit")  # everyone has their own allowance
+    store.add_comment(first, "1", "Ash", "a", None)
+    store.add_comment(second, "1", "Ash", "b", None)
+    with pytest.raises(Conflict, match="notes in the last hour"):
+        store.add_comment(first, "1", "Ash", "c", None)
+    store.add_comment(first, "2", "Kit", "d", None)
+    with sqlite3.connect(store.path) as db:
+        db.execute("UPDATE vods SET created_at = '2026-01-01T00:00:00Z'")
+        db.execute("UPDATE comments SET created_at = '2026-01-01T00:00:00Z'")
+    store.create_vod(fields(), "1", "Ash")
+    store.add_comment(first, "1", "Ash", "e", None)
+
+
 def test_the_store_migrates_once(tmp_path):
     store = VodStore(tmp_path / VOD_DB_NAME)
     store.vods()
@@ -293,6 +313,24 @@ async def test_vod_changes_need_the_csrf_token_and_the_sites_origin(data_dir, st
         assert (await bramble.post("/api/vods", a_vod(), 403, Origin="https://evil.example"))["error"] == "bad_origin"
         response = await bramble.client.post("/api/vods", data="[1]", headers={"Origin": ORIGIN, "X-CSRF-Token": bramble.csrf})
         assert response.status == 400
+    finally:
+        await bramble.client.close()
+
+
+@pytest.mark.parametrize(("data", "content_type"), [
+    ('{"title": "\\ud800"}', "application/json"),             # half an emoji
+    ("[" * 20000, "application/json"),                        # nested too deeply
+    ('{"at": ' + "9" * 5000 + "}", "application/json"),       # a number too long to read
+    ("{}", "application/json; charset=nonsense"),
+])
+async def test_unreadable_saves_are_refused_not_server_errors(data_dir, static_dir, data, content_type):
+    bramble, _ = await visitor(settings_for(data_dir, static_dir), PLAYER)
+    try:
+        for token, status in ((bramble.csrf, 400), ("é", 403)):
+            response = await bramble.client.post("/api/vods", data=data, headers={
+                "Origin": ORIGIN, "X-CSRF-Token": token, "Content-Type": content_type})
+            assert response.status == status
+        assert (await bramble.client.get("/api/vods/²")).status == 404
     finally:
         await bramble.client.close()
 

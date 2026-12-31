@@ -8,6 +8,7 @@ import logging
 
 from aiohttp import web
 
+from utils.private_files import keep_private
 from website.config import CODE_DIR, demo_settings, load_site_settings
 from website.demo import build_demo
 from website.server import create_app
@@ -30,6 +31,7 @@ def main(argv: list[str] | None = None) -> None:
         settings = load_site_settings()
         if args.port:
             settings = dataclasses.replace(settings, port=args.port)
+    keep_private(settings.data_dir)
     web.run_app(create_app(settings), host=settings.host, port=settings.port, access_log=None)
 
 

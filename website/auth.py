@@ -1,7 +1,8 @@
 """Discord sign-in for the website, and the server-side sessions it creates.
 
 Sign-in uses Discord OAuth2 with the ``identify`` and ``guilds.members.read`` scopes, and only someone Discord
-confirms is a member of the website's server gets a session. Membership is checked again every few minutes
+confirms is a member of the website's server gets a session. Someone who has joined but not yet passed the server's
+membership screening doesn't count. Membership is checked again every few minutes
 while they use the site, so leaving the server ends their access.
 
 The browser holds only a random session cookie. The session itself, with the user's Discord ID and OAuth tokens,
@@ -35,6 +36,7 @@ SCOPES = "identify guilds.members.read"
 SESSION_SECONDS = 7 * 86400
 RECHECK_SECONDS = 10 * 60        # how often a session's server membership is confirmed again
 OUTAGE_GRACE_SECONDS = 60 * 60   # keep serving a recently confirmed member while Discord can't be reached
+LONGEST_PAUSE_SECONDS = 10 * 60  # the longest one rate limit answer stops the site from asking Discord
 
 SESSION_SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -145,6 +147,23 @@ class DiscordOAuth:
         self.client_secret = client_secret
         self.redirect_uri = redirect_uri
         self.guild_id = guild_id
+        self._paused_until = 0.0
+
+    def _check_pause(self) -> None:
+        if time.monotonic() < self._paused_until:
+            raise DiscordUnavailable("Discord asked the site to slow down")
+
+    def _check_rate_limit(self, response: aiohttp.ClientResponse) -> None:
+        """Stop asking for as long as Discord says. The bot shares this machine's address, and Discord blocks an
+        address that keeps asking after being told to wait."""
+        if response.status != 429:
+            return
+        try:
+            wait = float(response.headers.get("Retry-After") or 0)
+        except ValueError:
+            wait = 0
+        self._paused_until = time.monotonic() + min(max(wait, 1), LONGEST_PAUSE_SECONDS)
+        raise DiscordUnavailable("Discord rate limited the site")
 
     def authorize_url(self, state: str) -> str:
         return AUTHORIZE_URL + "?" + urlencode({
@@ -154,9 +173,11 @@ class DiscordOAuth:
 
     async def _token(self, data: dict[str, str]) -> dict[str, Any] | None:
         """A token response, or None when Discord refused the code or refresh token."""
+        self._check_pause()
         try:
             form = {**data, "client_id": self.client_id, "client_secret": self.client_secret}
             async with self.http.post(f"{DISCORD_API}/oauth2/token", data=form) as response:
+                self._check_rate_limit(response)
                 if response.status in (400, 401):
                     return None
                 if response.status != 200:
@@ -174,9 +195,11 @@ class DiscordOAuth:
 
     async def member(self, access_token: str) -> dict[str, Any] | None:
         """The user's member record in the website's server, or None if they aren't in it (or the token is dead)."""
+        self._check_pause()
         try:
             async with self.http.get(f"{DISCORD_API}/users/@me/guilds/{self.guild_id}/member",
                                      headers={"Authorization": f"Bearer {access_token}"}) as response:
+                self._check_rate_limit(response)
                 if response.status in (401, 403, 404):
                     return None
                 if response.status != 200:
@@ -190,6 +213,12 @@ class DiscordOAuth:
 def member_display_name(member: dict[str, Any]) -> str:
     user = member.get("user") or {}
     return str(member.get("nick") or user.get("global_name") or user.get("username") or "Squad member")[:64]
+
+
+def awaiting_screening(member: dict[str, Any]) -> bool:
+    """Joined the server but not yet through its membership screening. Being given a role lets someone in without it,
+    and Discord still calls them pending, so anyone with a role counts as a member."""
+    return bool(member.get("pending")) and not member.get("roles")
 
 
 async def confirm_membership(oauth: DiscordOAuth, sessions: SessionStore, session: Session,
@@ -214,7 +243,7 @@ async def confirm_membership(oauth: DiscordOAuth, sessions: SessionStore, sessio
         member = await oauth.member(session.access_token)
     except DiscordUnavailable:
         return now - session.verified_at < OUTAGE_GRACE_SECONDS
-    if member is None:
+    if member is None or awaiting_screening(member):
         sessions.delete_id(session.id)
         return False
     session.display_name = member_display_name(member)

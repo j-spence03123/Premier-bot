@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Locks the website down on the server. Run it once, from the checkout on main:  sudo deploy/harden-server
+#
+# 1. Moves the data out of the checkout, into ~/dc/premier-data, so the site can be given the data without the code.
+#    The old files are copied, not deleted. If DATA_DIR already points outside the checkout, nothing is moved.
+# 2. Writes .env.site with only the website's settings, and makes both .env files readable by their owner only.
+# 3. Installs the locked-down premier-site.service, and the current deployer if automatic updates are set up.
+# 4. Restarts the bot and the site and checks that both work. If either doesn't, everything is put back as it was.
+#
+# The bot and the site are down while the data is copied, usually for a few seconds. It's safe to run again.
+set -euo pipefail
+repo=${PREMIER_REPO:-/home/ubuntu/dc/Premier-bot}
+user=${PREMIER_USER:-ubuntu}
+units=${PREMIER_UNITS:-/etc/systemd/system}
+sbin=${PREMIER_SBIN:-/usr/local/sbin}
+backups=${PREMIER_BACKUPS:-/var/backups}
+tries=${PREMIER_TRIES:-30}
+new_data=${PREMIER_DATA:-$(dirname "$repo")/premier-data}
+python="$repo/.venv/bin/python"
+
+fail() { echo "$*" >&2; exit 1; }
+as_bot() { runuser -u "$user" -- "$@"; }
+active() { systemctl is-active --quiet "$1"; }
+stop_both() {  # the site may not have been set up yet
+    if [ -f "$units/premier-site.service" ]; then systemctl stop premier-site.service; fi
+    systemctl stop premier-bot.service
+}
+
+[ -n "${PREMIER_TEST:-}" ] || [ "$(id -u)" = 0 ] || fail "Run this with sudo."
+[ -f "$repo/.env" ] || fail "There's no $repo/.env. Set PREMIER_REPO if the checkout is somewhere else."
+[ -x "$python" ] || fail "There's no virtualenv at $repo/.venv."
+[ -f "$repo/website/limits.py" ] || fail "The checkout is out of date: wait for it to update to main, then try again."
+if systemctl show premier-bot.service -p Environment -p EnvironmentFiles | grep -vF "=$repo/.env " | grep -qE 'DATA_DIR=|EnvironmentFiles=.+'; then
+    fail "premier-bot.service sets DATA_DIR, or reads another settings file. Move those settings into $repo/.env first."
+fi
+! systemctl is-active premier-bot-deploy.service | grep -qx activating || fail "An update is being installed. Try again in a minute."
+
+# Where the data is now (relative to the checkout, as the services run from there) and where it's going.
+old_data=$(cd "$repo" && as_bot "$python" -I -c '
+import os, sys
+from dotenv import dotenv_values
+print(os.path.realpath(dotenv_values(sys.argv[1]).get("DATA_DIR") or "."))' "$repo/.env")
+real_repo=$(realpath "$repo")
+case "$real_repo/" in "$old_data"/?*) fail "DATA_DIR is $old_data, which contains the checkout. Give the data its own folder first." ;; esac
+case "$old_data/" in
+    "$real_repo"/*) move=1 data=$new_data
+        [ ! -e "$data" ] || fail "$data already exists. Move it away, or set PREMIER_DATA to another folder." ;;
+    *) move="" data=$old_data
+        [ -d "$data" ] || fail "DATA_DIR is $data, which doesn't exist." ;;
+esac
+
+mkdir -p "$backups"
+backup=$(mktemp -d "$backups/premier-harden.XXXXXX")  # only root can read it
+cp -p "$repo/.env" "$backup/env"
+[ ! -f "$repo/.env.site" ] || cp -p "$repo/.env.site" "$backup/env.site"
+[ ! -f "$units/premier-site.service" ] || cp -p "$units/premier-site.service" "$backup/premier-site.service"
+timer=""
+if active premier-bot-deploy.timer; then timer=1; fi
+
+undo() {
+    trap - EXIT
+    set +e
+    echo "That didn't work, so everything is going back as it was." >&2
+    stop_both
+    cat "$backup/env" > "$repo/.env"
+    if [ -f "$backup/env.site" ]; then cat "$backup/env.site" > "$repo/.env.site"; else rm -f "$repo/.env.site"; fi
+    if [ -f "$backup/premier-site.service" ]; then
+        cp -p "$backup/premier-site.service" "$units/premier-site.service"
+    else
+        systemctl disable --quiet premier-site.service
+        rm -f "$units/premier-site.service"
+    fi
+    systemctl daemon-reload
+    systemctl start premier-bot.service
+    [ ! -f "$units/premier-site.service" ] || systemctl start premier-site.service
+    [ -z "$timer" ] || systemctl start premier-bot-deploy.timer
+    if [ -n "$move" ] && [ -d "$data" ]; then
+        mv "$data" "$backup/data"
+        echo "The copied data is in $backup/data; the original in $old_data is the one in use." >&2
+    fi
+    exit 1
+}
+trap undo EXIT
+
+[ -z "$timer" ] || systemctl stop premier-bot-deploy.timer
+stop_both
+
+if [ -n "$move" ]; then
+    echo "Copying the data from $old_data to $data"
+    as_bot mkdir -m 700 "$data"
+    as_bot "$python" -I - "$real_repo" "$old_data" "$data" <<'PY'
+import fnmatch, os, shutil, subprocess, sys
+repo, old, new = sys.argv[1:]
+skip = []
+if old == repo:  # the data sits among the code: take what Git doesn't track, apart from settings and build output
+    tracked = subprocess.run(["git", "-C", repo, "ls-files", "-z"], check=True, capture_output=True, text=True).stdout
+    skip = [*{name.split("/")[0] for name in tracked.split("\0") if name}, ".git", ".env*", ".venv", "venv", "env",
+            "__pycache__", "*.pyc", "*.log", ".demo", ".*_cache", ".coverage", "htmlcov", "node_modules", ".vscode", ".idea"]
+for name in sorted(os.listdir(old)):
+    if any(fnmatch.fnmatchcase(name, pattern) for pattern in skip):
+        continue
+    source, target = os.path.join(old, name), os.path.join(new, name)
+    if os.path.isdir(source):
+        shutil.copytree(source, target, symlinks=True)
+    else:
+        shutil.copy2(source, target, follow_symlinks=False)
+    print("  " + name)
+PY
+fi
+
+as_bot "$python" -I - "$repo" "$data" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from dotenv import dotenv_values, set_key
+from website.config import SETTING_NAMES
+repo, data = sys.argv[1:]
+bot, site = os.path.join(repo, ".env"), os.path.join(repo, ".env.site")
+os.umask(0o077)
+if (dotenv_values(bot).get("DATA_DIR") or "") != data:
+    set_key(bot, "DATA_DIR", data)
+saved = dotenv_values(bot)
+open(site, "w").close()
+for name in SETTING_NAMES:
+    if saved.get(name):
+        set_key(site, name, saved[name])
+for path in (bot, site):
+    os.chmod(path, 0o600)
+PY
+
+sed -e "s#/home/ubuntu/dc/Premier-bot#$repo#g" -e "s#/home/ubuntu/dc/premier-data#$data#g" -e "s#^User=ubuntu\$#User=$user#" \
+    "$repo/deploy/premier-site.service" > "$units/premier-site.service"
+chmod 644 "$units/premier-site.service"
+if [ -f "$units/premier-bot-deploy.service" ]; then
+    install -m 755 "$repo/deploy/premier-bot-deploy" "$sbin/premier-bot-deploy"
+    if [ "$repo" = /home/ubuntu/dc/Premier-bot ]; then
+        install -m 644 "$repo/deploy/premier-bot-deploy.service" "$units/premier-bot-deploy.service"
+    fi
+fi
+systemctl daemon-reload
+systemctl enable --quiet premier-site.service
+systemctl start premier-bot.service premier-site.service
+
+port=$(as_bot "$python" -I -c 'import sys; from dotenv import dotenv_values; print(dotenv_values(sys.argv[1]).get("SITE_PORT") or 8090)' "$repo/.env")
+echo "Checking the bot and the site"
+up=""
+for _ in $(seq "$tries"); do
+    if curl --silent --fail --max-time 5 --output /dev/null "http://127.0.0.1:$port/api/session"; then up=1; break; fi
+    sleep 1
+done
+[ -n "$up" ] || { journalctl -u premier-site -n 20 --no-pager >&2 || true; echo "The site didn't answer." >&2; false; }
+sleep "${PREMIER_SETTLE:-10}"  # long enough for a bot that can't start to have stopped
+active premier-bot.service || { journalctl -u premier-bot -n 20 --no-pager >&2 || true; echo "The bot didn't start." >&2; false; }
+active premier-site.service
+
+trap - EXIT
+[ -z "$timer" ] || systemctl start premier-bot-deploy.timer
+echo "Done. The site is locked down, and its data is in $data."
+[ -z "$move" ] || echo "Once you're happy it all works, the old data files left in $old_data can be deleted."
+echo "Your old settings are in $backup (readable by root only)."

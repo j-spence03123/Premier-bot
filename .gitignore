@@ -10,38 +10,22 @@ venv/
 .coverage
 htmlcov/
 
-# Persistent user and server state; preserve on deployment hosts, keep out of Git.
-accounts.json
-agents.json
-cache.json
-cache.json.migrated
-cache.sqlite3
-cache.sqlite3-*
-cache.sqlite3.corrupt-*
-.*.json.*.tmp
-playbooks.json
-playbooks.json.legacy-*.bak
-playbooks.json.lock
+# Persistent user and server state; preserve on deployment hosts, keep out of Git. This repository is public, and these
+# hold members' Discord and Riot IDs. They're listed by kind, so a new one isn't missed.
+/*.json
+/.*.json.*.tmp
+*.json.lock
+*.json.migrated
+*.json.*.bak
+*.sqlite3
+*.sqlite3-*
+*.sqlite3.corrupt-*
 playbook_images/
-queue_schedule.json
-schedule.json
-play_sessions.json
-matchfeeds.json
-rankstates.json
-weekly_recaps.json
-clutches.json
-announced_updates.json
 
 # Downloaded/cached map and agent images.
 icons/
 
-# Website: site store and sessions (in DATA_DIR), the local demo, and frontend build output.
-site.sqlite3
-site.sqlite3-*
-site_sessions.sqlite3
-site_sessions.sqlite3-*
-gambling.sqlite3
-gambling.sqlite3-*
+# Website: the local demo and frontend build output.
 .demo/
 web/node_modules/
 web/dist/

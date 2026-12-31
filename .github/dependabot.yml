@@ -1,0 +1,16 @@
+# Security fixes and new versions, as one pull request a month for each kind. requirements.txt pins exact versions, so
+# without this they would never be updated.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule: {interval: monthly}
+    groups: {python: {patterns: ["*"]}}
+  - package-ecosystem: npm
+    directory: /web
+    schedule: {interval: monthly}
+    groups: {website: {patterns: ["*"]}}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: monthly}
+    groups: {actions: {patterns: ["*"]}}

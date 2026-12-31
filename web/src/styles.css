@@ -238,6 +238,22 @@ a.viewer-name:hover {
   border-color: var(--edge-hover);
   background: var(--tile);
 }
+.sign-out {
+  position: relative;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sign-out:hover:enabled {
+  color: var(--text);
+}
+.sign-out:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
 .main {
   min-height: calc(100vh - 140px);
 }
@@ -1853,8 +1869,13 @@ a.mention:hover {
     padding: 4px 8px;
     font-size: 12px;
   }
-  /* A 44px tap area round the 26px button, without changing how it looks. */
-  a.viewer-name::after {
+  .sign-out {
+    padding: 4px 0;
+    font-size: 12px;
+  }
+  /* A 44px tap area round the 26px buttons, without changing how they look. */
+  a.viewer-name::after,
+  .sign-out::after {
     content: "";
     position: absolute;
     inset: -9px -4px;
@@ -2151,6 +2172,7 @@ a.mention:hover {
 .nav a,
 .link-button,
 a.viewer-name,
+.sign-out,
 .select select {
   transition:
     border-color 160ms ease,

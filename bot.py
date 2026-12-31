@@ -15,6 +15,7 @@ from services import discord_helpers
 from services.background_tasks import WORKERS
 from services.errors import is_unexpected
 from services.update_notes import announce_update_notes
+from utils.private_files import keep_private
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +112,7 @@ class BotClient(commands.Bot):
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = load_settings()
+    keep_private(settings.cache_file.parent)
     client = BotClient(build_app(settings))
     client.run(settings.discord_token, log_handler=None)  # discord.py logs through the root config above
 

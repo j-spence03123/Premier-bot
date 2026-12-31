@@ -1,4 +1,5 @@
-# Tool settings. Dependencies stay in requirements.txt and requirements-dev.txt, which the server installs from.
+# Tool settings. Dependencies are in requirements.in and requirements-dev.in; the server installs requirements.txt,
+# the exact versions made from them.
 
 [tool.ruff]
 target-version = "py310"

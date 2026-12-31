@@ -75,6 +75,18 @@ async def test_oauth_tells_refused_codes_from_outages(discord_api):
         await discord_api.oauth.member("a")
 
 
+async def test_oauth_stops_asking_when_discord_says_to_wait(discord_api, monkeypatch):
+    discord_api.replies["token"] = (429, {"retry_after": 30})
+    for _ in range(5):
+        with pytest.raises(auth.DiscordUnavailable):
+            await discord_api.oauth.exchange("code")
+    with pytest.raises(auth.DiscordUnavailable):
+        await discord_api.oauth.member("a")
+    assert len(discord_api.seen) == 1  # only the first one was sent
+    discord_api.oauth._paused_until = 0
+    assert (await discord_api.oauth.member("a"))["user"]["id"] == "7"
+
+
 async def test_oauth_network_errors_are_outages():
     async with aiohttp.ClientSession() as http:
         oauth = auth.DiscordOAuth(http, "id", "secret", "https://x/cb", "42")

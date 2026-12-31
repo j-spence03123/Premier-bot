@@ -47,7 +47,7 @@ def _csrf(request: web.Request) -> str:
 
 def _number(request: web.Request, key: str) -> int:
     value = request.match_info[key]
-    if not value.isdigit() or len(value) > 12:
+    if not value.isascii() or not value.isdigit() or len(value) > 12:
         raise NotFound("That VOD doesn't exist, or it was deleted")
     return int(value)
 
@@ -199,7 +199,7 @@ def add_comment(view: VodView, body: dict[str, Any], request: web.Request, viewe
     vod_id = _number(request, "vod_id")
     text = _text(body, "body", "Your note", COMMENT_LIMIT, required=True, multiline=True)
     parent = body.get("parent")
-    if parent is not None and type(parent) is not int:
+    if parent is not None and (type(parent) is not int or not 0 < parent < 10**12):
         raise Refused(400, "invalid", "Reply to a comment on this VOD.")
     comment_id = view.store.add_comment(vod_id, viewer["user_id"], viewer["display_name"], text, _seconds(body), parent)
     return {"ok": True, "id": comment_id}

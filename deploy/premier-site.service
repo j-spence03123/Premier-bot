@@ -1,5 +1,8 @@
-# Install with:  sudo cp deploy/premier-site.service /etc/systemd/system/
-#                sudo systemctl daemon-reload && sudo systemctl enable --now premier-site
+# Install with:  sudo deploy/harden-server     (moves the data folder out of the checkout and checks that it all works)
+#
+# The site is the only part of this that strangers can reach, so it's boxed in: if it were ever broken into, it could
+# change the squad's data but not the bot's code, read the bot's token or API keys, use sudo, or see the rest of the
+# home folder. It runs as the bot's user because the two share files that only their owner can read.
 [Unit]
 Description=Premier squad website
 After=network-online.target
@@ -11,6 +14,39 @@ WorkingDirectory=/home/ubuntu/dc/Premier-bot
 ExecStart=/home/ubuntu/dc/Premier-bot/.venv/bin/python -m website
 Restart=on-failure
 RestartSec=5
+UMask=0077
+
+# Files: the system is read-only and the home folder is empty, apart from the code (read-only) and the data folder.
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/ubuntu/dc/Premier-bot
+BindPaths=/home/ubuntu/dc/premier-data
+InaccessiblePaths=-/home/ubuntu/dc/Premier-bot/.env -/home/ubuntu/dc/Premier-bot/.git
+PrivateTmp=yes
+PrivateDevices=yes
+
+# Privileges: none, and no way to gain any (this is what stops sudo).
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+# Network: ordinary connections only, and never the EC2 metadata service, which hands out the instance's credentials.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+IPAddressDeny=169.254.169.254 fd00:ec2::254
 
 [Install]
 WantedBy=multi-user.target

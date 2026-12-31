@@ -66,6 +66,7 @@ export function App() {
             ) : (
               <span className="viewer-name" title="Signed in with Discord">{session.data.display_name}</span>
             )}
+            {!session.data.demo && <SignOut />}
           </div>
         </div>
       </header>
@@ -89,6 +90,25 @@ export function App() {
         </Routes>
       </main>
     </>
+  );
+}
+
+function SignOut() {
+  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
+  const signOut = async () => {
+    setState("busy");
+    try {
+      const response = await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });
+      if (!response.ok) throw new Error(`Sign out failed (${response.status})`);
+      window.location.assign("/"); // a full load, so nothing already fetched stays on screen
+    } catch {
+      setState("failed");
+    }
+  };
+  return (
+    <button type="button" className="sign-out" onClick={signOut} disabled={state === "busy"} aria-live="polite">
+      {state === "failed" ? "Couldn't sign out, retry" : "Sign out"}
+    </button>
   );
 }
 

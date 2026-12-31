@@ -1,0 +1,7 @@
+# What the bot and website need. requirements.txt is the exact versions, made from this file: see README.md.
+discord.py>=2.7
+aiohttp>=3.9
+anthropic>=2.14,<3
+python-dotenv>=1.0
+Pillow>=10.1
+tzdata>=2024.1

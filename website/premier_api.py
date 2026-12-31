@@ -147,13 +147,14 @@ async def accept_change(request: web.Request) -> tuple[dict[str, str], dict[str,
         raise Refused(403, "bad_origin", "Changes can only be made from the site itself.")
     from website.server import SESSION_COOKIE
     expected = csrf_token(request.cookies.get(SESSION_COOKIE), settings.demo)
-    if not hmac.compare_digest(request.headers.get("X-CSRF-Token", ""), expected):
+    if not hmac.compare_digest(request.headers.get("X-CSRF-Token", "").encode(errors="replace"), expected.encode()):
         raise Refused(403, "bad_csrf", "This page is out of date. Reload it and try again.")
     if request.content_length and request.content_length > MAX_BODY:
         raise Refused(413, "too_large", "That's too much to save at once.")
     try:
         body = await request.json() if request.can_read_body else {}
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        json.dumps(body, ensure_ascii=False).encode()  # half an emoji is valid JSON but can't be saved
+    except (ValueError, LookupError, RecursionError) as exc:  # also an unknown charset, or nested too deeply
         raise Refused(400, "bad_json", "The request wasn't valid JSON.") from exc
     if not isinstance(body, dict):
         raise Refused(400, "bad_json", "The request must be a JSON object.")

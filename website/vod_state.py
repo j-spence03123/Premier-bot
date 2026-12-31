@@ -15,6 +15,7 @@ import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -23,6 +24,8 @@ from website.premier_state import Conflict, now_iso
 
 VOD_DB_NAME = "vod_reviews.sqlite3"
 MAX_COMMENTS_PER_VOD = 500
+MAX_VODS_PER_DAY = 20       # one member can post
+MAX_COMMENTS_PER_HOUR = 60  # one member can write, over all VODs
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com",
                  "www.youtube-nocookie.com"}
@@ -47,6 +50,12 @@ MIGRATIONS = (
 _VOD_COLUMNS = ("id", *VOD_FIELDS, "posted_by", "posted_by_name", "created_at", "updated_at", "revision")
 _COMMENT_COLUMNS = ("id", "vod_id", "parent_id", "author_id", "author_name", "body", "at_seconds", "created_at",
                     "edited_at", "deleted")
+
+
+def _ago(**time: int) -> str:
+    """A moment in the past, written as now_iso() writes the present."""
+    moment = datetime.now(timezone.utc) - timedelta(**time)
+    return moment.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def youtube_id(link: str) -> str | None:
@@ -117,6 +126,10 @@ class VodStore:
     def create_vod(self, fields: dict[str, Any], user: str, user_name: str) -> int:
         stamp = now_iso()
         with self._db() as db:
+            count = db.execute("SELECT COUNT(*) FROM vods WHERE posted_by = ? AND created_at > ?",
+                               (user, _ago(days=1))).fetchone()[0]
+            if count >= MAX_VODS_PER_DAY:
+                raise Conflict(f"You've posted {MAX_VODS_PER_DAY} VODs in the last day, the most you can. Try again later.")
             cursor = db.execute(
                 f"INSERT INTO vods ({', '.join(VOD_FIELDS)}, posted_by, posted_by_name, created_at, updated_at, revision) "
                 f"VALUES ({', '.join('?' * len(VOD_FIELDS))}, ?, ?, ?, ?, 1)",
@@ -175,6 +188,11 @@ class VodStore:
             count = db.execute("SELECT COUNT(*) FROM comments WHERE vod_id = ?", (vod_id,)).fetchone()[0]
             if count >= MAX_COMMENTS_PER_VOD:
                 raise Conflict(f"This VOD already has {MAX_COMMENTS_PER_VOD} comments, the most it can hold.")
+            written = db.execute("SELECT COUNT(*) FROM comments WHERE author_id = ? AND created_at > ?",
+                                 (author_id, _ago(hours=1))).fetchone()[0]
+            if written >= MAX_COMMENTS_PER_HOUR:
+                raise Conflict(f"You've left {MAX_COMMENTS_PER_HOUR} notes in the last hour, the most you can. "
+                               "Try again later.")
             if parent_id is not None:
                 parent = db.execute("SELECT vod_id, parent_id FROM comments WHERE id = ?", (parent_id,)).fetchone()
                 if not parent or parent[0] != vod_id:

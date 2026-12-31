@@ -2,17 +2,57 @@
 # Run by premier-bot-deploy.timer every 30 seconds: fast-forward the bot's checkout to origin/main and bring the
 # bot and the website up to date with it. Install with:  sudo install -m 755 deploy/premier-bot-deploy /usr/local/sbin/
 #
+# A commit is only deployed once the "Python checks" workflow has passed for it on GitHub. While that's running, or if
+# it failed, the live version stays as it is. Set PREMIER_SKIP_CHECKS=1 to deploy without asking, say if GitHub is down.
 # Only a clean checkout of main is ever fast-forwarded; anything else stops the run without changing anything.
 # Nothing is restarted until every step has worked, and a run that fails isn't recorded, so the next one retries.
 set -euo pipefail
 repo=${PREMIER_REPO:-/home/ubuntu/dc/Premier-bot}
 user=${PREMIER_USER:-ubuntu}
 state=${PREMIER_DEPLOY_STATE:-/var/lib/premier-bot-deploy/deployed-revision}
+workflow=${PREMIER_WORKFLOW:-checks.yml}
+ask_every=${PREMIER_CHECK_SECONDS:-90}  # GitHub allows 60 requests an hour without a token
 as_bot() {
     runuser -u "$user" -- env GIT_TERMINAL_PROMPT=0 HOME="$(getent passwd "$user" | cut -d: -f6)" "$@"
 }
 git_bot() {
     as_bot git -C "$repo" "$@"
+}
+check_result() {  # check_result <commit>: prints passed, failed or waiting
+    local slug url
+    slug=$(git_bot remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##; s#/$##')
+    url="https://api.github.com/repos/$slug/actions/workflows/$workflow/runs?head_sha=$1&branch=main&event=push"
+    # The token is only needed for a private repository. It goes in on stdin, so it never shows in the process list.
+    { if [ -n "${PREMIER_GITHUB_TOKEN:-}" ]; then printf 'header = "Authorization: Bearer %s"\n' "$PREMIER_GITHUB_TOKEN"; fi; } |
+        as_bot curl --silent --show-error --fail --max-time 20 --config - "$url" |
+        as_bot python3 -c '
+import json, sys
+runs = json.load(sys.stdin)["workflow_runs"]
+newest = max(runs, key=lambda run: run["id"], default=None)
+if newest is None or newest["status"] != "completed":
+    print("waiting")
+else:
+    print("passed" if newest["conclusion"] == "success" else "failed")'
+}
+checks_passed() {  # checks_passed <commit>: asks GitHub now and then, and remembers a pass
+    local seen="$state.checks" commit="" result="" asked=0 now
+    [ -z "${PREMIER_SKIP_CHECKS:-}" ] || return 0
+    now=$(date +%s)
+    if [ -f "$seen" ]; then read -r commit result asked < "$seen" || true; fi
+    if [ "$commit" = "$1" ]; then
+        [ "$result" != passed ] || return 0
+        [ $((now - asked)) -ge "$ask_every" ] || return 1
+    fi
+    result=$(check_result "$1") || result=unknown
+    mkdir -p "$(dirname "$state")"
+    printf '%s %s %s\n' "$1" "$result" "$now" > "$seen"
+    case $result in
+        passed) return 0 ;;
+        failed) echo "Not deploying $1: its checks failed on GitHub" >&2 ;;
+        waiting) echo "Waiting for the checks on $1" ;;
+        *) echo "Not deploying $1 yet: couldn't ask GitHub about its checks" >&2 ;;
+    esac
+    return 1
 }
 test "$(git_bot symbolic-ref --short HEAD)" = main
 git_bot fetch --quiet origin refs/heads/main:refs/remotes/origin/main
@@ -22,6 +62,7 @@ deployed=$(cat "$state" 2>/dev/null || true)
 if [ "$target" = "$current" ] && [ "$deployed" = "$target" ]; then
     exit 0
 fi
+checks_passed "$target" || exit 0
 if ! git_bot merge-base --is-ancestor "$current" "$target"; then
     echo "Cannot fast-forward the bot checkout to origin/main" >&2
     exit 1
@@ -59,13 +100,13 @@ if changed_in '^web/' || [ ! -f "$web/dist/index.html" ]; then
         as_bot bash -c 'cd "$1" && npm ci --no-audit --no-fund --loglevel=error' _ "$web"
     fi
     echo "Building the website"
-    rm -rf "$web/dist.next"
+    as_bot rm -rf "$web/dist.next"
     as_bot bash -c 'cd "$1" && npm run --silent build -- --outDir dist.next --logLevel warn' _ "$web"
     test -f "$web/dist.next/index.html"
-    rm -rf "$web/dist.old"
-    if [ -d "$web/dist" ]; then mv "$web/dist" "$web/dist.old"; fi
-    mv "$web/dist.next" "$web/dist"
-    rm -rf "$web/dist.old"
+    as_bot rm -rf "$web/dist.old"
+    if [ -d "$web/dist" ]; then as_bot mv "$web/dist" "$web/dist.old"; fi
+    as_bot mv "$web/dist.next" "$web/dist"
+    as_bot rm -rf "$web/dist.old"
 fi
 
 if changed_outside_web; then

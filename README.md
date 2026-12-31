@@ -43,17 +43,20 @@ python -m pytest -q --cov    # fails below the coverage floor in pyproject.toml
 python -m mypy               # type-checks the modules listed in pyproject.toml
 ```
 
-### Pinning a working set of packages
+### Updating packages
 
-`requirements.txt` allows newer versions. To record the exact versions that work on the server, run this
-there after a good deploy and commit the file:
+`requirements.txt` and `requirements-dev.txt` list the exact version and checksum of every package, so the server only
+ever installs what was tested. Don't edit them by hand: change `requirements.in` or `requirements-dev.in`, then remake
+both with [uv](https://docs.astral.sh/uv/) (add `--upgrade` to move everything to its newest version):
 
 ```bash
-.venv/bin/pip freeze > requirements.lock
+for name in requirements requirements-dev; do
+  uv pip compile --universal --python-version 3.10 --generate-hashes \
+    --custom-compile-command "see README.md, Updating packages" -o $name.txt $name.in
+done
 ```
 
-If an update ever breaks the bot, reinstall exactly those versions with
-`.venv/bin/pip install -r requirements.lock`.
+If an update ever breaks the bot, revert the commit that changed `requirements.txt`.
 
 ## Environment variables
 

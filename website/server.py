@@ -18,8 +18,16 @@ import aiohttp
 from aiohttp import web
 
 from website import gambling_api, premier_api, vod_api
-from website.auth import DiscordOAuth, DiscordUnavailable, SessionStore, confirm_membership, member_display_name
+from website.auth import (
+    DiscordOAuth,
+    DiscordUnavailable,
+    SessionStore,
+    awaiting_screening,
+    confirm_membership,
+    member_display_name,
+)
 from website.config import SiteSettings
+from website.limits import RateLimit, visitor_address
 from website.store import StoreUnavailable, open_reader
 from website.views import NotFound, SiteView
 
@@ -33,6 +41,13 @@ SETTINGS: web.AppKey[SiteSettings] = web.AppKey("settings", SiteSettings)
 SESSIONS: web.AppKey[SessionStore] = web.AppKey("sessions", SessionStore)
 OAUTH: web.AppKey[DiscordOAuth] = web.AppKey("oauth", DiscordOAuth)
 HTTP: web.AppKey[aiohttp.ClientSession] = web.AppKey("http", aiohttp.ClientSession)
+# Finishing a sign-in asks Discord to check a code, which anyone can make up. The limits are per visitor, so one can't
+# lock everyone else out, and overall, so many can't get this machine's address (the bot's too) blocked by Discord.
+VISITOR_SIGN_INS: web.AppKey[RateLimit] = web.AppKey("visitor_sign_ins", RateLimit)
+ALL_SIGN_INS: web.AppKey[RateLimit] = web.AppKey("all_sign_ins", RateLimit)
+SIGN_IN_WINDOW_SECONDS = 60
+SIGN_INS_PER_VISITOR = 5
+SIGN_INS_OVERALL = 40
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -163,12 +178,19 @@ async def login(request: web.Request) -> web.StreamResponse:
     raise response
 
 
+def _sign_in_allowed(request: web.Request) -> bool:
+    return request.app[VISITOR_SIGN_INS].allow(visitor_address(request)) and request.app[ALL_SIGN_INS].allow()
+
+
 async def callback(request: web.Request) -> web.StreamResponse:
     settings, sessions, oauth = request.app[SETTINGS], request.app[SESSIONS], request.app[OAUTH]
     expected = request.cookies.get(STATE_COOKIE) or ""
     state, code = request.query.get("state", ""), request.query.get("code", "")
     outcome = "cancelled"
-    if expected and code and secrets.compare_digest(state, expected):
+    matches = secrets.compare_digest(state.encode(errors="replace"), expected.encode(errors="replace"))
+    if expected and code and matches and not _sign_in_allowed(request):
+        outcome = "busy"
+    elif expected and code and matches:
         try:
             token = await oauth.exchange(code)
             member = await oauth.member(token["access_token"]) if token else None
@@ -176,8 +198,8 @@ async def callback(request: web.Request) -> web.StreamResponse:
             logger.warning("Discord sign-in unavailable: %s", exc)
             outcome = "unavailable"
         else:
-            outcome = "not-member" if token and member is None else "failed" if not token else "ok"
-            if token and member is not None:
+            outcome = "failed" if not token else "not-member" if member is None else "pending"
+            if token and member is not None and not awaiting_screening(member):
                 cookie = await asyncio.get_running_loop().run_in_executor(
                     None, sessions.create, str(member["user"].get("id") or ""), member_display_name(member), token)
                 response = web.HTTPFound("/")
@@ -206,9 +228,12 @@ async def logout(request: web.Request) -> web.Response:
 def _static_file(static_dir: Path, path: str) -> Path | None:
     """A built file inside ``static_dir``, never outside it."""
     root = static_dir.resolve()
-    candidate = (root / path.lstrip("/")).resolve()
-    if candidate != root and root in candidate.parents and candidate.is_file():
-        return candidate
+    try:
+        candidate = (root / path.lstrip("/")).resolve()
+        if candidate != root and root in candidate.parents and candidate.is_file():
+            return candidate
+    except (OSError, ValueError):  # a path no file can have, like one with a null character in it
+        pass
     return None
 
 
@@ -237,6 +262,8 @@ def create_app(settings: SiteSettings, *, oauth: DiscordOAuth | None = None,
     app = web.Application(client_max_size=64 * 1024)
     app[SETTINGS] = settings
     app[SESSIONS] = sessions or SessionStore(settings.session_db_file)
+    app[VISITOR_SIGN_INS] = RateLimit(SIGN_INS_PER_VISITOR, SIGN_IN_WINDOW_SECONDS)
+    app[ALL_SIGN_INS] = RateLimit(SIGN_INS_OVERALL, SIGN_IN_WINDOW_SECONDS)
     app.on_response_prepare.append(_security_headers)
 
     if oauth is not None:

@@ -1,6 +1,8 @@
-"""Settings for the website server, from the process environment or the bot's .env file.
+"""Settings for the website server, from the process environment, ``.env.site`` or the bot's ``.env`` file.
 
-The server needs no HenrikDev key or bot token: it only reads the data the bot publishes.
+The server needs no HenrikDev key or bot token: it only reads the data the bot publishes. Only the settings named in
+``SETTING_NAMES`` are taken from the file, so the bot's secrets never enter the website's process. With a ``.env.site``
+the bot's ``.env`` isn't opened at all, and ``deploy/premier-site.service`` hides it from the site.
 """
 
 from __future__ import annotations
@@ -10,13 +12,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, find_dotenv
 
 from website.premier_state import STATE_DB_NAME
 from website.store import SITE_DB_NAME
 
 CODE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_SITE_NAME = "Premier"
+SITE_ENV_FILE = CODE_DIR / ".env.site"
+SETTING_NAMES = ("SITE_GUILD_ID", "DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "SITE_URL", "SITE_HOST", "SITE_PORT",
+                 "SITE_NAME", "SITE_STATIC_DIR", "DATA_DIR")
 
 
 @dataclass(frozen=True)
@@ -55,11 +60,17 @@ class SiteSettings:
         return self.public_url.startswith("https://")
 
 
+def _environment() -> dict[str, str]:
+    """The website's own settings from its file, with the process environment taking precedence."""
+    path = str(SITE_ENV_FILE) if SITE_ENV_FILE.is_file() else find_dotenv()
+    saved = dotenv_values(path) if path else {}
+    return {**{name: saved[name] or "" for name in SETTING_NAMES if name in saved}, **os.environ}
+
+
 def load_site_settings(environ: Mapping[str, str] | None = None) -> SiteSettings:
     """Read the server's settings, reporting every missing or invalid one at once."""
     if environ is None:
-        load_dotenv()
-        environ = os.environ
+        environ = _environment()
 
     def value(name: str, default: str = "") -> str:
         return (environ.get(name) or "").strip() or default
